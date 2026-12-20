@@ -1,0 +1,60 @@
+jtabular
+Copyright 2026 jtabular contributors
+
+This product is licensed under the MIT License (see LICENSE).
+
+jtabular includes or bundles the following third-party components in the shaded
+application jar. Test-only dependencies (JUnit, AssertJ) are not bundled.
+
+Bundled runtime dependencies (pinned in pom.xml at M0):
+
+- H2 Database Engine 2.6.260 — MPL 2.0 or EPL 1.0 (dual)
+  https://h2database.com/html/license.html
+- FlatLaf 3.8 — Apache License 2.0 — https://github.com/JFormDesigner/FlatLaf
+- SLF4J API 2.0.20 — MIT License — https://www.slf4j.org/
+- Logback Classic/Core 1.6.10 — EPL 2.0 or LGPL 2.1 only
+  https://logback.qos.ch/license.html
+- Apache Commons CSV 1.14.1 — Apache License 2.0 — https://commons.apache.org/proper/commons-csv/
+  (transitive commons-io 2.22.0 and commons-codec 1.23.0 — Apache License 2.0)
+- Jackson Databind 2.23.1, Jackson Core 2.23.1, Jackson Annotations 2.23 —
+  Apache License 2.0 — https://github.com/FasterXML/jackson
+  Jackson Core bundles FastDoubleParser (MIT; includes third-party code under
+  the Boost Software License 1.0) and Schubfach (MIT) — see the bundled
+  META-INF/FastDoubleParser-*-LICENSE and META-INF/Schubfach-LICENSE files
+- Apache POI 6.0.1 (poi, poi-ooxml, poi-ooxml-lite) — Apache License 2.0
+  https://poi.apache.org/ (pinned at M0, used from M4)
+  Transitives: Apache XMLBeans 5.4.1 (Apache License 2.0),
+  Apache Commons Compress 1.28.0 / Lang3 3.22.0 / Collections4 4.6.0 / Math3 3.6.1
+  (Apache License 2.0), Log4j API 2.26.1 (Apache License 2.0),
+  SparseBitSet 1.3 (Apache License 2.0), curvesapi 1.08 (BSD 3-Clause)
+- PostgreSQL JDBC Driver 42.7.15 — BSD 2-Clause
+  https://jdbc.postgresql.org/about/license.html
+  Bundles OnGres SCRAM client/common 3.2 and stringprep/saslprep 2.2
+  (BSD 2-Clause; license copies under META-INF/licenses/)
+  Transitive: checker-qual 3.55.1 — MIT License
+- SQLite JDBC 3.55.0.0 (Xerial) — Apache License 2.0
+  https://github.com/xerial/sqlite-jdbc
+  Bundles SQLite (public domain) and Zentus-licensed code (BSD-style;
+  see bundled LICENSE.zentus)
+- MariaDB Connector/J 4.0.0 — GNU LGPL 2.1 or later
+  https://mariadb.com/kb/en/mariadb-connector-j/
+  (used as the bundled MySQL-compatible driver; MySQL Connector/J is NOT bundled
+  and is offered only as a download in later milestones)
+- Lombok 1.18.48 — MIT License (compile-time only, provided scope, not bundled)
+  https://projectlombok.org/license
+
+Test-only dependencies:
+
+- JUnit Jupiter 5.14.5 — Eclipse Public License 2.0 — https://junit.org/
+- AssertJ Core 3.27.7 — Apache License 2.0 — https://assertj.github.io/doc/
+
+Build tooling:
+- Apache Maven 3.10.3 and Maven Wrapper 3.3.4 — Apache License 2.0
+
+The shaded jtabular.jar also packages this project's LICENSE and NOTICE
+(concatenated with dependency LICENSE/NOTICE texts where they share the
+META-INF path) under META-INF/, plus the individual third-party license files
+from the dependencies (e.g. META-INF/licenses/, META-INF/*-LICENSE,
+META-INF/LICENSE.zentus). Root LICENSE and NOTICE should accompany any
+distribution of the jar. Third-party components remain under their respective
+licenses.
