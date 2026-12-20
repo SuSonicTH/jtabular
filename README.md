@@ -10,7 +10,7 @@ everything since the last successful Save while the original file remains untouc
 
 ## Status
 
-**M1 — First usable release** is implemented:
+**M2 — SQL console and settings UX** is implemented (on top of M1):
 
 - Working-copy project lifecycle: new in-memory project, promotion to a file workspace, Open
   (copy-on-open), Save / Save As with free-space checks, fsync and atomic replace (with portable
@@ -40,12 +40,34 @@ everything since the last successful Save while the original file remains untouc
   all-or-nothing rollback that drops the created table on any error.
 - Explorer tree, tabbed table area with closable tabs, properties panel, status bar
   (messages/loading/row count/busy) and FlatLaf light/dark theme.
+- **SQL console dock** (View → SQL Console, toggle `Ctrl+Backquote` / `Cmd+Backquote`): monospace editor,
+  Run / Run Selection (`Ctrl+Enter` / `Ctrl+Shift+Enter`), Cancel, Clear, history dropdown with
+  Clear History, stop-on-first-error with statement number/offset, update counts/`OK`/timing
+  status, transaction-control rejection, and read-only materialized result tabs with
+  progress/cancel plus the same sorting/filtering as table grids.
+- **SQL recovery**: destructive SQL (`SHUTDOWN`, `DROP ALL OBJECTS`, `DROP ALL OBJECTS DELETE
+  FILES`, dropped `_jtabular_*` metadata) is detected after each statement; unsaved in-memory
+  projects are promoted to a file workspace before `SHUTDOWN` so data is retained, missing files
+  are recreated, internal metadata is rebuilt with the remembered file display snapshot/default
+  rules, tabs are refreshed/reloaded or marked unavailable (with a Close Tab action), and the
+  user is notified that views are lost. If workspace recovery itself fails, a dialog offers to
+  discard the project or reopen the original file. Cancel interrupts long-running statements as
+  well as result streaming.
+- **Settings dialog** (File → Settings…): separate "Global defaults (new files)" and
+  "This file" scopes, explicit Copy global defaults into this file, pattern validation with
+  sample formatting/parsing, null display, default column width/alignment, and Light/Dark theme.
+- **Column display settings** (Table → Column Display Settings… or the Properties panel button):
+  label, visibility, order, width, alignment and format override for base tables, persisted in
+  project metadata; interactive column resize/reorder is persisted after a short debounce and
+  marks the project dirty.
+- **Grid copy & shortcuts**: Ctrl/Cmd+C copies selected cells as TSV (embedded tabs/newlines/
+  quotes are quoted), standard cell selection, properties panel edits.
 
-The automated headless suite is green. Visual/interactive desktop smoke items and real
+The automated headless suite is green (M0–M2). Visual/interactive desktop smoke items and real
 cross-platform checks are tracked separately in [`docs/manual-smoke.md`](docs/manual-smoke.md).
 
-Planned later milestones: M2 SQL console/settings dialogs, M3 views/joins/conditional styles,
-M4 additional formats/export, M5 foreign databases/drivers/credentials, M6 table/index management.
+Planned later milestones: M3 views/joins/conditional styles, M4 additional formats/export,
+M5 foreign databases/drivers/credentials, M6 table/index management.
 
 ## Requirements
 
@@ -80,6 +102,11 @@ The config directory holds `settings.db` and `logs/jtabular.log` (rolling 10 MB 
 | Save / Save As | Ctrl/Cmd+S / Ctrl/Cmd+Shift+S |
 | Exit | Ctrl/Cmd+Q |
 | New Table / Import CSV | Table → New Table… / File → Import CSV/TSV… |
+| Settings… | Ctrl/Cmd+, |
+| Toggle SQL console dock | Ctrl/Cmd+Backquote |
+| Run SQL (all statements) | Ctrl/Cmd+Enter in the SQL editor |
+| Run SQL selection (or all when empty) | Ctrl/Cmd+Shift+Enter in the SQL editor |
+| Copy selected cells as TSV | Ctrl/Cmd+C or Table → Copy Cells |
 | Start editing selected cell | Enter or F2 (or double-click) |
 | Commit / cancel cell edit | Enter / Esc |
 | Set selected cell to NULL | Ctrl/Cmd+0 or context menu |
@@ -91,7 +118,7 @@ The config directory holds `settings.db` and `logs/jtabular.log` (rolling 10 MB 
 
 - [`PLAN.md`](PLAN.md) — implementation contract and milestone plan.
 - [`docs/decisions.md`](docs/decisions.md) — implementation decisions taken where the plan left
-  choices open (M0 and M1).
+  choices open (M0–M2).
 - [`docs/m0-findings.md`](docs/m0-findings.md) — M0 foundation findings, pinned versions and
   thresholds.
 - [`docs/manual-smoke.md`](docs/manual-smoke.md) — per-milestone manual and cross-platform

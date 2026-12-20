@@ -15,6 +15,8 @@ public final class DisplayDefaults {
     public static final String KEY_DECIMAL_FORMAT = "format.decimal";
     public static final String KEY_BOOLEAN_TRUE = "format.boolean.true";
     public static final String KEY_BOOLEAN_FALSE = "format.boolean.false";
+    public static final String KEY_DEFAULT_WIDTH = "display.width";
+    public static final String KEY_DEFAULT_ALIGNMENT = "display.alignment";
 
     public static final Map<String, String> BUILT_IN;
 
@@ -28,6 +30,8 @@ public final class DisplayDefaults {
         map.put(KEY_DECIMAL_FORMAT, "#,##0.###");
         map.put(KEY_BOOLEAN_TRUE, "true");
         map.put(KEY_BOOLEAN_FALSE, "false");
+        map.put(KEY_DEFAULT_WIDTH, "140");
+        map.put(KEY_DEFAULT_ALIGNMENT, "DEFAULT");
         BUILT_IN = Collections.unmodifiableMap(map);
     }
 

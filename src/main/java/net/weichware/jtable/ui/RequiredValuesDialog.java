@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 
 /** Small dialog collecting typed values for NOT NULL columns without defaults when adding a row. */
 public final class RequiredValuesDialog {
@@ -36,6 +37,12 @@ public final class RequiredValuesDialog {
 
     public static Optional<Map<String, Object>> show(Component parent, List<ColumnMeta> required,
                                                      DisplayFormats formats) {
+        DisplayFormats effective = formats == null ? DisplayFormats.defaults() : formats;
+        return show(parent, required, column -> effective);
+    }
+
+    public static Optional<Map<String, Object>> show(Component parent, List<ColumnMeta> required,
+                                                     Function<ColumnMeta, DisplayFormats> columnFormats) {
         if (required == null || required.isEmpty()) {
             return Optional.of(Map.of());
         }
@@ -95,8 +102,9 @@ public final class RequiredValuesDialog {
                         value = fields.get(column.name()).getText();
                     } else {
                         String text = fields.get(column.name()).getText();
+                        DisplayFormats effective = columnFormats == null ? null : columnFormats.apply(column);
                         value = TypeConverter.parseForColumn(text, column,
-                                formats == null ? DisplayFormats.defaults() : formats);
+                                effective == null ? DisplayFormats.defaults() : effective);
                         if (value == null) {
                             throw new IllegalArgumentException("Column \"" + column.name() + "\" requires a value");
                         }

@@ -31,6 +31,10 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
         int sortPriority(int modelColumn);
 
         boolean isFilterActive(int modelColumn);
+
+        default String headerTooltip(int modelColumn) {
+            return null;
+        }
     }
 
     private String label = "";
@@ -61,15 +65,18 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
         label = value == null ? "" : value.toString();
         selected = isSelected;
         int modelColumn = table == null ? column : table.convertColumnIndexToModel(column);
+        String tooltip = null;
         if (provider != null && modelColumn >= 0) {
             sortDirection = provider.sortDirection(modelColumn);
             sortPriority = provider.sortPriority(modelColumn);
             filterActive = provider.isFilterActive(modelColumn);
+            tooltip = provider.headerTooltip(modelColumn);
         } else {
             sortDirection = null;
             sortPriority = 0;
             filterActive = false;
         }
+        setToolTipText(tooltip);
         setFont(table == null ? getFont() : table.getTableHeader().getFont());
         return this;
     }

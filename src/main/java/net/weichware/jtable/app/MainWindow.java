@@ -2,17 +2,24 @@ package net.weichware.jtable.app;
 
 import com.formdev.flatlaf.FlatDarkLaf;
 import com.formdev.flatlaf.FlatLightLaf;
+import net.weichware.jtable.config.ColumnDisplayLayout;
 import net.weichware.jtable.config.DisplayFormats;
+import net.weichware.jtable.grid.ResultSource;
 import net.weichware.jtable.grid.TableSource;
 import net.weichware.jtable.grid.TableTab;
 import net.weichware.jtable.model.TableRef;
+import net.weichware.jtable.query.SqlConsolePanel;
+import net.weichware.jtable.query.SqlExecutionService;
 import net.weichware.jtable.storage.ProjectFiles;
+import net.weichware.jtable.ui.ColumnDisplaySettingsDialog;
 import net.weichware.jtable.ui.CsvWizardDialog;
 import net.weichware.jtable.ui.NewTableDialog;
+import net.weichware.jtable.ui.SettingsDialog;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
@@ -24,6 +31,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
@@ -62,6 +70,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
+import java.util.function.LongConsumer;
 
 /**
  * Main application window: menu bar, toolbar-backed table tabs, explorer/properties side
@@ -72,12 +82,15 @@ public final class MainWindow extends JFrame {
     private static final String UI_THEME = "ui.theme";
     private static final String UI_LEFT = "ui.leftPanel";
     private static final String UI_RIGHT = "ui.rightPanel";
+    private static final String UI_SQL_DOCK = "ui.sqlDock";
     private static final String UI_BOUNDS = "ui.windowBounds";
 
     private final AppContext context;
     private final JTabbedPane tabs = new JTabbedPane();
     private final List<TableTab> tableTabs = new ArrayList<>();
+    private final List<TableTab> resultTabs = new ArrayList<>();
     private final Map<TableRef, TableTab> tabsByRef = new LinkedHashMap<>();
+    private int resultTabCounter;
 
     private final JPanel leftPanelContainer;
     private final JPanel rightPanelContainer;
@@ -109,7 +122,13 @@ public final class MainWindow extends JFrame {
     private JMenuItem deleteRowsItem;
     private JMenuItem clearFiltersItem;
     private JMenuItem clearSortItem;
+    private JMenuItem copyCellsItem;
+    private JMenuItem displaySettingsMenuItem;
+    private JMenuItem settingsItem;
+    private JCheckBoxMenuItem sqlDockItem;
     private JMenu recentMenu;
+    private JSplitPane verticalSplit;
+    private SqlConsolePanel sqlConsolePanel;
 
     private boolean darkTheme;
     private boolean updatingUi;
@@ -130,7 +149,7 @@ public final class MainWindow extends JFrame {
         setLayout(new BorderLayout());
         leftPanelContainer = createSidePanel("Explorer", createExplorerContent());
         rightPanelContainer = createSidePanel("Properties", createPropertiesContent());
-        add(createCenter(), BorderLayout.CENTER);
+        add(createMainContent(), BorderLayout.CENTER);
         add(statusBar = createStatusBar(), BorderLayout.SOUTH);
         applyPanelVisibility();
         restoreWindowBounds();
@@ -212,10 +231,15 @@ public final class MainWindow extends JFrame {
         closeProjectItem = new JMenuItem("Close Project");
         closeProjectItem.addActionListener(e -> requestCloseProject());
         fileMenu.add(closeProjectItem);
+        fileMenu.addSeparator();
+        settingsItem = new JMenuItem("Settings…");
+        settingsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_COMMA, mask));
+        settingsItem.addActionListener(e -> requestSettings());
+        fileMenu.add(settingsItem);
+        fileMenu.addSeparator();
         exitItem = new JMenuItem("Exit");
         exitItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Q, mask));
         exitItem.addActionListener(e -> requestExit());
-        fileMenu.addSeparator();
         fileMenu.add(exitItem);
         menuBar.add(fileMenu);
 
@@ -246,6 +270,14 @@ public final class MainWindow extends JFrame {
         clearSortItem = new JMenuItem("Clear Sort");
         clearSortItem.addActionListener(e -> triggerActive(tab -> tab.clearSortButton().doClick()));
         tableMenu.add(clearSortItem);
+        tableMenu.addSeparator();
+        copyCellsItem = new JMenuItem("Copy Cells");
+        copyCellsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_C, mask));
+        copyCellsItem.addActionListener(e -> triggerActive(TableTab::copySelectedCells));
+        tableMenu.add(copyCellsItem);
+        displaySettingsMenuItem = new JMenuItem("Column Display Settings…");
+        displaySettingsMenuItem.addActionListener(e -> requestDisplaySettings());
+        tableMenu.add(displaySettingsMenuItem);
         menuBar.add(tableMenu);
 
         JMenu viewMenu = new JMenu("View");
@@ -270,6 +302,16 @@ public final class MainWindow extends JFrame {
         });
         viewMenu.add(leftPanelItem);
         viewMenu.add(rightPanelItem);
+        sqlDockItem = new JCheckBoxMenuItem("SQL Console",
+                "true".equalsIgnoreCase(context.uiState(UI_SQL_DOCK, "false")));
+        sqlDockItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_QUOTE, mask));
+        sqlDockItem.addActionListener(e -> {
+            if (updatingUi) {
+                return;
+            }
+            setSqlDockVisible(sqlDockItem.isSelected(), true);
+        });
+        viewMenu.add(sqlDockItem);
         viewMenu.addSeparator();
         darkThemeItem = new JCheckBoxMenuItem("Dark Theme", darkTheme);
         darkThemeItem.addActionListener(e -> {
@@ -283,7 +325,7 @@ public final class MainWindow extends JFrame {
         JMenu helpMenu = new JMenu("Help");
         JMenuItem aboutItem = new JMenuItem("About jtabular");
         aboutItem.addActionListener(e -> JOptionPane.showMessageDialog(this,
-                "jtabular " + versionString() + "\nNative tabular data tool (M1)",
+                "jtabular " + versionString() + "\nNative tabular data tool (M2)",
                 "About jtabular", JOptionPane.INFORMATION_MESSAGE));
         helpMenu.add(aboutItem);
         menuBar.add(helpMenu);
@@ -301,6 +343,46 @@ public final class MainWindow extends JFrame {
     private static String versionString() {
         String version = MainWindow.class.getPackage().getImplementationVersion();
         return version == null || version.isBlank() ? "0.1.0-SNAPSHOT" : version;
+    }
+
+    private JComponent createMainContent() {
+        JPanel center = createCenter();
+        sqlConsolePanel = new SqlConsolePanel(context, this::executeSqlFromConsole);
+        verticalSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, center, sqlConsolePanel);
+        verticalSplit.setResizeWeight(0.72);
+        verticalSplit.setContinuousLayout(true);
+        verticalSplit.setOneTouchExpandable(false);
+        verticalSplit.setBorder(BorderFactory.createEmptyBorder());
+        boolean visible = "true".equalsIgnoreCase(context.uiState(UI_SQL_DOCK, "false"));
+        sqlConsolePanel.setVisible(visible);
+        if (visible) {
+            SwingUtilities.invokeLater(() -> verticalSplit.setDividerLocation(0.72));
+        }
+        return verticalSplit;
+    }
+
+    private void setSqlDockVisible(boolean show, boolean persist) {
+        if (sqlConsolePanel != null) {
+            sqlConsolePanel.setVisible(show);
+            if (show && verticalSplit != null) {
+                verticalSplit.setDividerLocation(0.72);
+            }
+        }
+        if (sqlDockItem != null && sqlDockItem.isSelected() != show) {
+            updatingUi = true;
+            try {
+                sqlDockItem.setSelected(show);
+            } finally {
+                updatingUi = false;
+            }
+        }
+        if (verticalSplit != null) {
+            verticalSplit.revalidate();
+            verticalSplit.repaint();
+        }
+        if (persist) {
+            context.saveUiState(UI_SQL_DOCK, Boolean.toString(show));
+        }
     }
 
     private JPanel createCenter() {
@@ -406,7 +488,8 @@ public final class MainWindow extends JFrame {
         propertiesLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
         panel.add(propertiesLabel, BorderLayout.NORTH);
         displaySettingsButton.setEnabled(false);
-        displaySettingsButton.setToolTipText("Column display settings dialog arrives in M2");
+        displaySettingsButton.setToolTipText("Select a base table to edit column display settings");
+        displaySettingsButton.addActionListener(e -> requestDisplaySettings());
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         buttonPanel.add(displaySettingsButton);
         panel.add(buttonPanel, BorderLayout.SOUTH);
@@ -480,8 +563,20 @@ public final class MainWindow extends JFrame {
                 BorderFactory.createEmptyBorder(4, 8, 4, 8)));
     }
 
-    private void setDarkTheme(boolean dark) {
+    public boolean isDarkTheme() {
+        return darkTheme;
+    }
+
+    public void applyDarkThemeFromSettings(boolean dark) {
         darkTheme = dark;
+        if (darkThemeItem != null && darkThemeItem.isSelected() != dark) {
+            updatingUi = true;
+            try {
+                darkThemeItem.setSelected(dark);
+            } finally {
+                updatingUi = false;
+            }
+        }
         if (darkTheme) {
             FlatDarkLaf.setup();
         } else {
@@ -490,11 +585,15 @@ public final class MainWindow extends JFrame {
         SwingUtilities.updateComponentTreeUI(this);
         applyThemeBorders();
         context.saveUiState(UI_THEME, darkTheme ? "dark" : "light");
-        for (TableTab tab : tableTabs) {
+        for (TableTab tab : allTabs()) {
             tab.table().getTableHeader().repaint();
             tab.table().repaint();
         }
         repaint();
+    }
+
+    private void setDarkTheme(boolean dark) {
+        applyDarkThemeFromSettings(dark);
     }
 
     public void saveUiState() {
@@ -503,22 +602,22 @@ public final class MainWindow extends JFrame {
         context.saveUiState(UI_LEFT, Boolean.toString(leftPanelContainer.isVisible()));
         context.saveUiState(UI_RIGHT, Boolean.toString(rightPanelContainer.isVisible()));
         context.saveUiState(UI_THEME, darkTheme ? "dark" : "light");
+        context.saveUiState(UI_SQL_DOCK, Boolean.toString(sqlConsolePanel != null
+                && sqlConsolePanel.isVisible()));
     }
 
     // ---- workspace/tabs/explorer ----
 
+    private List<TableTab> allTabs() {
+        List<TableTab> all = new ArrayList<>(tableTabs.size() + resultTabs.size());
+        all.addAll(tableTabs);
+        all.addAll(resultTabs);
+        return all;
+    }
+
     public void onWorkspaceReplaced() {
-        for (TableTab tab : tableTabs) {
-            tab.dispose();
-        }
-        tableTabs.clear();
-        tabsByRef.clear();
-        updatingUi = true;
-        try {
-            tabs.removeAll();
-        } finally {
-            updatingUi = false;
-        }
+        disposeAllTabs();
+        resultTabCounter = 0;
         stateLabel.setText(" ");
         refreshExplorer();
         updateTitle();
@@ -527,23 +626,87 @@ public final class MainWindow extends JFrame {
         updateActions();
     }
 
+    private void disposeAllTabs() {
+        for (TableTab tab : allTabs()) {
+            tab.dispose();
+        }
+        tableTabs.clear();
+        resultTabs.clear();
+        tabsByRef.clear();
+        tableStates.clear();
+        updatingUi = true;
+        try {
+            tabs.removeAll();
+        } finally {
+            updatingUi = false;
+        }
+    }
+
+    /** Closes result tabs and releases their materialization sessions (called by lifecycle ops). */
+    public void closeResultTabs() {
+        if (resultTabs.isEmpty()) {
+            return;
+        }
+        for (TableTab tab : new ArrayList<>(resultTabs)) {
+            int index = tabs.indexOfComponent(tab.component());
+            tab.dispose();
+            if (index >= 0) {
+                tabs.removeTabAt(index);
+            }
+            tableStates.remove(tab);
+        }
+        resultTabs.clear();
+        updateProperties();
+        updateActions();
+    }
+
     public void showTableTab(TableSource source, DisplayFormats formats) {
+        ColumnDisplayLayout layout = context.workspace().loadColumnLayout(source.ref(), source.meta());
+        showTableTab(source, formats, layout);
+    }
+
+    public void showTableTab(TableSource source, DisplayFormats formats, ColumnDisplayLayout layout) {
         TableRef ref = source.ref();
         TableTab existing = tabsByRef.get(ref);
         if (existing != null) {
             int index = tabs.indexOfComponent(existing.component());
+            if (existing.isBroken()) {
+                existing.reloadAfterSql(source, layout, formats);
+            }
             if (index >= 0) {
                 tabs.setSelectedIndex(index);
             }
+            updateProperties();
+            updateActions();
             return;
         }
-        TableTab tab = new TableTab(context, source, formats);
+        TableTab tab = new TableTab(context, source, formats, layout);
         tableTabs.add(tab);
         tabsByRef.put(ref, tab);
-        JPanel header = createTabHeader(tab);
-        tabs.addTab(ref.displayName(), tab.component());
+        addTabComponent(tab, ref.displayName(), ref.displayName());
+    }
+
+    public void showResultTab(ResultSource source, DisplayFormats formats) {
+        TableTab tab = new TableTab(context, source, formats);
+        resultTabs.add(tab);
+        String title = "Result " + (++resultTabCounter);
+        addTabComponent(tab, title, source.title() + " — read-only materialized result ("
+                + source.rowCount() + " row(s))");
+    }
+
+    private void addTabComponent(TableTab tab, String title, String tooltip) {
+        JPanel header = createTabHeader(tab, title);
+        tabs.addTab(title, tab.component());
         tabs.setTabComponentAt(tabs.getTabCount() - 1, header);
-        tabs.setToolTipTextAt(tabs.getTabCount() - 1, ref.displayName());
+        tabs.setToolTipTextAt(tabs.getTabCount() - 1, tooltip);
+        attachTabListeners(tab);
+        tabs.setSelectedComponent(tab.component());
+        updateProperties();
+        updateActions();
+        refreshExplorer();
+    }
+
+    private void attachTabListeners(TableTab tab) {
         tab.table().getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting() && tabs.getSelectedComponent() == tab.component()) {
                 updateProperties();
@@ -563,36 +726,63 @@ public final class MainWindow extends JFrame {
                 }
             }
         });
-        tabs.setSelectedComponent(tab.component());
-        updateProperties();
-        updateActions();
-        refreshExplorer();
+        tab.table().getColumnModel().addColumnModelListener(new javax.swing.event.TableColumnModelListener() {
+            @Override
+            public void columnAdded(javax.swing.event.TableColumnModelEvent e) {
+            }
+
+            @Override
+            public void columnRemoved(javax.swing.event.TableColumnModelEvent e) {
+            }
+
+            @Override
+            public void columnMoved(javax.swing.event.TableColumnModelEvent e) {
+                if (tabs.getSelectedComponent() == tab.component()) {
+                    SwingUtilities.invokeLater(() -> {
+                        updateProperties();
+                        updateActions();
+                    });
+                }
+            }
+
+            @Override
+            public void columnMarginChanged(javax.swing.event.ChangeEvent e) {
+            }
+
+            @Override
+            public void columnSelectionChanged(javax.swing.event.ListSelectionEvent e) {
+            }
+        });
     }
 
-    private JPanel createTabHeader(TableTab tab) {
+    private JPanel createTabHeader(TableTab tab, String title) {
         JPanel header = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         header.setOpaque(false);
-        JLabel label = new JLabel(tab.ref().displayName());
+        JLabel label = new JLabel(title);
         JButton close = new JButton("×");
         close.setToolTipText("Close tab");
         close.setFocusable(false);
         close.setContentAreaFilled(false);
         close.setBorderPainted(false);
         close.setMargin(new java.awt.Insets(0, 2, 0, 2));
-        close.addActionListener(e -> closeTab(tab, header));
+        close.addActionListener(e -> closeTab(tab));
         header.add(label);
         header.add(close);
         return header;
     }
 
-    private void closeTab(TableTab tab, JPanel header) {
-        if (context.isLifecycleBusy() || pendingWaiterActive) {
+    public void closeTab(TableTab tab) {
+        if (tab == null || context.isLifecycleBusy() || pendingWaiterActive) {
             return;
         }
         if (tab.table().isEditing()) {
             if (!tab.table().getCellEditor().stopCellEditing()) {
                 return; // invalid input keeps editing
             }
+        }
+        if (!tab.flushColumnPersistence()) {
+            setStatusMessage("Could not persist column layout; tab was not closed");
+            return;
         }
         if (tab.hasPendingEdits()) {
             setStatusMessage("Wait for pending edits to finish before closing this tab");
@@ -601,7 +791,11 @@ public final class MainWindow extends JFrame {
         int index = tabs.indexOfComponent(tab.component());
         tab.dispose();
         tableTabs.remove(tab);
-        tabsByRef.remove(tab.ref());
+        resultTabs.remove(tab);
+        tableStates.remove(tab);
+        if (!tab.isResultTab()) {
+            tabsByRef.remove(tab.ref());
+        }
         if (index >= 0) {
             tabs.removeTabAt(index);
         }
@@ -611,7 +805,7 @@ public final class MainWindow extends JFrame {
 
     public boolean focusTableTab(TableRef ref) {
         TableTab tab = tabsByRef.get(ref);
-        if (tab == null) {
+        if (tab == null || tab.isBroken()) {
             return false;
         }
         int index = tabs.indexOfComponent(tab.component());
@@ -623,13 +817,262 @@ public final class MainWindow extends JFrame {
     }
 
     public void refreshTabsAfterLifecycle() {
-        DisplayFormats formats = context.workspace().displayFormats();
-        for (TableTab tab : new ArrayList<>(tableTabs)) {
+        DisplayFormats formats = context.displayFormats();
+        if (formats == null) {
+            formats = context.workspace().displayFormats();
+        }
+        for (TableTab tab : allTabs()) {
             if (!tab.model().controller().isClosed()) {
-                tab.onWorkspaceSaved(context.displayFormats() != null ? context.displayFormats() : formats, null);
+                tab.onWorkspaceSaved(formats, null);
             }
         }
         updateProperties();
+    }
+
+    /** Reloads formats/layouts after the this-file display snapshot changed. */
+    public void reloadDisplaySettingsAfterSnapshotChange() {
+        DisplayFormats formats = context.displayFormats();
+        if (formats == null) {
+            formats = context.workspace().displayFormats();
+        }
+        for (TableTab tab : allTabs()) {
+            if (!tab.model().controller().isClosed() && !tab.isBroken()) {
+                tab.onWorkspaceSaved(formats, null);
+            }
+        }
+        updateTitle();
+        updateProperties();
+        updateActions();
+    }
+
+    // ---- settings / SQL console / post-SQL refresh ----
+
+    private void requestSettings() {
+        if (context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            if (!context.isLifecycleBusy()) {
+                SettingsDialog.show(this, context, this);
+            }
+        });
+    }
+
+    private void requestDisplaySettings() {
+        if (context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            TableTab active = activeTab();
+            if (!context.isLifecycleBusy() && active != null && active.isDisplaySettingsEditable()) {
+                ColumnDisplaySettingsDialog.show(this, context, active, active.selectedColumnName());
+            }
+        });
+    }
+
+    private boolean stopActiveCellEditors() {
+        for (TableTab tab : allTabs()) {
+            if (tab.table().isEditing()) {
+                if (!tab.table().getCellEditor().stopCellEditing()) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private void executeSqlFromConsole(String sql, BooleanSupplier cancelled, LongConsumer rowsProgress,
+                                       java.util.function.Consumer<SqlExecutionService.ExecutionResult> onResult,
+                                       java.util.function.Consumer<String> onError) {
+        if (context.isLifecycleBusy() || pendingWaiterActive) {
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        if (!stopActiveCellEditors()) {
+            onError.accept("Finish or cancel the invalid cell edit before running SQL");
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            if (context.isLifecycleBusy()) {
+                onError.accept("Another project operation is in progress");
+                return;
+            }
+            context.executeSqlAsync(sql, cancelled, rowsProgress, result -> {
+                handleSqlExecutionResult(result);
+                onResult.accept(result);
+            }, onError);
+        });
+    }
+
+    private record ReloadData(TableTab tab, TableSource source, ColumnDisplayLayout layout, String error) {
+    }
+
+    private void reloadBaseTabsAfterSql() {
+        net.weichware.jtable.storage.Workspace ws = context.workspace();
+        List<TableTab> tabsToReload = new ArrayList<>(tableTabs);
+        if (tabsToReload.isEmpty()) {
+            updateProperties();
+            updateActions();
+            return;
+        }
+        try {
+            ws.submitFetch(() -> {
+                DisplayFormats formats;
+                try {
+                    formats = ws.displayFormats();
+                } catch (RuntimeException e) {
+                    formats = DisplayFormats.defaults();
+                }
+                List<ReloadData> loaded = new ArrayList<>();
+                for (TableTab tab : tabsToReload) {
+                    if (tab.isResultTab()) {
+                        continue;
+                    }
+                    try {
+                        TableSource source = TableSource.load(ws, tab.ref());
+                        ColumnDisplayLayout layout = ws.loadColumnLayout(tab.ref(), source.meta());
+                        loaded.add(new ReloadData(tab, source, layout, null));
+                    } catch (RuntimeException e) {
+                        String message = e.getMessage() == null || e.getMessage().isBlank()
+                                ? "Table no longer exists" : e.getMessage();
+                        loaded.add(new ReloadData(tab, null, null, message));
+                    }
+                }
+                final DisplayFormats finalFormats = formats;
+                SwingUtilities.invokeLater(() -> {
+                    if (ws != context.workspace()) {
+                        return;
+                    }
+                    for (ReloadData data : loaded) {
+                        if (data.source() != null) {
+                            data.tab().reloadAfterSql(data.source(), data.layout(), finalFormats);
+                        } else {
+                            data.tab().markBrokenAfterSql(data.error());
+                        }
+                    }
+                    updateTitle();
+                    updateProperties();
+                    updateActions();
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            updateProperties();
+            updateActions();
+        }
+    }
+
+    private void handleSqlExecutionResult(SqlExecutionService.ExecutionResult result) {
+        if (result == null) {
+            return;
+        }
+        if (result.recoveryFailed()) {
+            String message = result.errorMessage() == null ? "Workspace recovery failed"
+                    : result.errorMessage();
+            for (SqlExecutionService.StatementOutcome outcome : result.outcomes()) {
+                if (outcome.result() != null) {
+                    outcome.result().close();
+                }
+            }
+            closeResultTabs();
+            for (TableTab tab : new ArrayList<>(tableTabs)) {
+                if (!tab.isBroken()) {
+                    tab.markBrokenAfterSql("Workspace recovery failed: " + message);
+                }
+            }
+            setStatusMessage(message);
+            updateTitle();
+            updateProperties();
+            updateActions();
+            offerRecoveryFailureActions(message);
+            return;
+        }
+        net.weichware.jtable.storage.Workspace.SqlRecovery recovery = result.recovery();
+        String notice = null;
+        if (recovery != null && (recovery.metadataRecreated() || recovery.recreatedWorkspace())) {
+            disposeAllTabs();
+            resultTabCounter = 0;
+            refreshExplorer();
+            StringBuilder sb = new StringBuilder("Workspace recovered after destructive SQL: ");
+            if (recovery.recreatedWorkspace()) {
+                sb.append("database file recreated");
+            } else {
+                sb.append("internal metadata schema recreated");
+            }
+            sb.append("; file display defaults restored; views are gone");
+            notice = sb.toString();
+            showNonModalError("Project workspace recovered", notice);
+        } else if (recovery != null && recovery.reopenedAfterShutdown()) {
+            closeResultTabs();
+            reloadBaseTabsAfterSql();
+            notice = "Workspace reopened after SHUTDOWN; data retained";
+        } else if (recovery != null && recovery.promotedToFile()) {
+            // Promotion closed old materialization sessions even if SHUTDOWN was cancelled/failed.
+            closeResultTabs();
+            reloadBaseTabsAfterSql();
+        } else {
+            boolean changed = result.success();
+            if (!changed) {
+                for (SqlExecutionService.StatementOutcome outcome : result.outcomes()) {
+                    if (outcome.kind() == SqlExecutionService.OutcomeKind.UPDATE
+                            || outcome.kind() == SqlExecutionService.OutcomeKind.OK) {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if (changed) {
+                refreshExplorer();
+                reloadBaseTabsAfterSql();
+            }
+        }
+        DisplayFormats formats = context.displayFormats();
+        for (SqlExecutionService.StatementOutcome outcome : result.outcomes()) {
+            if (outcome.kind() == SqlExecutionService.OutcomeKind.RESULT && outcome.result() != null) {
+                if (!outcome.result().isClosed()) {
+                    showResultTab(outcome.result(), formats);
+                } else {
+                    outcome.result().close();
+                    if (notice == null) {
+                        notice = "Result " + outcome.statementNumber()
+                                + " was not kept open because the workspace changed";
+                    }
+                }
+            }
+        }
+        if (result.success()) {
+            setStatusMessage(notice != null ? notice : SqlConsolePanel.formatStatus(result));
+        } else {
+            setStatusMessage(SqlConsolePanel.formatStatus(result));
+            if (notice != null) {
+                showNonModalError("Project workspace recovered", notice);
+            }
+        }
+        updateTitle();
+        updateProperties();
+        updateActions();
+    }
+
+    private void offerRecoveryFailureActions(String message) {
+        Path original = context.workspace().targetFile().orElse(null);
+        boolean canReopenOriginal = original != null && Files.isRegularFile(original);
+        String[] options = canReopenOriginal
+                ? new String[]{"Discard Project", "Reopen Original File", "Close"}
+                : new String[]{"Discard Project", "Close"};
+        int choice = JOptionPane.showOptionDialog(this,
+                "The project workspace could not be recovered after SQL.\n\n" + message
+                        + "\n\nDiscard this project to start a fresh one, or reopen the original file "
+                        + "if available. Unsaved changes in this working copy may be lost.",
+                "Project workspace recovery failed", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.ERROR_MESSAGE, null, options, options[options.length - 1]);
+        if (choice == 0) {
+            disposeAllTabs();
+            context.newProjectAsync(null, error -> showNonModalError("Could not create project", error));
+        } else if (choice == 1 && canReopenOriginal) {
+            disposeAllTabs();
+            context.openProjectAsync(original, null,
+                    error -> showNonModalError("Could not reopen original file", error));
+        }
     }
 
     // ---- explorer ----
@@ -739,10 +1182,16 @@ public final class MainWindow extends JFrame {
 
     public void updateProperties() {
         TableTab active = activeTab();
+        displaySettingsButton.setEnabled(active != null && active.isDisplaySettingsEditable()
+                && !context.isLifecycleBusy() && !pendingWaiterActive);
         if (active != null) {
             propertiesLabel.setText(active.selectedColumnInfo());
+            displaySettingsButton.setToolTipText(active.isDisplaySettingsEditable()
+                    ? "Edit label, visibility, order, width, alignment and format override for this table's columns"
+                    : "Column display settings apply to base tables only");
             return;
         }
+        displaySettingsButton.setToolTipText("Select a base table to edit column display settings");
         net.weichware.jtable.storage.Workspace ws = context.workspace();
         StringBuilder sb = new StringBuilder("<html><b>Project</b><br>");
         sb.append("Name: ").append(escapeHtml(ws.displayName())).append("<br>");
@@ -779,12 +1228,22 @@ public final class MainWindow extends JFrame {
             deleteRowsItem.setEnabled(!blocked && active != null && active.canDeleteRows());
             clearFiltersItem.setEnabled(!blocked && active != null && active.clearFiltersButton().isEnabled());
             clearSortItem.setEnabled(!blocked && active != null && active.clearSortButton().isEnabled());
+            copyCellsItem.setEnabled(!blocked && active != null && !active.isBroken()
+                    && active.table().getSelectedRowCount() > 0);
+            displaySettingsMenuItem.setEnabled(!blocked && active != null && active.isDisplaySettingsEditable());
+            settingsItem.setEnabled(!blocked);
+            if (sqlDockItem != null) {
+                sqlDockItem.setEnabled(true);
+            }
+            if (sqlConsolePanel != null) {
+                sqlConsolePanel.refreshEnabledState();
+            }
         }
     }
 
     public void onLifecycleBusyChanged() {
         boolean busy = context.isLifecycleBusy();
-        for (TableTab tab : tableTabs) {
+        for (TableTab tab : allTabs()) {
             tab.onLifecycleStateChanged();
         }
         if (busy) {
@@ -792,12 +1251,15 @@ public final class MainWindow extends JFrame {
         } else {
             updateActiveStateLabel();
         }
+        updateProperties();
         updateActions();
     }
 
     public void onSaved(Path target, DisplayFormats formats) {
-        for (TableTab tab : new ArrayList<>(tableTabs)) {
-            tab.onWorkspaceSaved(formats, null);
+        for (TableTab tab : allTabs()) {
+            if (!tab.model().controller().isClosed()) {
+                tab.onWorkspaceSaved(formats, null);
+            }
         }
         tableStates.clear();
         updateActiveStateLabel();
@@ -827,7 +1289,7 @@ public final class MainWindow extends JFrame {
             return null;
         }
         java.awt.Component component = tabs.getComponentAt(index);
-        for (TableTab tab : tableTabs) {
+        for (TableTab tab : allTabs()) {
             if (tab.component() == component) {
                 return tab;
             }
@@ -989,12 +1451,16 @@ public final class MainWindow extends JFrame {
         if (context.isLifecycleBusy() || pendingWaiterActive) {
             return;
         }
-        for (TableTab tab : new ArrayList<>(tableTabs)) {
+        for (TableTab tab : allTabs()) {
             if (tab.table().isEditing()) {
                 if (!tab.table().getCellEditor().stopCellEditing()) {
                     return; // invalid input keeps the cell in edit mode
                 }
             }
+        }
+        if (!flushAllColumnPersistence()) {
+            setStatusMessage("Could not persist column layout; action was cancelled");
+            return;
         }
         if (!hasPendingEdits()) {
             action.run();
@@ -1011,8 +1477,17 @@ public final class MainWindow extends JFrame {
         pendingWaitTimer.start();
     }
 
+    private boolean flushAllColumnPersistence() {
+        for (TableTab tab : allTabs()) {
+            if (!tab.flushColumnPersistence()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private boolean hasPendingEdits() {
-        for (TableTab tab : tableTabs) {
+        for (TableTab tab : allTabs()) {
             if (tab.hasPendingEdits()) {
                 return true;
             }

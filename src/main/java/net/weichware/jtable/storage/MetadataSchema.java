@@ -140,6 +140,53 @@ public final class MetadataSchema {
         }
     }
 
+    /** True when all internal metadata tables exist (used by SQL destructive-SQL recovery). */
+    public static boolean hasAllTables(Connection connection) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(
+                "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'PUBLIC' AND "
+                        + "TABLE_NAME IN ('_JTABULAR_META_', '_JTABULAR_SETTING_', '_JTABULAR_VIEW_', "
+                        + "'_JTABULAR_STYLE_RULE_')")) {
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() && rs.getInt(1) == 4;
+            }
+        }
+    }
+
+    /** Replaces the FILE-scope display snapshot with the supplied values. */
+    public static void writeFileSettings(Connection connection, Map<String, String> defaults) throws SQLException {
+        try (Statement st = connection.createStatement()) {
+            st.executeUpdate("DELETE FROM _jtabular_setting_ WHERE scope = '" + SCOPE_FILE + "' AND owner = '"
+                    + FILE_OWNER + "'");
+        }
+        if (defaults == null || defaults.isEmpty()) {
+            return;
+        }
+        try (PreparedStatement ps = connection.prepareStatement(
+                "MERGE INTO _jtabular_setting_ (scope, owner, name, \"value\") "
+                        + "KEY (scope, owner, name) VALUES (?, ?, ?, ?)")) {
+            for (Map.Entry<String, String> entry : defaults.entrySet()) {
+                ps.setString(1, SCOPE_FILE);
+                ps.setString(2, FILE_OWNER);
+                ps.setString(3, entry.getKey());
+                ps.setString(4, entry.getValue());
+                ps.addBatch();
+            }
+            ps.executeBatch();
+        }
+    }
+
+    /** Restores the remembered file snapshot and default style rules after metadata loss. */
+    public static void restoreSnapshot(Connection connection, Map<String, String> defaults,
+                                       List<StyleRule> rules) throws SQLException {
+        writeFileSettings(connection, defaults);
+        snapshot(connection, null, rules);
+        if (rules == null || rules.isEmpty()) {
+            try (Statement st = connection.createStatement()) {
+                st.executeUpdate("DELETE FROM _jtabular_style_rule_ WHERE owner_scope = 'DEFAULT'");
+            }
+        }
+    }
+
     private static void snapshot(Connection connection,
                                  Map<String, String> defaults,
                                  List<StyleRule> rules) throws SQLException {

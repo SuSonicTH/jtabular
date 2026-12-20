@@ -5,6 +5,7 @@ import net.weichware.jtable.config.DisplayFormats;
 import net.weichware.jtable.config.GlobalSettings;
 import net.weichware.jtable.config.SettingsStore;
 import net.weichware.jtable.model.SchemaIntrospector;
+import net.weichware.jtable.model.StyleRule;
 import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.model.TableRef;
 import org.slf4j.Logger;
@@ -88,6 +89,8 @@ public final class Workspace implements AutoCloseable {
     private SidecarLock targetLock;
     private volatile boolean dirty;
     private volatile boolean closed;
+    private volatile Map<String, String> rememberedSnapshot = Map.of();
+    private volatile List<StyleRule> rememberedDefaultRules = List.of();
 
     private Workspace(ConfigLocator config,
                       SettingsStore settingsStore,
@@ -142,6 +145,7 @@ public final class Workspace implements AutoCloseable {
                 GlobalSettings global = GlobalSettings.load(settingsStore);
                 MetadataSchema.initialize(connection, global.defaults(),
                         GlobalSettings.loadDefaultRules(settingsStore));
+                workspace.refreshRememberedMemory(connection);
             } catch (SQLException | RuntimeException e) {
                 workspace.forceCleanupAfterFailedInit();
                 throw new StorageException("Could not initialize new project workspace: " + e.getMessage(), e);
@@ -198,6 +202,7 @@ public final class Workspace implements AutoCloseable {
                 GlobalSettings global = GlobalSettings.load(settingsStore);
                 MetadataSchema.initialize(connection, global.defaults(),
                         GlobalSettings.loadDefaultRules(settingsStore));
+                workspace.refreshRememberedMemory(connection);
             } catch (StorageException e) {
                 workspace.forceCleanupAfterFailedInit();
                 throw e;
@@ -412,6 +417,250 @@ public final class Workspace implements AutoCloseable {
         return withConnection(connection -> FileSettings.resolve(connection, table, columnName, settingName));
     }
 
+    /** In-memory copy of the file display snapshot used to recover dropped metadata. */
+    public Map<String, String> rememberedSnapshot() {
+        return rememberedSnapshot;
+    }
+
+    /** In-memory copy of the file default style rules used to recover dropped metadata. */
+    public List<StyleRule> rememberedDefaultRules() {
+        return rememberedDefaultRules;
+    }
+
+    /** Re-reads the remembered snapshot from the working DB (diagnostics/tests). */
+    public void refreshRememberedMetadata() {
+        withConnection(connection -> {
+            refreshRememberedMemory(connection);
+            return null;
+        });
+    }
+
+    private void refreshRememberedMemory(Connection connection) throws SQLException {
+        rememberedSnapshot = java.util.Collections.unmodifiableMap(
+                new LinkedHashMap<>(MetadataSchema.readFileSettings(connection)));
+        rememberedDefaultRules = List.copyOf(MetadataSchema.readDefaultRules(connection));
+    }
+
+    /**
+     * Replaces the FILE-scope display snapshot in the working copy, updates the in-memory
+     * copy used for destructive-SQL recovery and marks the workspace dirty.
+     */
+    public void applyFileSnapshot(Map<String, String> values) {
+        Map<String, String> snapshot = values == null ? Map.of() : java.util.Collections.unmodifiableMap(
+                new LinkedHashMap<>(values));
+        withConnection(connection -> {
+            boolean autoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try {
+                MetadataSchema.writeFileSettings(connection, snapshot);
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    e.addSuppressed(rollbackFailure);
+                }
+                throw e;
+            } finally {
+                try {
+                    connection.setAutoCommit(autoCommit);
+                } catch (SQLException ignored) {
+                    // best effort
+                }
+            }
+            return null;
+        });
+        rememberedSnapshot = snapshot;
+        markDirty();
+    }
+
+    /** Loads the effective column display layout for a base table. */
+    public net.weichware.jtable.config.ColumnDisplayLayout loadColumnLayout(TableRef ref, TableMeta meta) {
+        return withConnection(connection -> FileSettings.loadColumnLayout(connection, ref, meta));
+    }
+
+    /**
+     * Writes per-column display settings in one transaction (null value deletes an override)
+     * and marks the workspace dirty. Does not bump the data generation (no row data changed).
+     */
+    public void updateColumnSettings(TableRef ref, Map<String, Map<String, String>> columnSettings) {
+        if (columnSettings == null || columnSettings.isEmpty()) {
+            return;
+        }
+        withConnection(connection -> {
+            boolean autoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try {
+                for (Map.Entry<String, Map<String, String>> columnEntry : columnSettings.entrySet()) {
+                    String owner = FileSettings.columnOwner(ref, columnEntry.getKey());
+                    for (Map.Entry<String, String> setting : columnEntry.getValue().entrySet()) {
+                        if (setting.getValue() == null) {
+                            FileSettings.deleteSetting(connection, FileSettings.SCOPE_COLUMN, owner,
+                                    setting.getKey());
+                        } else {
+                            FileSettings.putSetting(connection, FileSettings.SCOPE_COLUMN, owner,
+                                    setting.getKey(), setting.getValue());
+                        }
+                    }
+                }
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    e.addSuppressed(rollbackFailure);
+                }
+                throw e;
+            } finally {
+                try {
+                    connection.setAutoCommit(autoCommit);
+                } catch (SQLException ignored) {
+                    // best effort
+                }
+            }
+            return null;
+        });
+        markDirty();
+    }
+
+    /** Result of checking/recovering workspace health after a SQL console statement. */
+    public record SqlRecovery(boolean reopenedAfterShutdown, boolean recreatedWorkspace,
+                              boolean metadataRecreated, boolean viewsLost, boolean promotedToFile) {
+        public static final SqlRecovery NONE = new SqlRecovery(false, false, false, false, false);
+
+        public SqlRecovery(boolean reopenedAfterShutdown, boolean recreatedWorkspace,
+                           boolean metadataRecreated, boolean viewsLost) {
+            this(reopenedAfterShutdown, recreatedWorkspace, metadataRecreated, viewsLost, false);
+        }
+
+        public boolean changed() {
+            return reopenedAfterShutdown || recreatedWorkspace || metadataRecreated || viewsLost
+                    || promotedToFile;
+        }
+
+        public SqlRecovery merge(SqlRecovery other) {
+            if (other == null) {
+                return this;
+            }
+            return new SqlRecovery(reopenedAfterShutdown || other.reopenedAfterShutdown,
+                    recreatedWorkspace || other.recreatedWorkspace,
+                    metadataRecreated || other.metadataRecreated,
+                    viewsLost || other.viewsLost,
+                    promotedToFile || other.promotedToFile);
+        }
+    }
+
+    /**
+     * Checks database/metadata health after a SQL console statement and repairs destructive
+     * statements: SHUTDOWN reopens the existing DB (keeping data); missing/deleted database
+     * files are recreated fresh; dropped internal metadata tables are recreated and the
+     * remembered FILE snapshot/default rules restored (views cannot be restored).
+     */
+    public SqlRecovery recoverAfterSql() {
+        return recoverAfterSql(false);
+    }
+
+    public SqlRecovery recoverAfterSql(boolean forceReopen) {
+        return recoverAfterSql(forceReopen, false);
+    }
+
+    public SqlRecovery recoverAfterSql(boolean forceReopen, boolean forceFileRecreate) {
+        boolean probeFailed = false;
+        if (!forceReopen && !forceFileRecreate) {
+            try {
+                lifecycleLock.readLock().lockInterruptibly();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new StorageException("Workspace recovery was cancelled while waiting for the workspace");
+            }
+            try {
+                checkOpen();
+                try (Connection probe = DriverManager.getConnection(dbUrl, "sa", "")) {
+                    if (MetadataSchema.hasAllTables(probe)) {
+                        return SqlRecovery.NONE;
+                    }
+                } catch (SQLException | RuntimeException ignored) {
+                    probeFailed = true;
+                    // fall through to recovery
+                }
+                // Metadata was missing while the connection probe succeeded; recover below.
+            } finally {
+                lifecycleLock.readLock().unlock();
+            }
+        } else {
+            checkOpen();
+        }
+        cancelFetchesAndAwait();
+        lifecycleLock.writeLock().lock();
+        try {
+            checkOpen();
+            boolean reopened = false;
+            // Recovery is required: sessions may hold connections to the closed/deleted DB.
+            closeAllSessions();
+            Connection connection = null;
+            boolean metadataRecreated = false;
+            boolean recreatedWorkspace = forceFileRecreate;
+            try {
+                if (forceFileRecreate) {
+                    if (!memory) {
+                        recreateDatabaseFile();
+                    }
+                    String createUrl = memory ? dbUrl : H2Urls.fileUrl(workspaceFile, false);
+                    connection = DriverManager.getConnection(createUrl, "sa", "");
+                } else {
+                    try {
+                        connection = DriverManager.getConnection(dbUrl, "sa", "");
+                        if (forceReopen || probeFailed) {
+                            reopened = true;
+                        }
+                    } catch (SQLException openFailure) {
+                        if (!memory) {
+                            recreateDatabaseFile();
+                            recreatedWorkspace = true;
+                        }
+                        String createUrl = memory ? dbUrl : H2Urls.fileUrl(workspaceFile, false);
+                        connection = DriverManager.getConnection(createUrl, "sa", "");
+                        recreatedWorkspace = true;
+                    }
+                }
+                boolean metadataPresent = MetadataSchema.hasAllTables(connection);
+                if (!metadataPresent) {
+                    if (memory && (forceReopen || probeFailed)) {
+                        recreatedWorkspace = true;
+                    }
+                    MetadataSchema.createTables(connection);
+                    String version = MetadataSchema.getMeta(connection, "format_version");
+                    if (version == null) {
+                        MetadataSchema.initialize(connection, rememberedSnapshot, rememberedDefaultRules);
+                    } else {
+                        MetadataSchema.restoreSnapshot(connection, rememberedSnapshot, rememberedDefaultRules);
+                    }
+                    metadataRecreated = true;
+                }
+                return new SqlRecovery(reopened, recreatedWorkspace, metadataRecreated,
+                        metadataRecreated || recreatedWorkspace);
+            } catch (SQLException | IOException | RuntimeException e) {
+                if (e instanceof StorageException se) {
+                    throw se;
+                }
+                throw new StorageException("Could not restore the project workspace after SQL recovery: "
+                        + e.getMessage(), e);
+            } finally {
+                closeQuietly(connection);
+                bumpGeneration();
+            }
+        } finally {
+            lifecycleLock.writeLock().unlock();
+        }
+    }
+
+    private void recreateDatabaseFile() throws IOException {
+        Files.deleteIfExists(workspaceFile);
+        Path trace = workspaceFile.resolveSibling(workspaceFile.getFileName().toString()
+                .replace(".mv.db", ".trace.db"));
+        Files.deleteIfExists(trace);
+    }
+
     /**
      * Promotes an in-memory workspace to a file-backed workspace via SCRIPT TO/RUNSCRIPT FROM,
      * validates row counts, shuts down the memory DB and swaps workspaces. Failure leaves the
@@ -454,6 +703,10 @@ public final class Workspace implements AutoCloseable {
                 try (Connection candidate = DriverManager.getConnection(candidateUrl, "sa", "")) {
                     try (Statement st = candidate.createStatement()) {
                         st.execute("RUNSCRIPT FROM '" + sqlLiteral(dump.toAbsolutePath().toString()) + "'");
+                        // SCRIPT output from the in-memory DB contains SET DB_CLOSE_DELAY -1;
+                        // reset it so the promoted file workspace closes normally when its
+                        // last connection closes (needed for file replacement/recovery).
+                        st.execute("SET DB_CLOSE_DELAY 0");
                     }
                     String version = MetadataSchema.getMeta(candidate, "format_version");
                     if (!Integer.toString(MetadataSchema.FORMAT_VERSION).equals(version)) {

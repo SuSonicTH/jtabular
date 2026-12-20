@@ -1,0 +1,300 @@
+package net.weichware.jtable.query;
+
+import net.weichware.jtable.app.AppContext;
+
+import javax.swing.AbstractAction;
+import javax.swing.BorderFactory;
+import javax.swing.DefaultComboBoxModel;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.LongConsumer;
+
+/**
+ * Bottom SQL console dock: monospace editor, Run / Run Selection / Cancel / Clear,
+ * history dropdown with Clear History, transaction-safe stop-on-first-error execution
+ * status (statement numbers/offsets, update counts, row counts, timing).
+ */
+public final class SqlConsolePanel extends JPanel {
+
+    /** Host callback executing SQL on the workspace long-op executor; callbacks arrive on EDT. */
+    @FunctionalInterface
+    public interface Executor {
+        void execute(String sql, BooleanSupplier cancelled, LongConsumer rowsProgress,
+                     Consumer<SqlExecutionService.ExecutionResult> onResult, Consumer<String> onError);
+    }
+
+    private record HistoryItem(String sql, String label) {
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    private final AppContext context;
+    private final Executor executor;
+    private final JTextArea editor = new JTextArea(8, 80);
+    private final JButton runButton = new JButton("Run");
+    private final JButton runSelectionButton = new JButton("Run Selection");
+    private final JButton cancelButton = new JButton("Cancel");
+    private final JButton clearButton = new JButton("Clear");
+    private final JButton clearHistoryButton = new JButton("Clear History");
+    private final JComboBox<HistoryItem> historyCombo = new JComboBox<>();
+    private final JLabel statusLabel = new JLabel("Ready");
+    private final AtomicBoolean running = new AtomicBoolean();
+    private final AtomicBoolean cancelled = new AtomicBoolean();
+
+    public SqlConsolePanel(AppContext context, Executor executor) {
+        super(new BorderLayout());
+        this.context = context;
+        this.executor = executor;
+        setName("sqlConsole");
+        setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, javax.swing.UIManager.getColor("Component.borderColor")));
+
+        editor.setFont(new Font(Font.MONOSPACED, Font.PLAIN, Math.max(12, editor.getFont().getSize())));
+        editor.setLineWrap(false);
+        editor.setWrapStyleWord(false);
+        editor.setToolTipText("SQL script (Ctrl+Enter run all, Ctrl+Shift+Enter run selection)");
+
+        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        toolbar.add(new JLabel("SQL Console"));
+        toolbar.add(runButton);
+        toolbar.add(runSelectionButton);
+        toolbar.add(cancelButton);
+        toolbar.add(clearButton);
+        toolbar.add(new JLabel("History:"));
+        historyCombo.setPrototypeDisplayValue(new HistoryItem("", "(history)"));
+        historyCombo.setMaximumRowCount(12);
+        toolbar.add(historyCombo);
+        toolbar.add(clearHistoryButton);
+
+        JPanel north = new JPanel(new BorderLayout());
+        north.add(toolbar, BorderLayout.NORTH);
+        north.add(statusLabel, BorderLayout.SOUTH);
+        statusLabel.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
+
+        add(north, BorderLayout.NORTH);
+        JScrollPane scroll = new JScrollPane(editor);
+        scroll.setPreferredSize(new Dimension(600, 170));
+        add(scroll, BorderLayout.CENTER);
+
+        runButton.setToolTipText("Execute all statements (Ctrl+Enter)");
+        runSelectionButton.setToolTipText("Execute selected text, or all when nothing is selected (Ctrl+Shift+Enter)");
+        cancelButton.setEnabled(false);
+        clearButton.addActionListener(e -> editor.setText(""));
+        cancelButton.addActionListener(e -> {
+            if (running.get()) {
+                cancelled.set(true);
+                statusLabel.setText("Cancelling…");
+            }
+        });
+        runButton.addActionListener(e -> runText(editor.getText()));
+        runSelectionButton.addActionListener(e -> runSelection());
+        clearHistoryButton.addActionListener(e -> {
+            SqlHistory.clear(context.settingsStore());
+            historyCombo.setModel(new DefaultComboBoxModel<>());
+            statusLabel.setText("SQL history cleared");
+        });
+        historyCombo.addActionListener(e -> {
+            if (historyCombo.getSelectedItem() instanceof HistoryItem item && !item.sql().isBlank()) {
+                editor.setText(item.sql());
+                editor.setCaretPosition(0);
+            }
+        });
+
+        installShortcuts();
+        reloadHistory();
+        updateButtons();
+    }
+
+    private void installShortcuts() {
+        int menuMask;
+        try {
+            menuMask = java.awt.Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+        } catch (RuntimeException e) {
+            menuMask = java.awt.event.InputEvent.CTRL_DOWN_MASK;
+        }
+        javax.swing.InputMap input = editor.getInputMap(JComponent.WHEN_FOCUSED);
+        javax.swing.ActionMap actions = editor.getActionMap();
+        input.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, menuMask), "jtabSqlRunAll");
+        actions.put("jtabSqlRunAll", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                runText(editor.getText());
+            }
+        });
+        input.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, menuMask | java.awt.event.InputEvent.SHIFT_DOWN_MASK),
+                "jtabSqlRunSelection");
+        actions.put("jtabSqlRunSelection", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                runSelection();
+            }
+        });
+    }
+
+    private void runSelection() {
+        runText(textForRunSelection(editor.getSelectedText(), editor.getText()));
+    }
+
+    /** Run Selection uses only selected text when a selection exists (even whitespace-only). */
+    static String textForRunSelection(String selectedText, String editorText) {
+        return selectedText == null ? (editorText == null ? "" : editorText) : selectedText;
+    }
+
+    private void runText(String sql) {
+        if (running.get() || context.isLifecycleBusy()) {
+            if (context.isLifecycleBusy()) {
+                statusLabel.setText("Another project operation is in progress");
+            }
+            return;
+        }
+        if (sql == null || sql.isBlank()) {
+            statusLabel.setText("Nothing to execute");
+            return;
+        }
+        cancelled.set(false);
+        running.set(true);
+        updateButtons();
+        statusLabel.setText("Executing…");
+        editor.requestFocusInWindow();
+        executor.execute(sql, cancelled::get, rows -> SwingUtilities.invokeLater(() ->
+                statusLabel.setText("Materializing result… " + rows + " row(s)")),
+                result -> {
+                    running.set(false);
+                    updateButtons();
+                    statusLabel.setText(formatStatus(result));
+                    statusLabel.setToolTipText(formatDetailedStatus(result));
+                    reloadHistory();
+                }, error -> {
+                    running.set(false);
+                    updateButtons();
+                    statusLabel.setText("Error: " + error);
+                    statusLabel.setToolTipText(error);
+                });
+    }
+
+    private void updateButtons() {
+        boolean isRunning = running.get();
+        runButton.setEnabled(!isRunning && !context.isLifecycleBusy());
+        runSelectionButton.setEnabled(!isRunning && !context.isLifecycleBusy());
+        cancelButton.setEnabled(isRunning);
+        clearButton.setEnabled(!isRunning);
+        clearHistoryButton.setEnabled(!isRunning);
+        historyCombo.setEnabled(!isRunning);
+    }
+
+    /** Called by the main window when lifecycle busy state changes. */
+    public void refreshEnabledState() {
+        updateButtons();
+    }
+
+    private void reloadHistory() {
+        List<HistoryItem> items = new ArrayList<>();
+        for (String sql : SqlHistory.load(context.settingsStore())) {
+            items.add(new HistoryItem(sql, summarizeHistory(sql)));
+        }
+        historyCombo.setModel(new DefaultComboBoxModel<>(items.toArray(new HistoryItem[0])));
+        historyCombo.setSelectedIndex(-1);
+    }
+
+    static String summarizeHistory(String sql) {
+        if (sql == null) {
+            return "";
+        }
+        String firstLine = sql.lines().findFirst().orElse("").strip();
+        if (firstLine.length() > 90) {
+            firstLine = firstLine.substring(0, 89) + "…";
+        }
+        return firstLine.isEmpty() ? "(whitespace)" : firstLine;
+    }
+
+    /** One-line status with timing/error for the console status label. */
+    public static String formatStatus(SqlExecutionService.ExecutionResult result) {
+        if (result == null) {
+            return "Ready";
+        }
+        if (result.empty()) {
+            return "No SQL statements to execute";
+        }
+        if (!result.success()) {
+            String error = result.errorMessage() == null ? "SQL error" : result.errorMessage();
+            if (result.failedStatementNumber() > 0 && !error.startsWith("Statement ")) {
+                error = "Error at statement " + result.failedStatementNumber() + " (offset "
+                        + result.failedOffset() + "): " + error;
+            }
+            return error + " (" + result.totalMillis() + " ms)";
+        }
+        int statements = result.outcomes().size();
+        int results = result.results().size();
+        StringBuilder sb = new StringBuilder("Executed ").append(statements).append(" statement")
+                .append(statements == 1 ? "" : "s");
+        if (results > 0) {
+            sb.append(", ").append(results).append(" result").append(results == 1 ? "" : "s");
+        }
+        sb.append(" in ").append(result.totalMillis()).append(" ms");
+        StringBuilder details = new StringBuilder();
+        for (int i = 0; i < result.outcomes().size(); i++) {
+            SqlExecutionService.StatementOutcome outcome = result.outcomes().get(i);
+            if (details.length() > 0) {
+                details.append("; ");
+            }
+            details.append("S").append(outcome.statementNumber()).append(": ").append(switch (outcome.kind()) {
+                case RESULT -> outcome.resultRows() + " row(s) result";
+                case UPDATE -> outcome.updateCount() + " row(s) affected";
+                case OK -> "OK";
+                case ERROR -> "error";
+                case CANCELLED -> "cancelled";
+            });
+        }
+        if (details.length() > 0) {
+            sb.append(" — ").append(details);
+        }
+        return sb.toString();
+    }
+
+    public static String formatDetailedStatus(SqlExecutionService.ExecutionResult result) {
+        if (result == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder("<html>");
+        for (SqlExecutionService.StatementOutcome outcome : result.outcomes()) {
+            sb.append("<b>Statement ").append(outcome.statementNumber()).append("</b> (offset ")
+                    .append(outcome.offset()).append("): ");
+            switch (outcome.kind()) {
+                case RESULT -> sb.append("result, ").append(outcome.resultRows()).append(" row(s), ")
+                        .append(outcome.elapsedMillis()).append(" ms");
+                case UPDATE -> sb.append(outcome.updateCount()).append(" row(s) affected, ")
+                        .append(outcome.elapsedMillis()).append(" ms");
+                case OK -> sb.append("OK, ").append(outcome.elapsedMillis()).append(" ms");
+                case ERROR -> sb.append("error — ").append(escapeHtml(outcome.errorMessage()));
+                case CANCELLED -> sb.append(outcome.errorMessage() == null ? "cancelled"
+                        : escapeHtml(outcome.errorMessage()));
+            }
+            sb.append("<br>");
+        }
+        sb.append("Total: ").append(result.totalMillis()).append(" ms</html>");
+        return sb.toString();
+    }
+
+    private static String escapeHtml(String text) {
+        return text == null ? "" : text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+}

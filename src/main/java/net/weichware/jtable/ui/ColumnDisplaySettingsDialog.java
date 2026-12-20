@@ -1,0 +1,271 @@
+package net.weichware.jtable.ui;
+
+import net.weichware.jtable.app.AppContext;
+import net.weichware.jtable.config.ColumnDisplay;
+import net.weichware.jtable.config.ColumnDisplayLayout;
+import net.weichware.jtable.grid.TableTab;
+import net.weichware.jtable.model.ColumnMeta;
+import net.weichware.jtable.model.DisplayFormatValidator;
+import net.weichware.jtable.model.TableMeta;
+
+import javax.swing.BorderFactory;
+import javax.swing.DefaultCellEditor;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTable;
+import javax.swing.ListSelectionModel;
+import javax.swing.table.AbstractTableModel;
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Window;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Column display settings dialog for a base table: label, visibility, order, width px,
+ * alignment override and format override pattern. Validation happens in the headless
+ * {@link ColumnModel} before metadata is written.
+ */
+public final class ColumnDisplaySettingsDialog {
+
+    private ColumnDisplaySettingsDialog() {
+    }
+
+    /** Headless editable model backing the dialog table. */
+    public static final class ColumnModel extends AbstractTableModel {
+
+        public static final int COL_COLUMN = 0;
+        public static final int COL_LABEL = 1;
+        public static final int COL_VISIBLE = 2;
+        public static final int COL_ORDER = 3;
+        public static final int COL_WIDTH = 4;
+        public static final int COL_ALIGNMENT = 5;
+        public static final int COL_FORMAT = 6;
+        private static final String[] HEADERS = {
+                "Column", "Label", "Visible", "Order", "Width (px)", "Alignment", "Format override"
+        };
+
+        private static final class Row {
+            final ColumnMeta column;
+            String label;
+            boolean visible;
+            String order;
+            String width;
+            ColumnDisplay.Alignment alignment;
+            String format;
+
+            Row(ColumnMeta column, ColumnDisplay display) {
+                this.column = column;
+                this.label = display.label();
+                this.visible = display.visible();
+                this.order = Integer.toString(display.order());
+                this.width = Integer.toString(display.width());
+                this.alignment = display.alignment();
+                this.format = display.formatOverride();
+            }
+        }
+
+        private final List<Row> rows = new ArrayList<>();
+
+        public ColumnModel(TableMeta meta, ColumnDisplayLayout layout) {
+            for (int i = 0; i < meta.columns().size(); i++) {
+                ColumnMeta column = meta.columns().get(i);
+                ColumnDisplay display = layout == null
+                        ? new ColumnDisplay(column.name(), column.name(), true, i,
+                        ColumnDisplay.DEFAULT_WIDTH, ColumnDisplay.Alignment.DEFAULT, "")
+                        : layout.display(column.name());
+                rows.add(new Row(column, display));
+            }
+        }
+
+        @Override
+        public int getRowCount() {
+            return rows.size();
+        }
+
+        @Override
+        public int getColumnCount() {
+            return HEADERS.length;
+        }
+
+        @Override
+        public String getColumnName(int column) {
+            return HEADERS[column];
+        }
+
+        @Override
+        public Class<?> getColumnClass(int columnIndex) {
+            return columnIndex == COL_VISIBLE ? Boolean.class : String.class;
+        }
+
+        @Override
+        public boolean isCellEditable(int rowIndex, int columnIndex) {
+            return columnIndex != COL_COLUMN;
+        }
+
+        public ColumnMeta columnAt(int rowIndex) {
+            return rows.get(rowIndex).column;
+        }
+
+        @Override
+        public Object getValueAt(int rowIndex, int columnIndex) {
+            Row row = rows.get(rowIndex);
+            return switch (columnIndex) {
+                case COL_COLUMN -> row.column.name();
+                case COL_LABEL -> row.label;
+                case COL_VISIBLE -> row.visible;
+                case COL_ORDER -> row.order;
+                case COL_WIDTH -> row.width;
+                case COL_ALIGNMENT -> row.alignment;
+                case COL_FORMAT -> row.format;
+                default -> null;
+            };
+        }
+
+        @Override
+        public void setValueAt(Object aValue, int rowIndex, int columnIndex) {
+            Row row = rows.get(rowIndex);
+            switch (columnIndex) {
+                case COL_LABEL -> row.label = aValue == null ? "" : aValue.toString();
+                case COL_VISIBLE -> row.visible = Boolean.TRUE.equals(aValue);
+                case COL_ORDER -> row.order = aValue == null ? "" : aValue.toString();
+                case COL_WIDTH -> row.width = aValue == null ? "" : aValue.toString();
+                case COL_ALIGNMENT -> row.alignment = aValue instanceof ColumnDisplay.Alignment alignment
+                        ? alignment : ColumnDisplay.Alignment.parse(aValue == null ? null : aValue.toString());
+                case COL_FORMAT -> row.format = aValue == null ? "" : aValue.toString();
+                default -> {
+                    // read-only column name
+                }
+            }
+            fireTableCellUpdated(rowIndex, columnIndex);
+        }
+
+        public List<String> validationErrors() {
+            List<String> errors = new ArrayList<>();
+            for (int i = 0; i < rows.size(); i++) {
+                Row row = rows.get(i);
+                String label = row.column.name();
+                int order = parseInt(row.order);
+                if (order < 0) {
+                    errors.add(label + ": order must be an integer 0 or greater");
+                }
+                int width = parseInt(row.width);
+                if (width < ColumnDisplay.MIN_WIDTH || width > ColumnDisplay.MAX_WIDTH) {
+                    errors.add(label + ": width must be an integer between " + ColumnDisplay.MIN_WIDTH
+                            + " and " + ColumnDisplay.MAX_WIDTH + " px");
+                }
+                DisplayFormatValidator.validate(row.column.category(), row.format)
+                        .ifPresent(error -> errors.add(label + ": " + error));
+            }
+            return errors;
+        }
+
+        /** Builds displays; call only after {@link #validationErrors()} is empty. */
+        public List<ColumnDisplay> toDisplays() {
+            List<ColumnDisplay> displays = new ArrayList<>();
+            for (int i = 0; i < rows.size(); i++) {
+                Row row = rows.get(i);
+                int order = parseInt(row.order);
+                int width = parseInt(row.width);
+                String label = row.label == null || row.label.isBlank() ? row.column.name() : row.label.trim();
+                displays.add(new ColumnDisplay(row.column.name(), label, row.visible,
+                        order < 0 ? i : order,
+                        width <= 0 ? ColumnDisplay.DEFAULT_WIDTH : width,
+                        row.alignment == null ? ColumnDisplay.Alignment.DEFAULT : row.alignment,
+                        row.format == null ? "" : row.format));
+            }
+            return displays;
+        }
+
+        private static int parseInt(String text) {
+            if (text == null || text.isBlank()) {
+                return -1;
+            }
+            try {
+                return Integer.parseInt(text.trim());
+            } catch (NumberFormatException e) {
+                return -1;
+            }
+        }
+    }
+
+    public static void show(Component parent, AppContext context, TableTab tab, String selectedColumnName) {
+        if (tab == null || !tab.isDisplaySettingsEditable()) {
+            return;
+        }
+        TableMeta meta = tab.meta();
+        ColumnDisplayLayout layout = tab.displayLayout();
+        ColumnModel model = new ColumnModel(meta, layout);
+        Window owner = parent == null ? null : javax.swing.SwingUtilities.getWindowAncestor(parent);
+        JDialog dialog = new JDialog(owner, "Column Display Settings — " + tab.ref().displayName(),
+                JDialog.ModalityType.APPLICATION_MODAL);
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+
+        JTable table = new JTable(model);
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.setRowHeight(Math.max(24, table.getRowHeight() + 4));
+        JComboBox<ColumnDisplay.Alignment> alignmentCombo =
+                new JComboBox<>(ColumnDisplay.Alignment.values());
+        table.getColumnModel().getColumn(ColumnModel.COL_ALIGNMENT)
+                .setCellEditor(new DefaultCellEditor(alignmentCombo));
+        table.getColumnModel().getColumn(ColumnModel.COL_LABEL).setPreferredWidth(140);
+        table.getColumnModel().getColumn(ColumnModel.COL_FORMAT).setPreferredWidth(150);
+        table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+        if (selectedColumnName != null) {
+            for (int i = 0; i < model.getRowCount(); i++) {
+                if (model.columnAt(i).name().equals(selectedColumnName)) {
+                    table.getSelectionModel().setSelectionInterval(i, i);
+                    break;
+                }
+            }
+        }
+
+        JLabel hint = new JLabel("<html>Order is a 0-based sort index; hidden columns stay defined. Format override "
+                + "applies to numeric and date/time columns (blank = inherited default).</html>");
+        hint.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        JButton save = new JButton("Save");
+        JButton cancel = new JButton("Cancel");
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
+        buttons.add(save);
+        buttons.add(cancel);
+
+        cancel.addActionListener(e -> dialog.dispose());
+        save.addActionListener(e -> {
+            if (table.isEditing() && !table.getCellEditor().stopCellEditing()) {
+                return;
+            }
+            List<String> errors = model.validationErrors();
+            if (!errors.isEmpty()) {
+                JOptionPane.showMessageDialog(dialog, String.join("\n", errors),
+                        "Invalid column display settings", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            List<String> saveErrors = tab.saveDisplaySettings(model.toDisplays());
+            if (!saveErrors.isEmpty()) {
+                JOptionPane.showMessageDialog(dialog, String.join("\n", saveErrors),
+                        "Could not save column display settings", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            dialog.dispose();
+        });
+
+        JPanel content = new JPanel(new BorderLayout());
+        content.add(hint, BorderLayout.NORTH);
+        content.add(new JScrollPane(table), BorderLayout.CENTER);
+        content.add(buttons, BorderLayout.SOUTH);
+        dialog.setContentPane(content);
+        dialog.setPreferredSize(new Dimension(820, 360));
+        dialog.pack();
+        dialog.setLocationRelativeTo(parent);
+        context.status("Editing column display settings for " + tab.ref().displayName());
+        dialog.setVisible(true);
+    }
+
+}

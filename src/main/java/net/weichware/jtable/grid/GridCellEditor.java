@@ -89,8 +89,11 @@ public final class GridCellEditor extends AbstractCellEditor implements javax.sw
         } else {
             int modelColumn = table.convertColumnIndexToModel(columnIndex);
             this.column = meta.columns().get(modelColumn);
-            this.formats = table.getClientProperty("jtabular.formats") instanceof DisplayFormats f
+            DisplayFormats baseFormats = table.getClientProperty("jtabular.formats") instanceof DisplayFormats f
                     ? f : DisplayFormats.defaults();
+            this.formats = table.getClientProperty("jtabular.layout") instanceof
+                    net.weichware.jtable.config.ColumnDisplayLayout layout
+                    ? layout.formatsFor(this.column, baseFormats) : baseFormats;
         }
         if (column == null) {
             column = fallbackColumn(value);

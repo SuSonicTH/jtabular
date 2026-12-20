@@ -32,17 +32,43 @@ import java.util.function.Consumer;
  */
 public final class FilterPopup {
 
+    /** Pluggable distinct-value loader so base tables and materialized results share the popup. */
+    public interface ValueLoader {
+        DistinctValuesService.DistinctValuesResult fetch(String columnName, FilterSet filters,
+                                                         String search, DisplayFormats formats);
+    }
+
     private FilterPopup() {
     }
 
     public static void show(Component parent, Workspace workspace, TableMeta meta, String columnName,
                             FilterSet currentFilters, DisplayFormats formats, Consumer<ColumnFilter> onApply) {
+        showWithLoader(parent, workspace, meta, columnName, columnName,
+                (col, filters, search, effectiveFormats) -> DistinctValuesService.fetch(
+                        workspace, meta, col, filters, search, effectiveFormats),
+                currentFilters, formats, onApply);
+    }
+
+    public static void showForSource(Component parent, Workspace workspace, ResultSource source,
+                                     String columnName, FilterSet currentFilters, DisplayFormats formats,
+                                     Consumer<ColumnFilter> onApply) {
+        showWithLoader(parent, workspace, source.meta(), columnName, columnName,
+                (col, filters, search, effectiveFormats) -> source.fetchDistinctValues(
+                        col, filters, search, effectiveFormats),
+                currentFilters, formats, onApply);
+    }
+
+    public static void showWithLoader(Component parent, Workspace workspace, TableMeta meta, String columnName,
+                                      String columnLabel, ValueLoader loader, FilterSet currentFilters,
+                                      DisplayFormats formats, Consumer<ColumnFilter> onApply) {
         ColumnMeta column = meta.column(columnName);
         if (column == null) {
             return;
         }
         Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Filter: " + columnName, JDialog.ModalityType.APPLICATION_MODAL);
+        JDialog dialog = new JDialog(owner, "Filter: "
+                + (columnLabel == null || columnLabel.isBlank() ? columnName : columnLabel),
+                JDialog.ModalityType.APPLICATION_MODAL);
         dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
 
         FilterPopupState state = new FilterPopupState(columnName, currentFilters.filter(columnName));
@@ -157,8 +183,8 @@ public final class FilterPopup {
             try {
                 java.util.concurrent.Future<?> future = workspace.submitFetch(() -> {
                     try {
-                        DistinctValuesService.DistinctValuesResult result = DistinctValuesService.fetch(
-                                workspace, meta, columnName, currentFilters, search, formats);
+                        DistinctValuesService.DistinctValuesResult result = loader.fetch(
+                                columnName, currentFilters, search, formats);
                         SwingUtilities.invokeLater(() -> {
                             if (!dialog.isDisplayable() || request != requestSeq.get()) {
                                 return;

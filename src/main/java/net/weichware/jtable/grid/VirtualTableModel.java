@@ -53,11 +53,16 @@ public final class VirtualTableModel extends AbstractTableModel {
     }
 
     public VirtualTableModel(WorkspaceHolder holder, Listener listener, BooleanSupplier editingAllowed) {
-        this.meta = holder.meta();
+        this(holder.workspace(), new TableGridBackend(holder.workspace(), holder.meta()), listener,
+                editingAllowed, holder.dispatcher());
+    }
+
+    public VirtualTableModel(net.weichware.jtable.storage.Workspace workspace, GridBackend backend,
+                             Listener listener, BooleanSupplier editingAllowed, Consumer<Runnable> dispatcher) {
+        this.meta = backend.meta();
         this.listener = listener;
         this.editingAllowed = editingAllowed == null ? () -> true : editingAllowed;
-        Consumer<Runnable> dispatcher = holder.dispatcher();
-        this.controller = new GridDataController(holder.workspace(), meta, new GridDataController.Listener() {
+        this.controller = new GridDataController(workspace, backend, new GridDataController.Listener() {
             @Override
             public void onRefreshStarted() {
                 fireTableDataChanged();
@@ -197,6 +202,15 @@ public final class VirtualTableModel extends AbstractTableModel {
 
     public int pendingCount() {
         return pendingCells.size();
+    }
+
+    /** True when the row's chunk is loaded in the controller cache. */
+    public boolean isRowLoaded(int rowIndex) {
+        try {
+            return controller.isRowLoaded(rowIndex);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /** Returns row identity for a loaded row, or null if the row/chunk is not loaded. */

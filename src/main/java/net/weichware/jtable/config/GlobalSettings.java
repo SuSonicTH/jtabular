@@ -33,6 +33,15 @@ public final class GlobalSettings {
         return new GlobalSettings(DisplayDefaults.completeSnapshot(stored));
     }
 
+    /** Persists a complete global display-defaults map into settings.db. */
+    public static void write(SettingsStore store, Map<String, String> values) {
+        Map<String, String> complete = DisplayDefaults.completeSnapshot(values);
+        for (String key : DisplayDefaults.BUILT_IN.keySet()) {
+            store.put(SettingsStore.SCOPE_GLOBAL, SettingsStore.OWNER_DEFAULT, key,
+                    complete.getOrDefault(key, DisplayDefaults.BUILT_IN.get(key)));
+        }
+    }
+
     public Map<String, String> defaults() {
         return defaults;
     }

@@ -1,7 +1,10 @@
 package net.weichware.jtable.app;
 
+import net.weichware.jtable.config.ColumnDisplayLayout;
 import net.weichware.jtable.config.ConfigLocator;
+import net.weichware.jtable.config.DisplayDefaults;
 import net.weichware.jtable.config.DisplayFormats;
+import net.weichware.jtable.config.DisplaySettingsValidator;
 import net.weichware.jtable.config.GlobalSettings;
 import net.weichware.jtable.config.RecentFiles;
 import net.weichware.jtable.config.SettingsStore;
@@ -11,6 +14,8 @@ import net.weichware.jtable.io.CsvImportConfig;
 import net.weichware.jtable.io.CsvImportService;
 import net.weichware.jtable.model.TableDdl;
 import net.weichware.jtable.model.TableRef;
+import net.weichware.jtable.query.SqlExecutionService;
+import net.weichware.jtable.query.SqlHistory;
 import net.weichware.jtable.storage.ProjectFiles;
 import net.weichware.jtable.storage.StorageException;
 import net.weichware.jtable.storage.Workspace;
@@ -20,7 +25,9 @@ import org.slf4j.LoggerFactory;
 import javax.swing.SwingUtilities;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
@@ -38,7 +45,7 @@ public final class AppContext {
 
     private final ConfigLocator config;
     private final SettingsStore settingsStore;
-    private final GlobalSettings globalSettings;
+    private volatile GlobalSettings globalSettings;
     private final AtomicBoolean lifecycleBusy = new AtomicBoolean();
     private volatile Workspace workspace;
     private volatile DisplayFormats displayFormats;
@@ -127,6 +134,108 @@ public final class AppContext {
 
     public List<Path> recentFiles() {
         return List.copyOf(recentFiles);
+    }
+
+    /** Persists global display defaults to settings.db (new files / foreign opens only). */
+    public void saveGlobalDefaults(Map<String, String> values) {
+        Map<String, String> complete = new LinkedHashMap<>(DisplayDefaults.completeSnapshot(values));
+        List<String> errors = DisplaySettingsValidator.validate(complete);
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(String.join("\n", errors));
+        }
+        GlobalSettings.write(settingsStore, complete);
+        globalSettings = GlobalSettings.load(settingsStore);
+    }
+
+    /** Replaces this file's FILE-scope display snapshot in the working copy and marks dirty. */
+    public void applyFileSnapshot(Map<String, String> values) {
+        Map<String, String> complete = new LinkedHashMap<>(DisplayDefaults.completeSnapshot(values));
+        List<String> errors = DisplaySettingsValidator.validate(complete);
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(String.join("\n", errors));
+        }
+        workspace.applyFileSnapshot(complete);
+        displayFormats = workspace.displayFormats();
+        workspaceStateChanged();
+    }
+
+    /** Copies current global defaults into this file's snapshot; returns true if it changed. */
+    public boolean copyGlobalDefaultsToFile() {
+        Map<String, String> global = new LinkedHashMap<>(DisplayDefaults.completeSnapshot(
+                globalSettings.defaults()));
+        Map<String, String> current = new LinkedHashMap<>(DisplayDefaults.completeSnapshot(
+                workspace.rememberedSnapshot()));
+        if (current.equals(global)) {
+            return false;
+        }
+        workspace.applyFileSnapshot(global);
+        displayFormats = workspace.displayFormats();
+        workspaceStateChanged();
+        return true;
+    }
+
+    /**
+     * Executes a SQL console script on the workspace long-op executor. Callbacks run on the
+     * EDT; SQL text is written to settings history and never logged.
+     */
+    public void executeSqlAsync(String script, BooleanSupplier cancelled, LongConsumer rowsProgress,
+                                Consumer<SqlExecutionService.ExecutionResult> onResult,
+                                Consumer<String> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            SwingUtilities.invokeLater(() -> onError.accept("Another project operation is in progress"));
+            return;
+        }
+        Workspace ws = workspace;
+        setLifecycleBusy(true);
+        status("Executing SQL…");
+        try {
+            ws.submitLong(() -> {
+                SqlExecutionService.ExecutionResult execution = null;
+                String error = null;
+                try {
+                    SqlHistory.record(settingsStore, script);
+                    execution = SqlExecutionService.execute(ws, script, cancelled, rows -> {
+                        if (rowsProgress != null) {
+                            SwingUtilities.invokeLater(() -> {
+                                if (ws == workspace) {
+                                    rowsProgress.accept(rows);
+                                }
+                            });
+                        }
+                    });
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                }
+                final SqlExecutionService.ExecutionResult result = execution;
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    lifecycleBusy.set(false);
+                    MainWindow current = window;
+                    if (current != null) {
+                        current.onLifecycleBusyChanged();
+                    }
+                    if (ws != workspace) {
+                        if (failure != null) {
+                            onError.accept(failure);
+                        }
+                        return;
+                    }
+                    if (failure != null) {
+                        status(failure);
+                        onError.accept(failure);
+                    } else {
+                        if (onResult != null) {
+                            onResult.accept(result);
+                        }
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            String message = messageOf(e);
+            SwingUtilities.invokeLater(() -> onError.accept(message));
+        }
     }
 
     public void status(String message) {
@@ -222,13 +331,14 @@ public final class AppContext {
                 try {
                     TableSource source = TableSource.load(ws, ref);
                     DisplayFormats formats = ws.displayFormats();
+                    ColumnDisplayLayout layout = ws.loadColumnLayout(ref, source.meta());
                     SwingUtilities.invokeLater(() -> {
                         if (ws != workspace) {
                             return;
                         }
                         MainWindow w = window;
                         if (w != null) {
-                            w.showTableTab(source, formats);
+                            w.showTableTab(source, formats, layout);
                         }
                     });
                 } catch (RuntimeException e) {
@@ -300,6 +410,7 @@ public final class AppContext {
             onError.accept("Another project operation is in progress");
             return;
         }
+        closeResultTabsBeforeLifecycle();
         Workspace ws = workspace;
         setLifecycleBusy(true);
         status("Saving…");
@@ -369,6 +480,7 @@ public final class AppContext {
             onError.accept("Another project operation is in progress");
             return;
         }
+        closeResultTabsBeforeLifecycle();
         Workspace old = workspace;
         setLifecycleBusy(true);
         try {
@@ -427,6 +539,7 @@ public final class AppContext {
             onError.accept("Another project operation is in progress");
             return;
         }
+        closeResultTabsBeforeLifecycle();
         Workspace old = workspace;
         setLifecycleBusy(true);
         status("Opening " + file + "…");
@@ -526,6 +639,7 @@ public final class AppContext {
             onError.accept("Another project operation is in progress");
             return;
         }
+        closeResultTabsBeforeLifecycle();
         Workspace ws = workspace;
         setLifecycleBusy(true);
         status("Importing CSV…");
@@ -587,6 +701,7 @@ public final class AppContext {
         if (current != null) {
             current.saveUiState();
         }
+        closeResultTabsBeforeLifecycle();
         Workspace ws = workspace;
         lifecycleBusy.set(true);
         Runnable finish = () -> {
@@ -620,6 +735,18 @@ public final class AppContext {
             }, "jt-shutdown");
             closer.setDaemon(false);
             closer.start();
+        }
+    }
+
+    private void closeResultTabsBeforeLifecycle() {
+        MainWindow current = window;
+        if (current == null) {
+            return;
+        }
+        if (SwingUtilities.isEventDispatchThread()) {
+            current.closeResultTabs();
+        } else {
+            SwingUtilities.invokeLater(current::closeResultTabs);
         }
     }
 

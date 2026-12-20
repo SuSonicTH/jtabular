@@ -229,7 +229,15 @@ public final class SqlQueryBuilder {
         if (filter == null || !filter.isActive()) {
             return null;
         }
-        String ref = columnSql(alias, column.name());
+        return filterPredicateForRef(column, filter, columnSql(alias, column.name()), params);
+    }
+
+    /** Builds a filter predicate against an already-resolved SQL column reference. */
+    public static String filterPredicateForRef(ColumnMeta column, ColumnFilter filter, String ref,
+                                               List<Object> params) {
+        if (filter == null || !filter.isActive()) {
+            return null;
+        }
         List<String> terms = new ArrayList<>();
         Map<String, Object> values = filter.selectedValues();
         if (!values.isEmpty()) {
