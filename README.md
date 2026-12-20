@@ -10,7 +10,7 @@ everything since the last successful Save while the original file remains untouc
 
 ## Status
 
-**M3 — Views, joins, conditional styles** is implemented (on top of M2):
+**M4 — File formats** is implemented (on top of M3):
 
 - Working-copy project lifecycle: new in-memory project, promotion to a file workspace, Open
   (copy-on-open), Save / Save As with free-space checks, fsync and atomic replace (with portable
@@ -92,11 +92,25 @@ everything since the last successful Save while the original file remains untouc
   Settings edits default style rules per scope and Copy global defaults copies display defaults and
   default rules together.
 
-The automated headless suite is green (M0–M3). Visual/interactive desktop smoke items and real
+- **File export (M4)**: streaming export to CSV, TSV, JSON array, NDJSON, XLSX (`SXSSFWorkbook`)
+  and H2 SQL scripts from the active base table, view or result tab. The dialog selects the
+  current view/filter/sort state or raw data, header/delimiter/quote/encoding/null text, raw
+  canonical values vs effective formatted values, and XLSX sheet name; progress/cancel is
+  cooperative and cancel/errors delete the partial output file.
+- **File import (M4)**: shared tabular wizard pieces for JSON arrays/NDJSON (union keys in stable
+  order, missing keys NULL, nested values as JSON text) and XLSX (streaming event-model reader,
+  sheet picker, header detection, shared preview/type inference/editing), plus SQL script import
+  through the statement splitter with statement-log/DDL aware partial-state reporting, progress,
+  cancel, rollback of pending DML, and explicit Continue/Discard/Reopen handling that keeps Save
+  disabled after partial-state failures until resolved.
+- **CSV append/mapping (M4)**: append to an existing PUBLIC table with per-column target mapping
+  (including skip), target-type/length/precision validation, quoted/unquoted empty semantics and
+  all-or-nothing rollback without dropping the existing table.
+
+The automated headless suite is green (M0–M4). Visual/interactive desktop smoke items and real
 cross-platform checks are tracked separately in [`docs/manual-smoke.md`](docs/manual-smoke.md).
 
-Planned later milestones: M4 additional formats/export, M5 foreign databases/drivers/credentials,
-M6 table/index management.
+Planned later milestones: M5 foreign databases/drivers/credentials, M6 table/index management.
 
 ## Requirements
 

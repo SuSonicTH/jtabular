@@ -10,6 +10,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.Locale;
 
 /**
  * Converts tokenized CSV fields to typed JDBC values using the wizard's column type and
@@ -56,6 +57,77 @@ public final class CsvValueConverter {
             case TIMESTAMP -> parseTimestamp(value, column.formatPattern());
             case BLOB -> throw new IllegalArgumentException(
                     "BLOB columns cannot be imported from CSV text; choose VARCHAR or CLOB");
+        };
+    }
+
+
+    /**
+     * Converts a CSV field for append-import into an existing target column, applying the
+     * target's type/length/precision constraints while keeping CSV quoted/unquoted empty
+     * semantics and the wizard's optional date/time pattern.
+     */
+    public static Object convertToTarget(CsvField field, CsvColumnConfig sourceConfig,
+                                         net.weichware.jtable.model.ColumnMeta target) {
+        if (field == null) {
+            return null;
+        }
+        String value = field.value();
+        net.weichware.jtable.model.DataCategory category = target.category();
+        boolean textual = category == net.weichware.jtable.model.DataCategory.TEXT
+                || (category == net.weichware.jtable.model.DataCategory.LOB && !target.isBlob());
+        if (value.isEmpty()) {
+            if (!field.quoted()) {
+                return null;
+            }
+            return textual ? "" : null;
+        }
+        return switch (category) {
+            case TEXT -> {
+                if ((target.isClob() || target.typeName().toUpperCase(Locale.ROOT).contains("VARBINARY"))) {
+                    yield value;
+                }
+                if (target.size() > 0 && target.size() < 1_000_000_000 && value.length() > target.size()) {
+                    throw new IllegalArgumentException("Value is too long for " + target.displayType()
+                            + " (max " + target.size() + " characters)");
+                }
+                yield value;
+            }
+            case LOB -> {
+                if (target.isBlob()) {
+                    throw new IllegalArgumentException(
+                            "BLOB target columns cannot be imported from text; map to a text/numeric column");
+                }
+                yield value;
+            }
+            case BOOLEAN -> TypeConverter.parseBoolean(value);
+            case INTEGER -> {
+                Long parsed = TypeConverter.parseInteger(value, DisplayFormats.defaults());
+                String type = target.typeName().toUpperCase(Locale.ROOT).trim();
+                if (type.equals("SMALLINT") || type.equals("INT2")) {
+                    yield checkedInteger(parsed, Short.MIN_VALUE, Short.MAX_VALUE, "SMALLINT");
+                }
+                if (type.equals("TINYINT")) {
+                    yield checkedInteger(parsed, Byte.MIN_VALUE, Byte.MAX_VALUE, "TINYINT");
+                }
+                if (type.equals("INTEGER") || type.equals("INT") || type.equals("INT4")) {
+                    yield checkedInteger(parsed, Integer.MIN_VALUE, Integer.MAX_VALUE, "INTEGER");
+                }
+                yield parsed;
+            }
+            case DECIMAL -> {
+                BigDecimal parsed = TypeConverter.parseDecimal(value, DisplayFormats.defaults());
+                int precision = target.size() > 0 ? target.size() : 100_000;
+                int scale = Math.max(0, target.decimalDigits());
+                yield checkedDecimal(parsed, new CsvTypeSpec(CsvTypeSpec.Base.DECIMAL, 0, precision, scale));
+            }
+            case FLOAT -> TypeConverter.parseDouble(value, DisplayFormats.defaults());
+            case DATE -> parseDate(value, sourceConfig.formatPattern());
+            case TIME -> parseTime(value, sourceConfig.formatPattern());
+            case TIMESTAMP -> parseTimestamp(value, sourceConfig.formatPattern());
+            case TIMESTAMP_TZ -> TypeConverter.parseNonNull(value,
+                    net.weichware.jtable.model.DataCategory.TIMESTAMP_TZ, DisplayFormats.defaults());
+            case BINARY, JSON, OTHER -> throw new IllegalArgumentException(
+                    "Target column " + target.displayType() + " cannot be imported from CSV text");
         };
     }
 

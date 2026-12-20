@@ -1,6 +1,9 @@
 package net.weichware.jtable.io;
 
+import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.model.SchemaIntrospector;
+import net.weichware.jtable.model.TableMeta;
+import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.storage.SidecarLock;
 import net.weichware.jtable.storage.SqlIdentifiers;
 import net.weichware.jtable.storage.StorageException;
@@ -88,18 +91,76 @@ public final class CsvImportService {
             }
         }
         if (workspace != null) {
-            boolean exists;
             try {
-                exists = workspace.withConnection(connection ->
-                        SchemaIntrospector.tableExists(connection, "PUBLIC", config.targetTableName().trim()));
+                workspace.withConnection(connection -> {
+                    validateTarget(connection, config);
+                    return null;
+                });
             } catch (StorageException e) {
+                if (e.getCause() instanceof CsvImportException cie) {
+                    throw cie;
+                }
                 throw new CsvImportException("Could not check target table: " + e.getMessage(), e);
             }
-            if (exists) {
-                throw new CsvImportException("A table named \"" + config.targetTableName().trim()
-                        + "\" already exists in PUBLIC");
-            }
         }
+    }
+
+    private static void validateTarget(Connection connection, CsvImportConfig config) throws SQLException {
+        String target = config.targetTableName().trim();
+        boolean exists = SchemaIntrospector.tableExists(connection, "PUBLIC", target);
+        if (config.append()) {
+            if (!exists) {
+                throw new CsvImportException("Target table \"" + target + "\" does not exist in PUBLIC");
+            }
+            TableMeta targetMeta = SchemaIntrospector.loadTable(connection, new TableRef("PUBLIC", target));
+            resolveMappings(config, targetMeta);
+        } else if (exists) {
+            throw new CsvImportException("A table named \"" + target + "\" already exists in PUBLIC");
+        }
+    }
+
+    record TargetMapping(int sourceIndex, String sourceName, String targetName, ColumnMeta target) {
+    }
+
+    static List<TargetMapping> resolveMappings(CsvImportConfig config, TableMeta targetMeta) {
+        List<String> mapping = config.targetColumns();
+        if (!mapping.isEmpty() && mapping.size() != config.columns().size()) {
+            throw new CsvImportException("Column mapping must match the number of source columns ("
+                    + config.columns().size() + ")");
+        }
+        List<TargetMapping> result = new ArrayList<>();
+        Set<String> used = new HashSet<>();
+        for (int i = 0; i < config.columns().size(); i++) {
+            String targetName = mapping.isEmpty() ? config.columns().get(i).name()
+                    : mapping.get(i).trim();
+            if (targetName.isBlank()) {
+                continue;
+            }
+            ColumnMeta target = targetMeta.column(targetName);
+            if (target == null) {
+                // H2 unquoted metadata names are uppercase; match exact first, then case-insensitively.
+                for (ColumnMeta column : targetMeta.columns()) {
+                    if (column.name().equalsIgnoreCase(targetName)) {
+                        target = column;
+                        break;
+                    }
+                }
+            }
+            if (target == null) {
+                throw new CsvImportException("Column \"" + config.columns().get(i).name()
+                        + "\" maps to unknown target column \"" + targetName + "\" in table \""
+                        + targetMeta.ref().name() + "\"");
+            }
+            if (!used.add(target.name())) {
+                throw new CsvImportException("Target column \"" + target.name()
+                        + "\" is mapped more than once");
+            }
+            result.add(new TargetMapping(i, config.columns().get(i).name(), target.name(), target));
+        }
+        if (result.isEmpty()) {
+            throw new CsvImportException("At least one source column must map to a target column");
+        }
+        return result;
     }
 
     public static ImportResult importCsv(Workspace workspace, CsvImportConfig config,
@@ -114,7 +175,7 @@ public final class CsvImportService {
         }
         CsvImportConfig effective = new CsvImportConfig(config.file(), config.charset(), config.delimiter(),
                 config.quote(), config.backslashEscape(), config.hasHeader(), config.columns(),
-                config.targetTableName().trim());
+                config.targetTableName().trim(), config.append(), config.targetColumns());
         ImportResult result;
         try {
             result = workspace.withConnection(connection ->
@@ -136,7 +197,14 @@ public final class CsvImportService {
                                                      ProgressListener progress, BooleanSupplier cancelled)
             throws SQLException {
         String target = config.targetTableName().trim();
-        if (SchemaIntrospector.tableExists(connection, "PUBLIC", target)) {
+        List<TargetMapping> mappings = List.of();
+        if (config.append()) {
+            if (!SchemaIntrospector.tableExists(connection, "PUBLIC", target)) {
+                throw new CsvImportException("Target table \"" + target + "\" does not exist in PUBLIC");
+            }
+            TableMeta targetMeta = SchemaIntrospector.loadTable(connection, new TableRef("PUBLIC", target));
+            mappings = resolveMappings(config, targetMeta);
+        } else if (SchemaIntrospector.tableExists(connection, "PUBLIC", target)) {
             throw new CsvImportException("A table named \"" + target + "\" already exists in PUBLIC");
         }
         boolean createdTable = false;
@@ -144,13 +212,17 @@ public final class CsvImportService {
         boolean autoCommit = connection.getAutoCommit();
         try {
             connection.setAutoCommit(false);
-            String createSql = createTableSql(target, config.columns());
-            try (Statement statement = connection.createStatement()) {
-                statement.executeUpdate(createSql);
+            if (!config.append()) {
+                String createSql = createTableSql(target, config.columns());
+                try (Statement statement = connection.createStatement()) {
+                    statement.executeUpdate(createSql);
+                }
+                createdTable = true;
             }
-            createdTable = true;
 
-            String insertSql = insertSql(target, config.columns());
+            String insertSql = config.append()
+                    ? appendInsertSql(target, mappings)
+                    : insertSql(target, config.columns());
             CharSetReaderHolder readerHolder = openReader(config);
             try (Reader input = readerHolder.reader;
                  CsvReader csv = new CsvReader(input, config.delimiter(), config.quote(),
@@ -180,18 +252,38 @@ public final class CsvImportService {
                         throw new CsvImportException("Row " + rowNumber + ": expected " + config.columns().size()
                                 + " field(s) but found " + row.size());
                     }
-                    for (int col = 0; col < config.columns().size(); col++) {
-                        CsvColumnConfig column = config.columns().get(col);
-                        CsvField field = col < row.size() ? row.get(col) : new CsvField("", false);
-                        Object value;
-                        try {
-                            value = CsvValueConverter.convert(field, column);
-                        } catch (IllegalArgumentException e) {
-                            throw new CsvImportException("Row " + rowNumber + ", column \"" + column.name()
-                                    + "\": " + e.getMessage() + " (value: \"" + abbreviate(field.value())
-                                    + "\", expected " + column.type().sql() + ")");
+                    if (config.append()) {
+                        for (int param = 0; param < mappings.size(); param++) {
+                            TargetMapping mapping = mappings.get(param);
+                            CsvColumnConfig column = config.columns().get(mapping.sourceIndex());
+                            CsvField field = mapping.sourceIndex() < row.size()
+                                    ? row.get(mapping.sourceIndex()) : new CsvField("", false);
+                            Object value;
+                            try {
+                                value = CsvValueConverter.convertToTarget(field, column, mapping.target());
+                            } catch (IllegalArgumentException e) {
+                                throw new CsvImportException("Row " + rowNumber + ", column \""
+                                        + mapping.sourceName() + "\" -> \"" + mapping.targetName() + "\": "
+                                        + e.getMessage() + " (value: \"" + abbreviate(field.value())
+                                        + "\", expected " + mapping.target().displayType() + ")");
+                            }
+                            insert.setObject(param + 1, value);
                         }
-                        insert.setObject(col + 1, value);
+                    } else {
+                        for (int col = 0; col < config.columns().size(); col++) {
+                            CsvColumnConfig column = config.columns().get(col);
+                            CsvField field = col < row.size() ? row.get(col) : new CsvField("", false);
+                            Object value;
+                            try {
+                                value = CsvValueConverter.convert(field, column);
+                            } catch (IllegalArgumentException e) {
+                                throw new CsvImportException("Row " + rowNumber + ", column \""
+                                        + column.name() + "\": " + e.getMessage() + " (value: \""
+                                        + abbreviate(field.value()) + "\", expected "
+                                        + column.type().sql() + ")");
+                            }
+                            insert.setObject(col + 1, value);
+                        }
                     }
                     insert.addBatch();
                     batch++;
@@ -243,13 +335,13 @@ public final class CsvImportService {
         return new CharSetReaderHolder(CsvIo.openReader(config.file(), config.charset()));
     }
 
-    private static void checkCancelled(BooleanSupplier cancelled) {
+    static void checkCancelled(BooleanSupplier cancelled) {
         if ((cancelled != null && cancelled.getAsBoolean()) || Thread.currentThread().isInterrupted()) {
             throw new CsvImportCancelledException();
         }
     }
 
-    private static void rollbackAndDrop(Connection connection, String target, boolean createdTable,
+    static void rollbackAndDrop(Connection connection, String target, boolean createdTable,
                                         Throwable failure) {
         try {
             connection.rollback();
@@ -267,7 +359,7 @@ public final class CsvImportService {
         }
     }
 
-    private static String createTableSql(String target, List<CsvColumnConfig> columns) {
+    static String createTableSql(String target, List<CsvColumnConfig> columns) {
         List<String> definitions = new ArrayList<>();
         for (CsvColumnConfig column : columns) {
             definitions.add(SqlIdentifiers.quote(column.name()) + " " + column.type().sql());
@@ -276,11 +368,22 @@ public final class CsvImportService {
                 + String.join(", ", definitions) + ")";
     }
 
-    private static String insertSql(String target, List<CsvColumnConfig> columns) {
+    static String insertSql(String target, List<CsvColumnConfig> columns) {
         List<String> names = new ArrayList<>();
         List<String> placeholders = new ArrayList<>();
         for (CsvColumnConfig column : columns) {
             names.add(SqlIdentifiers.quote(column.name()));
+            placeholders.add("?");
+        }
+        return "INSERT INTO " + SqlIdentifiers.qualified("PUBLIC", target) + " ("
+                + String.join(", ", names) + ") VALUES (" + String.join(", ", placeholders) + ")";
+    }
+
+    private static String appendInsertSql(String target, List<TargetMapping> mappings) {
+        List<String> names = new ArrayList<>();
+        List<String> placeholders = new ArrayList<>();
+        for (TargetMapping mapping : mappings) {
+            names.add(SqlIdentifiers.quote(mapping.targetName()));
             placeholders.add("?");
         }
         return "INSERT INTO " + SqlIdentifiers.qualified("PUBLIC", target) + " ("

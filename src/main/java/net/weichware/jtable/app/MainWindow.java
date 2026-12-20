@@ -13,8 +13,12 @@ import net.weichware.jtable.query.SqlExecutionService;
 import net.weichware.jtable.storage.ProjectFiles;
 import net.weichware.jtable.ui.ColumnDisplaySettingsDialog;
 import net.weichware.jtable.ui.CsvWizardDialog;
+import net.weichware.jtable.ui.ExportDialog;
 import net.weichware.jtable.ui.NewTableDialog;
 import net.weichware.jtable.ui.SettingsDialog;
+import net.weichware.jtable.ui.SqlImportDialog;
+import net.weichware.jtable.ui.StructuredImportWizardDialog;
+import net.weichware.jtable.io.ImportFormat;
 import net.weichware.jtable.views.ViewDefinition;
 
 import javax.swing.BorderFactory;
@@ -119,6 +123,11 @@ public final class MainWindow extends JFrame {
     private JMenuItem saveItem;
     private JMenuItem saveAsItem;
     private JMenuItem importItem;
+    private JMenuItem importJsonItem;
+    private JMenuItem importXlsxItem;
+    private JMenuItem importSqlItem;
+    private JMenuItem exportItem;
+    private JMenuItem resolveSqlImportItem;
     private JMenuItem closeProjectItem;
     private JMenuItem exitItem;
     private JMenuItem newTableItem;
@@ -232,6 +241,21 @@ public final class MainWindow extends JFrame {
         importItem = new JMenuItem("Import CSV/TSV…");
         importItem.addActionListener(e -> requestImportCsv());
         fileMenu.add(importItem);
+        importJsonItem = new JMenuItem("Import JSON/NDJSON…");
+        importJsonItem.addActionListener(e -> requestImportStructured(ImportFormat.JSON));
+        fileMenu.add(importJsonItem);
+        importXlsxItem = new JMenuItem("Import XLSX…");
+        importXlsxItem.addActionListener(e -> requestImportStructured(ImportFormat.XLSX));
+        fileMenu.add(importXlsxItem);
+        importSqlItem = new JMenuItem("Import SQL Script…");
+        importSqlItem.addActionListener(e -> requestImportSql());
+        fileMenu.add(importSqlItem);
+        exportItem = new JMenuItem("Export…");
+        exportItem.addActionListener(e -> requestExport());
+        fileMenu.add(exportItem);
+        resolveSqlImportItem = new JMenuItem("Resolve SQL Import…");
+        resolveSqlImportItem.addActionListener(e -> resolveSqlPartialStateIfNeeded());
+        fileMenu.add(resolveSqlImportItem);
         fileMenu.addSeparator();
         closeProjectItem = new JMenuItem("Close Project");
         closeProjectItem.addActionListener(e -> requestCloseProject());
@@ -337,7 +361,7 @@ public final class MainWindow extends JFrame {
         JMenu helpMenu = new JMenu("Help");
         JMenuItem aboutItem = new JMenuItem("About jtabular");
         aboutItem.addActionListener(e -> JOptionPane.showMessageDialog(this,
-                "jtabular " + versionString() + "\nNative tabular data tool (M3)",
+                "jtabular " + versionString() + "\nNative tabular data tool (M4)",
                 "About jtabular", JOptionPane.INFORMATION_MESSAGE));
         helpMenu.add(aboutItem);
         menuBar.add(helpMenu);
@@ -1304,9 +1328,15 @@ public final class MainWindow extends JFrame {
         if (newProjectItem != null) {
             newProjectItem.setEnabled(!blocked);
             openItem.setEnabled(!blocked);
-            saveItem.setEnabled(!blocked);
-            saveAsItem.setEnabled(!blocked);
-            importItem.setEnabled(!blocked);
+            boolean partialBlocking = context.isSqlImportPartialStateBlocking();
+            saveItem.setEnabled(!blocked && !partialBlocking);
+            saveAsItem.setEnabled(!blocked && !partialBlocking);
+            importItem.setEnabled(!blocked && !partialBlocking);
+            importJsonItem.setEnabled(!blocked && !partialBlocking);
+            importXlsxItem.setEnabled(!blocked && !partialBlocking);
+            importSqlItem.setEnabled(!blocked && !partialBlocking);
+            exportItem.setEnabled(!blocked && active != null && active.canExport());
+            resolveSqlImportItem.setEnabled(!blocked && partialBlocking);
             closeProjectItem.setEnabled(!blocked);
             exitItem.setEnabled(!blocked);
             newTableItem.setEnabled(!blocked);
@@ -1443,6 +1473,9 @@ public final class MainWindow extends JFrame {
         if (context.isLifecycleBusy() || pendingWaiterActive) {
             return;
         }
+        if (!resolveSqlPartialStateIfNeeded()) {
+            return;
+        }
         runAfterPendingEdits(() -> {
             if (context.isLifecycleBusy()) {
                 return;
@@ -1458,6 +1491,9 @@ public final class MainWindow extends JFrame {
 
     private void requestSaveAs() {
         if (context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        if (!resolveSqlPartialStateIfNeeded()) {
             return;
         }
         runAfterPendingEdits(this::requestSaveAsNow);
@@ -1621,6 +1657,9 @@ public final class MainWindow extends JFrame {
         if (context.isLifecycleBusy()) {
             return;
         }
+        if (!resolveSqlPartialStateIfNeeded()) {
+            return;
+        }
         net.weichware.jtable.storage.Workspace ws = context.workspace();
         if (!ws.isDirty()) {
             proceed.run();
@@ -1644,8 +1683,112 @@ public final class MainWindow extends JFrame {
         saveTo(target, proceed);
     }
 
-    private void requestImportCsv() {
+    private boolean resolveSqlPartialStateIfNeeded() {
+        if (!context.isSqlImportPartialStateBlocking()) {
+            return true;
+        }
         if (context.isLifecycleBusy() || pendingWaiterActive) {
+            return false;
+        }
+        Path original = context.workspace().targetFile().orElse(null);
+        boolean canReopen = original != null && Files.isRegularFile(original);
+        String[] options = canReopen
+                ? new String[]{"Continue with Partial Import", "Discard Project", "Reopen Original File", "Cancel"}
+                : new String[]{"Continue with Partial Import", "Discard Project", "Cancel"};
+        int choice = JOptionPane.showOptionDialog(this,
+                "A failed SQL import left partial changes in the working copy.\n"
+                        + "Save is disabled until you continue with those changes or discard/reopen the project.",
+                "SQL import partial state", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null,
+                options, options[0]);
+        if (choice == 0) {
+            context.resolveSqlImportPartialState();
+            return true;
+        }
+        if (choice == 1) {
+            context.newProjectAsync(null,
+                    error -> showNonModalError("Could not create project", error));
+            return false;
+        }
+        if (canReopen && choice == 2) {
+            context.openProjectAsync(original, null,
+                    error -> showNonModalError("Could not reopen original file", error));
+            return false;
+        }
+        return false;
+    }
+
+    private void requestExport() {
+        if (context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            if (!context.isLifecycleBusy()) {
+                ExportDialog.show(this, context, activeTab());
+            }
+        });
+    }
+
+    private void requestImportStructured(ImportFormat format) {
+        if (context.isLifecycleBusy() || pendingWaiterActive
+                || context.isSqlImportPartialStateBlocking()) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            if (context.isLifecycleBusy()) {
+                return;
+            }
+            JFileChooser chooser = new JFileChooser();
+            Path current = context.workspace().targetFile().orElse(null);
+            if (current != null && current.getParent() != null) {
+                chooser.setCurrentDirectory(current.getParent().toFile());
+            } else {
+                chooser.setCurrentDirectory(new File(System.getProperty("user.home", ".")));
+            }
+            if (format == ImportFormat.XLSX) {
+                chooser.setDialogTitle("Import XLSX");
+                chooser.setFileFilter(new FileNameExtensionFilter("Excel workbook (*.xlsx)", "xlsx"));
+            } else {
+                chooser.setDialogTitle("Import JSON / NDJSON");
+                chooser.setFileFilter(new FileNameExtensionFilter("JSON / NDJSON (*.json, *.ndjson, *.jsonl)",
+                        "json", "ndjson", "jsonl"));
+            }
+            chooser.setAcceptAllFileFilterUsed(true);
+            if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+                return;
+            }
+            StructuredImportWizardDialog.show(this, context, chooser.getSelectedFile().toPath());
+        });
+    }
+
+    private void requestImportSql() {
+        if (context.isLifecycleBusy() || pendingWaiterActive
+                || context.isSqlImportPartialStateBlocking()) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            if (context.isLifecycleBusy()) {
+                return;
+            }
+            JFileChooser chooser = new JFileChooser();
+            Path current = context.workspace().targetFile().orElse(null);
+            if (current != null && current.getParent() != null) {
+                chooser.setCurrentDirectory(current.getParent().toFile());
+            } else {
+                chooser.setCurrentDirectory(new File(System.getProperty("user.home", ".")));
+            }
+            chooser.setDialogTitle("Import SQL Script");
+            chooser.setFileFilter(new FileNameExtensionFilter("SQL script (*.sql)", "sql"));
+            chooser.setAcceptAllFileFilterUsed(true);
+            if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+                return;
+            }
+            SqlImportDialog.show(this, context, chooser.getSelectedFile().toPath());
+        });
+    }
+
+    private void requestImportCsv() {
+        if (context.isLifecycleBusy() || pendingWaiterActive
+                || context.isSqlImportPartialStateBlocking()) {
             return;
         }
         runAfterPendingEdits(this::requestImportCsvNow);

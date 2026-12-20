@@ -88,7 +88,10 @@ public final class CsvWizardDialog {
         private final JComboBox<String> quoteCombo = new JComboBox<>(QUOTE_LABELS);
         private final JCheckBox backslashCheck = new JCheckBox("Backslash escapes");
         private final JCheckBox headerCheck = new JCheckBox("First row is header");
+        private final JCheckBox appendCheck = new JCheckBox("Append to existing table");
+        private final JComboBox<String> appendTableCombo = new JComboBox<>();
         private final JTextField targetField = new JTextField(22);
+        private List<String> targetTableColumns = List.of();
         private final JLabel fileLabel = new JLabel();
         private final JLabel hintLabel = new JLabel(" ");
         private final JProgressBar progressBar = new JProgressBar();
@@ -132,6 +135,7 @@ public final class CsvWizardDialog {
             dialog.add(south, BorderLayout.SOUTH);
 
             syncOptionsFromAnalysis();
+            populateAppendTables();
             rebuildColumnEditors();
             columnsTable.getModel().addTableModelListener(e -> previewModel.columnsChanged());
             loadAnalysisIntoUi();
@@ -199,6 +203,28 @@ public final class CsvWizardDialog {
             panel.add(new JLabel("Target table:"), gc);
             gc.gridx = 4;
             panel.add(targetField, gc);
+
+            row++;
+            gc.gridy = row;
+            gc.gridx = 0;
+            panel.add(new JLabel("Existing table:"), gc);
+            gc.gridx = 1;
+            gc.gridwidth = 2;
+            JPanel appendPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+            appendPanel.add(appendCheck);
+            appendPanel.add(appendTableCombo);
+            panel.add(appendPanel, gc);
+            gc.gridwidth = 1;
+            appendCheck.addActionListener(e -> {
+                if (!updating) {
+                    updateAppendMode();
+                }
+            });
+            appendTableCombo.addActionListener(e -> {
+                if (!updating) {
+                    loadAppendTargetColumns();
+                }
+            });
 
             charsetCombo.addActionListener(e -> {
                 if (!updating) {
@@ -334,6 +360,61 @@ public final class CsvWizardDialog {
             return panel;
         }
 
+        private void populateAppendTables() {
+            updating = true;
+            try {
+                appendTableCombo.removeAllItems();
+                try {
+                    for (net.weichware.jtable.model.TableRef ref : context.workspace().listTables()) {
+                        if ("PUBLIC".equals(ref.schema())) {
+                            appendTableCombo.addItem(ref.name());
+                        }
+                    }
+                } catch (RuntimeException ignored) {
+                    // workspace may be busy/closed; append remains empty
+                }
+                appendTableCombo.setEnabled(false);
+                updateAppendMode();
+            } finally {
+                updating = false;
+            }
+        }
+
+        private void updateAppendMode() {
+            boolean append = appendCheck.isSelected();
+            appendTableCombo.setEnabled(append && !importing);
+            targetField.setEnabled(!append && !importing);
+            if (append) {
+                loadAppendTargetColumns();
+            } else {
+                columnModel.setAppendMode(false);
+                columnModel.setTargetColumns(List.of());
+            }
+        }
+
+        private void loadAppendTargetColumns() {
+            if (!appendCheck.isSelected()) {
+                return;
+            }
+            Object selected = appendTableCombo.getSelectedItem();
+            if (selected == null) {
+                targetTableColumns = List.of();
+                columnModel.setTargetColumns(List.of());
+            } else {
+                try {
+                    targetTableColumns = context.workspace()
+                            .loadTable(new net.weichware.jtable.model.TableRef("PUBLIC", selected.toString()))
+                            .columns().stream().map(c -> c.name()).toList();
+                } catch (RuntimeException e) {
+                    targetTableColumns = List.of();
+                    hintLabel.setText("Could not load target table columns: " + e.getMessage());
+                }
+                columnModel.setAppendMode(true);
+                columnModel.setTargetColumns(targetTableColumns);
+            }
+            rebuildColumnEditors();
+        }
+
         private String charsetInput() {
             Object item = charsetCombo.isEditable()
                     ? charsetCombo.getEditor().getItem() : charsetCombo.getSelectedItem();
@@ -404,6 +485,13 @@ public final class CsvWizardDialog {
             JComboBox<String> combo = new JComboBox<>(typeItems.toArray(new String[0]));
             combo.setEditable(true);
             columnsTable.getColumnModel().getColumn(1).setCellEditor(new DefaultCellEditor(combo));
+            if (columnsTable.getColumnCount() > 3) {
+                Set<String> targets = new LinkedHashSet<>();
+                targets.add("(skip)");
+                targets.addAll(targetTableColumns);
+                JComboBox<String> targetCombo = new JComboBox<>(targets.toArray(new String[0]));
+                columnsTable.getColumnModel().getColumn(3).setCellEditor(new DefaultCellEditor(targetCombo));
+            }
         }
 
         private void reanalyzeFromOptions(Boolean headerOverride) {
@@ -472,9 +560,22 @@ public final class CsvWizardDialog {
                 };
             }
             char quote = quoteCombo.getSelectedIndex() == 1 ? '\'' : '"';
+            boolean append = appendCheck.isSelected();
+            String targetName;
+            List<String> mapping = List.of();
+            if (append) {
+                Object selected = appendTableCombo.getSelectedItem();
+                if (selected == null) {
+                    throw new IllegalArgumentException("Choose an existing table to append to");
+                }
+                targetName = selected.toString();
+                mapping = columnModel.targetColumns();
+            } else {
+                targetName = targetField.getText().trim();
+            }
             return new CsvImportConfig(analysis.file(), charset, delimiter, quote,
                     backslashCheck.isSelected(), headerCheck.isSelected(), columnModel.columns(),
-                    targetField.getText().trim());
+                    targetName, append, mapping);
         }
 
         private void stopCharsetDebounce() {
@@ -545,21 +646,71 @@ public final class CsvWizardDialog {
             quoteCombo.setEnabled(enabled);
             backslashCheck.setEnabled(enabled);
             headerCheck.setEnabled(enabled);
-            targetField.setEnabled(enabled);
+            targetField.setEnabled(enabled && !appendCheck.isSelected());
+            appendCheck.setEnabled(enabled);
+            appendTableCombo.setEnabled(enabled && appendCheck.isSelected());
             columnsTable.setEnabled(enabled);
             importButton.setEnabled(enabled);
         }
 
         private final class ColumnModel extends AbstractTableModel {
-            private static final String[] NAMES = {"Name", "Type", "Format pattern (DATE/TIME/TIMESTAMP)"};
+            private static final String[] NAMES = {"Name", "Type", "Format pattern (DATE/TIME/TIMESTAMP)",
+                    "Target column (append)"};
             private final List<CsvColumnConfig> columns = new ArrayList<>();
+            private final List<String> targetNames = new ArrayList<>();
             private final java.util.Map<Integer, String> invalidTypes = new java.util.LinkedHashMap<>();
+            private boolean appendMode;
 
             void setColumns(List<CsvColumnConfig> newColumns) {
                 columns.clear();
                 columns.addAll(newColumns);
+                targetNames.clear();
+                for (CsvColumnConfig column : newColumns) {
+                    targetNames.add("");
+                }
                 invalidTypes.clear();
+                autoMapTargets();
                 fireTableDataChanged();
+            }
+
+            void setAppendMode(boolean append) {
+                appendMode = append;
+                fireTableStructureChanged();
+            }
+
+            void setTargetColumns(List<String> targetColumns) {
+                this.availableTargets = targetColumns == null ? List.of() : List.copyOf(targetColumns);
+                if (appendMode && !columns.isEmpty()) {
+                    autoMapTargets();
+                }
+                fireTableDataChanged();
+            }
+
+            private List<String> availableTargets = List.of();
+
+            private void autoMapTargets() {
+                if (!appendMode) {
+                    return;
+                }
+                for (int i = 0; i < columns.size(); i++) {
+                    String sourceName = columns.get(i).name();
+                    String matched = "";
+                    for (String target : availableTargets) {
+                        if (target.equalsIgnoreCase(sourceName)) {
+                            matched = target;
+                            break;
+                        }
+                    }
+                    targetNames.set(i, matched);
+                }
+            }
+
+            List<String> targetColumns() {
+                List<String> result = new ArrayList<>(columns.size());
+                for (int i = 0; i < columns.size(); i++) {
+                    result.add(i < targetNames.size() ? targetNames.get(i) : "");
+                }
+                return result;
             }
 
             List<CsvColumnConfig> columns() {
@@ -593,7 +744,7 @@ public final class CsvWizardDialog {
 
             @Override
             public boolean isCellEditable(int rowIndex, int columnIndex) {
-                return true;
+                return columnIndex != 3 || appendMode;
             }
 
             @Override
@@ -603,7 +754,11 @@ public final class CsvWizardDialog {
                     case 0 -> column.name();
                     case 1 -> invalidTypes.containsKey(rowIndex)
                             ? invalidTypes.get(rowIndex) : column.type().sql();
-                    default -> column.formatPattern();
+                    case 2 -> column.formatPattern();
+                    default -> {
+                        String target = rowIndex < targetNames.size() ? targetNames.get(rowIndex) : "";
+                        yield target.isBlank() ? "(skip)" : target;
+                    }
                 };
             }
 
@@ -632,10 +787,18 @@ public final class CsvWizardDialog {
                             fireTableRowsUpdated(rowIndex, rowIndex);
                         }
                     }
-                    default -> {
+                    case 2 -> {
                         columns.set(rowIndex, column.withFormatPattern(value));
                         fireTableRowsUpdated(rowIndex, rowIndex);
                         previewModel.fireTableDataChanged();
+                    }
+                    default -> {
+                        while (targetNames.size() < columns.size()) {
+                            targetNames.add("");
+                        }
+                        String mapped = "(skip)".equals(value.trim()) ? "" : value.trim();
+                        targetNames.set(rowIndex, mapped);
+                        fireTableRowsUpdated(rowIndex, rowIndex);
                     }
                 }
             }

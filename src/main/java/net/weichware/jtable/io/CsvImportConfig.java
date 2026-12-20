@@ -4,7 +4,12 @@ import java.nio.charset.Charset;
 import java.nio.file.Path;
 import java.util.List;
 
-/** Fully configured CSV/TSV import request. */
+/**
+ * Fully configured CSV/TSV import request. For append mode ({@code append == true}) the
+ * target table must already exist and {@code targetColumns} optionally maps each source
+ * column position to a target column name (blank skips that source column); an empty list
+ * maps by matching source column names to target columns.
+ */
 public record CsvImportConfig(
         Path file,
         Charset charset,
@@ -13,11 +18,33 @@ public record CsvImportConfig(
         boolean backslashEscape,
         boolean hasHeader,
         List<CsvColumnConfig> columns,
-        String targetTableName) {
+        String targetTableName,
+        boolean append,
+        List<String> targetColumns) {
 
     public CsvImportConfig {
         columns = columns == null ? List.of() : List.copyOf(columns);
         targetTableName = targetTableName == null ? "" : targetTableName.trim();
         charset = charset == null ? java.nio.charset.StandardCharsets.UTF_8 : charset;
+        targetColumns = targetColumns == null ? List.of()
+                : targetColumns.stream().map(v -> v == null ? "" : v.trim()).toList();
+    }
+
+    /** Backward-compatible create-new-table configuration. */
+    public CsvImportConfig(Path file, Charset charset, char delimiter, char quote,
+                           boolean backslashEscape, boolean hasHeader,
+                           List<CsvColumnConfig> columns, String targetTableName) {
+        this(file, charset, delimiter, quote, backslashEscape, hasHeader, columns, targetTableName,
+                false, List.of());
+    }
+
+    public CsvImportConfig withAppend(boolean appendValue) {
+        return new CsvImportConfig(file, charset, delimiter, quote, backslashEscape, hasHeader,
+                columns, targetTableName, appendValue, targetColumns);
+    }
+
+    public CsvImportConfig withTargetColumns(List<String> mapping) {
+        return new CsvImportConfig(file, charset, delimiter, quote, backslashEscape, hasHeader,
+                columns, targetTableName, append, mapping);
     }
 }

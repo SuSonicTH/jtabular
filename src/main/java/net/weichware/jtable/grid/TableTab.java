@@ -18,6 +18,7 @@ import net.weichware.jtable.model.TypeConverter;
 import net.weichware.jtable.query.ResultMaterializer;
 import net.weichware.jtable.storage.FileSettings;
 import net.weichware.jtable.storage.Workspace;
+import net.weichware.jtable.io.ExportSource;
 import net.weichware.jtable.ui.RequiredValuesDialog;
 import net.weichware.jtable.views.ViewBuilderDialog;
 import net.weichware.jtable.views.ViewDefinition;
@@ -1306,6 +1307,45 @@ public final class TableTab {
         }
         applyModelToTable();
         showBrokenViewPanel(currentView, message);
+    }
+
+    /** True when the active tab content can be exported right now. */
+    public boolean canExport() {
+        if (disposed || broken || viewBroken || viewLoading) {
+            return false;
+        }
+        if (currentView != null) {
+            return viewSource != null && !viewSource.isClosed();
+        }
+        if (resultSource != null) {
+            return !resultSource.isClosed();
+        }
+        return source != null;
+    }
+
+    /**
+     * Builds an export source for the active tab. For base tables {@code currentState}
+     * selects the current header filters/sorts (vs raw table data in default identity
+     * order); for views/results it selects outer header filters/sorts vs original order.
+     */
+    public ExportSource exportSource(boolean currentState) {
+        if (!canExport()) {
+            throw new IllegalStateException(isViewBroken() ? viewErrorMessage()
+                    : (isBroken() ? "Table is unavailable" : "Nothing is loaded to export"));
+        }
+        FilterSet effectiveFilters = currentState ? filters : FilterSet.empty();
+        List<SortKey> effectiveSorts = currentState ? sortState.keys() : List.of();
+        if (resultSource != null) {
+            return ExportSource.materialized(resultSource, effectiveFilters, effectiveSorts);
+        }
+        if (currentView != null) {
+            return ExportSource.materialized(viewSource.materialized(), effectiveFilters, effectiveSorts);
+        }
+        return ExportSource.baseTable(workspace, meta, effectiveFilters, effectiveSorts);
+    }
+
+    public boolean hasActiveFiltersOrSort() {
+        return !filters.isEmpty() || !sortState.keys().isEmpty();
     }
 
     public boolean isEditableSource() {

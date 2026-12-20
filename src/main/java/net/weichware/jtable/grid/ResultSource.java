@@ -206,6 +206,11 @@ public final class ResultSource implements AutoCloseable {
         }
     }
 
+    /** Dedicated materialization session (used by export streaming under its lock). */
+    public Workspace.Session session() {
+        return session;
+    }
+
     public boolean isClosed() {
         return session.isClosed();
     }

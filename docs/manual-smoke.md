@@ -142,9 +142,24 @@ Status 2026-12-20: implementation complete; `./mvnw test` is green headless and 
 
 ## M4 — File formats
 
-- [ ] Export CSV/TSV/JSON array/NDJSON/XLSX/SQL: source selection (raw/current view/filter/sort), all/result scope, options, raw vs formatted, progress/cancel, large output.
-- [ ] Import TSV/JSON/NDJSON/XLSX/SQL via shared wizard: preview/inference, JSON union keys/nesting text, XLSX sheet picker, SQL script partial-state handling and Save disabled until continue/discard.
-- [ ] CSV append/column mapping options.
+Status 2026-12-20: implementation complete; `./mvnw test` is green headless and `./mvnw package` builds the runnable jar. Automated tests/launch verification completed; interactive desktop smoke items below remain for a human on a display.
+
+### Automated tests and launch verification (completed)
+
+- [x] Delimited export (`FileFormatsTest`): CSV/TSV raw canonical values (ISO temporals, plain decimals, booleans), null representation, quote/delimiter/newline/embedded-quote escaping, header toggle, formatted export with per-column format overrides and boolean display text, filtered/sorted base-table source ordering, progress callback and exact row counts.
+- [x] JSON/NDJSON export and import (`FileFormatsTest`): Jackson streaming array/NDJSON output, null/boolean/number fidelity, round-trip type inference, JSON union keys stable order, missing keys NULL, quoted empty strings preserved, nested objects/arrays stored as compact JSON text, streaming import batching and table creation.
+- [x] XLSX export/import (`FileFormatsTest`): SXSSF streaming export of 250 rows across the 100-row window, typed numeric/boolean/date cells, sheet-name sanitization, event-model/StAX streaming reader, sheet listing/picker, header detection/override, multi-sheet workbook selected-sheet import and date/number inference.
+- [x] SQL script export/import (`FileFormatsTest`): schema DDL + typed literal INSERT export, import into another workspace with committed rows, failure after DDL+DML reports partial state, executed count/statement number/offset, rolls back pending DML while keeping implicit DDL changes, first-statement failure reports no partial state, cancellation stops before execution.
+- [x] CSV append/mapping (`FileFormatsTest`): append to existing table with mapped source columns, skipped column, case-insensitive target matching, quoted-empty string vs unquoted NULL, target length/type validation, invalid row error reporting and full rollback leaving existing rows/table intact.
+- [x] Export cancellation/materialized source (`FileFormatsTest`): cooperative cancellation deletes the partial output file; exporting a materialized result with outer header filter uses internal positional columns and preserves JSON escaping. `TabularImportService`/`CsvImportService` memory promotion, batching and rollback are covered by the same suite; `./mvnw package` builds the runnable jar.
+- [x] Runnable jar launch on Linux display (`DISPLAY=:0`) with explicit config/workspace dirs: FlatLaf shell starts, log records `Main window shown`, clean exit.
+
+### Interactive desktop smoke (manual — not yet performed in this automated session)
+
+- [ ] Export dialog: format/source selection (raw table vs current view/filter/sort), header/delimiter/quote/encoding/NULL text, raw vs formatted values, XLSX sheet name, file extension/overwrite confirmation, progress/cancel on a large export, cancel deletes partial file.
+- [ ] Import JSON/NDJSON and XLSX wizards: preview/type edits/pattern fields, XLSX sheet picker and header toggle updating preview, target validation, progress/cancel, error keeps wizard open, success opens imported table.
+- [ ] Import SQL script dialog: bounded preview, progress/cancel, statement number/offset failure details, partial-state dialog Continue with Partial Import / Discard Project / Reopen Original File, Save disabled until resolved, File → Resolve SQL Import… flow.
+- [ ] CSV wizard append: existing-table combo, per-column target mapping including `(skip)`, validation messages for missing/duplicate mappings, successful append and rollback on error.
 
 ## M5 — Foreign databases, drivers, credentials
 

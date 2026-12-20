@@ -44,7 +44,7 @@ public final class TransactionControl {
     }
 
     /** Extracts the first few unquoted identifier keywords, skipping whitespace and comments. */
-    static List<String> leadingTokens(String sql, int max) {
+    public static List<String> leadingTokens(String sql, int max) {
         List<String> tokens = new ArrayList<>();
         if (sql == null) {
             return tokens;

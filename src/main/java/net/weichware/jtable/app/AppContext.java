@@ -12,6 +12,12 @@ import net.weichware.jtable.grid.TableSource;
 import net.weichware.jtable.grid.TableTab;
 import net.weichware.jtable.io.CsvImportConfig;
 import net.weichware.jtable.io.CsvImportService;
+import net.weichware.jtable.io.ExportCancelledException;
+import net.weichware.jtable.io.ExportRequest;
+import net.weichware.jtable.io.ExportService;
+import net.weichware.jtable.io.SqlImportService;
+import net.weichware.jtable.io.TabularImportConfig;
+import net.weichware.jtable.io.TabularImportService;
 import net.weichware.jtable.model.StyleRule;
 import net.weichware.jtable.model.StyleRuleValidator;
 import net.weichware.jtable.model.TableDdl;
@@ -56,6 +62,7 @@ public final class AppContext {
     private volatile MainWindow window;
     private final List<Path> recentFiles = new ArrayList<>();
     private String startupWarning;
+    private volatile boolean sqlImportPartialStateBlocking;
 
     private AppContext(ConfigLocator config, SettingsStore settingsStore, GlobalSettings globalSettings,
                        Workspace workspace, String initialWarning) {
@@ -246,11 +253,8 @@ public final class AppContext {
                 final SqlExecutionService.ExecutionResult result = execution;
                 final String failure = error;
                 SwingUtilities.invokeLater(() -> {
-                    lifecycleBusy.set(false);
+                    setLifecycleBusy(false);
                     MainWindow current = window;
-                    if (current != null) {
-                        current.onLifecycleBusyChanged();
-                    }
                     if (ws != workspace) {
                         if (failure != null) {
                             onError.accept(failure);
@@ -556,6 +560,7 @@ public final class AppContext {
                         return;
                     }
                     workspace = next;
+                    sqlImportPartialStateBlocking = false;
                     displayFormats = next.displayFormats();
                     MainWindow current = window;
                     if (current != null) {
@@ -649,6 +654,7 @@ public final class AppContext {
                         return;
                     }
                     workspace = next;
+                    sqlImportPartialStateBlocking = false;
                     displayFormats = nextFormats;
                     recentFiles.clear();
                     recentFiles.addAll(RecentFiles.load(settingsStore));
@@ -731,6 +737,253 @@ public final class AppContext {
                             onSuccess.run();
                         }
                         openTable(new TableRef("PUBLIC", imported.tableName()));
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(messageOf(e));
+        }
+    }
+
+    /** True after a failed SQL-script import left partial state until the user resolves it. */
+    public boolean isSqlImportPartialStateBlocking() {
+        return sqlImportPartialStateBlocking;
+    }
+
+    public void setSqlImportPartialStateBlocking(boolean blocking) {
+        sqlImportPartialStateBlocking = blocking;
+        workspaceStateChanged();
+    }
+
+    public void resolveSqlImportPartialState() {
+        sqlImportPartialStateBlocking = false;
+        workspaceStateChanged();
+    }
+
+    /** Runs a streaming export on the long-op executor with progress/cancel and EDT callbacks. */
+    public void exportAsync(ExportRequest request, BooleanSupplier cancelled, LongConsumer progress,
+                            Runnable onSuccess, Consumer<String> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        Workspace ws = workspace;
+        setLifecycleBusy(true);
+        status("Exporting…");
+        try {
+            ws.submitLong(() -> {
+                ExportService.ExportResult result = null;
+                String error = null;
+                try {
+                    result = ExportService.export(ws, request, rows -> {
+                        if (progress != null) {
+                            SwingUtilities.invokeLater(() -> {
+                                if (ws == workspace) {
+                                    progress.accept(rows);
+                                }
+                            });
+                        }
+                    }, cancelled);
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                }
+                final ExportService.ExportResult exported = result;
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    lifecycleBusy.set(false);
+                    MainWindow current = window;
+                    if (current != null) {
+                        current.onLifecycleBusyChanged();
+                    }
+                    if (ws != workspace) {
+                        if (failure != null) {
+                            onError.accept(failure);
+                        }
+                        return;
+                    }
+                    if (failure != null) {
+                        status(failure.toLowerCase(java.util.Locale.ROOT).contains("cancel")
+                                ? "Export cancelled" : failure);
+                        onError.accept(failure);
+                    } else {
+                        status("Exported " + exported.rowCount() + " row(s) to " + exported.file());
+                        if (onSuccess != null) {
+                            onSuccess.run();
+                        }
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(messageOf(e));
+        }
+    }
+
+    /** Runs JSON/NDJSON/XLSX import on the long-op executor with progress/cancel. */
+    public void importTableAsync(TabularImportConfig config, BooleanSupplier cancelled,
+                                 LongConsumer progress, Runnable onSuccess, Consumer<String> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        closeResultTabsBeforeLifecycle();
+        Workspace ws = workspace;
+        setLifecycleBusy(true);
+        status("Importing " + config.format().displayName() + "…");
+        try {
+            ws.submitLong(() -> {
+                CsvImportService.ImportResult result = null;
+                String error = null;
+                try {
+                    result = TabularImportService.importTable(ws, config, rows -> {
+                        if (progress != null) {
+                            SwingUtilities.invokeLater(() -> {
+                                if (ws == workspace) {
+                                    progress.accept(rows);
+                                }
+                            });
+                        }
+                    }, cancelled);
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                }
+                final CsvImportService.ImportResult imported = result;
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    setLifecycleBusy(false);
+                    MainWindow current = window;
+                    if (ws != workspace) {
+                        if (failure != null) {
+                            onError.accept(failure);
+                        }
+                        return;
+                    }
+                    if (current != null) {
+                        current.refreshTabsAfterLifecycle();
+                        current.refreshExplorer();
+                        current.updateTitle();
+                        current.updateActions();
+                    }
+                    if (failure != null) {
+                        status(failure);
+                        onError.accept(failure);
+                    } else {
+                        status("Imported " + imported.rowCount() + " row(s) into \"" + imported.tableName() + "\"");
+                        if (current != null) {
+                            current.updateTitle();
+                        }
+                        if (onSuccess != null) {
+                            onSuccess.run();
+                        }
+                        openTable(new TableRef("PUBLIC", imported.tableName()));
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(messageOf(e));
+        }
+    }
+
+    /**
+     * Reads and executes an H2 SQL script on the long-op executor. The final result
+     * (including partial-state information on failure) is delivered on the EDT.
+     */
+    public void importSqlAsync(Path file, BooleanSupplier cancelled, LongConsumer progress,
+                               Consumer<SqlImportService.ImportResult> onResult,
+                               Consumer<String> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        closeResultTabsBeforeLifecycle();
+        Workspace ws = workspace;
+        setLifecycleBusy(true);
+        status("Importing SQL script…");
+        try {
+            ws.submitLong(() -> {
+                SqlImportService.ImportResult result = null;
+                String error = null;
+                try {
+                    String script = SqlImportService.readScript(file);
+                    result = SqlImportService.execute(ws, script, rows -> {
+                        if (progress != null) {
+                            SwingUtilities.invokeLater(() -> {
+                                if (ws == workspace) {
+                                    progress.accept(rows);
+                                }
+                            });
+                        }
+                    }, cancelled);
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                }
+                final SqlImportService.ImportResult imported = result;
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    setLifecycleBusy(false);
+                    MainWindow current = window;
+                    if (ws != workspace) {
+                        if (failure != null) {
+                            onError.accept(failure);
+                        }
+                        return;
+                    }
+                    if (failure != null) {
+                        if (current != null) {
+                            current.refreshTabsAfterLifecycle();
+                            current.refreshExplorer();
+                            current.updateTitle();
+                            current.updateActions();
+                        }
+                        status(failure);
+                        onError.accept(failure);
+                        return;
+                    }
+                    if (imported.partialState()) {
+                        sqlImportPartialStateBlocking = true;
+                    }
+                    String notice = null;
+                    if (imported.recovery().changed()) {
+                        net.weichware.jtable.storage.Workspace.SqlRecovery recovery = imported.recovery();
+                        if (recovery.metadataRecreated() || recovery.recreatedWorkspace()) {
+                            if (current != null) {
+                                current.onWorkspaceReplaced();
+                            }
+                            notice = "Project workspace recovered after destructive SQL; "
+                                    + (recovery.recreatedWorkspace() ? "database file recreated"
+                                    : "internal metadata schema recreated")
+                                    + "; file display defaults restored; views are gone";
+                        } else if (current != null) {
+                            current.closeResultTabs();
+                            current.refreshTabsAfterLifecycle();
+                        }
+                    }
+                    if (current != null && (imported.executedCount() > 0 || imported.recovery().changed())) {
+                        current.refreshTabsAfterLifecycle();
+                        current.refreshExplorer();
+                        current.updateTitle();
+                    }
+                    if (imported.success()) {
+                        status(notice != null ? notice
+                                : "SQL script imported: " + imported.executedCount() + " statement(s)");
+                    } else {
+                        String message = "SQL import failed at statement " + imported.failedNumber()
+                                + " (offset " + imported.failedOffset() + "): " + imported.errorMessage();
+                        status(message);
+                    }
+                    if (current != null) {
+                        current.updateActions();
+                    }
+                    if (notice != null) {
+                        showNonModalError("Project workspace recovered", notice);
+                    }
+                    if (onResult != null) {
+                        onResult.accept(imported);
                     }
                 });
                 return null;
