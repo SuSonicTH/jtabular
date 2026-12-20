@@ -6,6 +6,8 @@ import net.weichware.jtable.config.ColumnDisplayLayout;
 import net.weichware.jtable.grid.TableTab;
 import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.model.DisplayFormatValidator;
+import net.weichware.jtable.model.StyleRule;
+import net.weichware.jtable.model.StyleRuleValidator;
 import net.weichware.jtable.model.TableMeta;
 
 import javax.swing.BorderFactory;
@@ -17,6 +19,7 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
 import javax.swing.JTable;
 import javax.swing.ListSelectionModel;
 import javax.swing.table.AbstractTableModel;
@@ -29,9 +32,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Column display settings dialog for a base table: label, visibility, order, width px,
- * alignment override and format override pattern. Validation happens in the headless
- * {@link ColumnModel} before metadata is written.
+ * Column display settings dialog for a base table or view: label, visibility, order,
+ * width px, alignment override, format override and owner conditional style rules.
+ * Validation happens in headless models before metadata is written.
  */
 public final class ColumnDisplaySettingsDialog {
 
@@ -203,9 +206,12 @@ public final class ColumnDisplaySettingsDialog {
         TableMeta meta = tab.meta();
         ColumnDisplayLayout layout = tab.displayLayout();
         ColumnModel model = new ColumnModel(meta, layout);
+        boolean viewMode = tab.currentView() != null;
+        String title = viewMode
+                ? "Display Settings — View \"" + tab.currentView().name() + "\" on " + tab.ref().displayName()
+                : "Display Settings — " + tab.ref().displayName();
         Window owner = parent == null ? null : javax.swing.SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Column Display Settings — " + tab.ref().displayName(),
-                JDialog.ModalityType.APPLICATION_MODAL);
+        JDialog dialog = new JDialog(owner, title, JDialog.ModalityType.APPLICATION_MODAL);
         dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
 
         JTable table = new JTable(model);
@@ -230,6 +236,18 @@ public final class ColumnDisplaySettingsDialog {
         JLabel hint = new JLabel("<html>Order is a 0-based sort index; hidden columns stay defined. Format override "
                 + "applies to numeric and date/time columns (blank = inherited default).</html>");
         hint.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        JPanel columnsPanel = new JPanel(new BorderLayout());
+        columnsPanel.add(hint, BorderLayout.NORTH);
+        columnsPanel.add(new JScrollPane(table), BorderLayout.CENTER);
+
+        List<String> columnNames = meta.columns().stream().map(ColumnMeta::name).toList();
+        StyleRuleEditorPanel stylePanel = new StyleRuleEditorPanel(tab.ownStyleRules(), columnNames, false,
+                rules -> StyleRuleValidator.validate(rules, meta, layout, tab.formats()),
+                tab.styleOwnerScope(), tab.styleOwnerId());
+        JTabbedPane tabbed = new JTabbedPane();
+        tabbed.addTab("Columns", columnsPanel);
+        tabbed.addTab("Conditional Styles", stylePanel);
+
         JButton save = new JButton("Save");
         JButton cancel = new JButton("Cancel");
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
@@ -241,30 +259,29 @@ public final class ColumnDisplaySettingsDialog {
             if (table.isEditing() && !table.getCellEditor().stopCellEditing()) {
                 return;
             }
-            List<String> errors = model.validationErrors();
+            List<String> errors = new ArrayList<>(model.validationErrors());
             if (!errors.isEmpty()) {
                 JOptionPane.showMessageDialog(dialog, String.join("\n", errors),
-                        "Invalid column display settings", JOptionPane.WARNING_MESSAGE);
+                        "Invalid display settings", JOptionPane.WARNING_MESSAGE);
                 return;
             }
-            List<String> saveErrors = tab.saveDisplaySettings(model.toDisplays());
+            List<String> saveErrors = tab.saveDisplayAndStyleSettings(model.toDisplays(), stylePanel.getRules());
             if (!saveErrors.isEmpty()) {
                 JOptionPane.showMessageDialog(dialog, String.join("\n", saveErrors),
-                        "Could not save column display settings", JOptionPane.WARNING_MESSAGE);
+                        "Invalid display settings or conditional style rules", JOptionPane.WARNING_MESSAGE);
                 return;
             }
             dialog.dispose();
         });
 
         JPanel content = new JPanel(new BorderLayout());
-        content.add(hint, BorderLayout.NORTH);
-        content.add(new JScrollPane(table), BorderLayout.CENTER);
+        content.add(tabbed, BorderLayout.CENTER);
         content.add(buttons, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        dialog.setPreferredSize(new Dimension(820, 360));
+        dialog.setPreferredSize(new Dimension(960, 470));
         dialog.pack();
         dialog.setLocationRelativeTo(parent);
-        context.status("Editing column display settings for " + tab.ref().displayName());
+        context.status("Editing display settings for " + tab.ref().displayName());
         dialog.setVisible(true);
     }
 

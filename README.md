@@ -10,7 +10,7 @@ everything since the last successful Save while the original file remains untouc
 
 ## Status
 
-**M2 — SQL console and settings UX** is implemented (on top of M1):
+**M3 — Views, joins, conditional styles** is implemented (on top of M2):
 
 - Working-copy project lifecycle: new in-memory project, promotion to a file workspace, Open
   (copy-on-open), Save / Save As with free-space checks, fsync and atomic replace (with portable
@@ -62,12 +62,41 @@ everything since the last successful Save while the original file remains untouc
   marks the project dirty.
 - **Grid copy & shortcuts**: Ctrl/Cmd+C copies selected cells as TSV (embedded tabs/newlines/
   quotes are quoted), standard cell selection, properties panel edits.
+- **Views (M3)**: app-only saved views per base table (`_jtabular_view_`, not H2 objects) with
+  SQL or builder mode, unique non-reserved names and at most one default view; explorer shows views
+  nested under their table; table tab view picker ("Table" + views) selects the default view on open,
+  falls back to Table with a notice if the default view is broken, clears temporary filters/sorts on
+  view switches, and shows a broken-view error panel with Edit view…/Close Tab when a view fails.
+  The view manager creates, edits, duplicates (with view display/style metadata), deletes, and sets or
+  clears the default view. SQL views validate as a single SELECT/WITH query without `?` parameters
+  and with unique output labels, with background preview. Read-only views materialize once into a
+  session-local result table and reuse the virtual grid's sorting, filtering, distinct-value search
+  and TSV copy.
+- **Visual view builder**: base table plus INNER/LEFT/RIGHT/FULL/CROSS joins with editable aliases,
+  self-joins and equality conditions; available-column picker with output aliases and ordering;
+  AND-ed filter conditions with typed H2 literals; generated SQL preview/editable SQL tab with
+  validation and first-50-row preview; builder JSON round-trip and one-way SQL escape warning that
+  permanently discards builder metadata. H2 has no FULL OUTER JOIN syntax, so FULL joins are
+  emulated with a LEFT JOIN + unmatched RIGHT JOIN UNION ALL query.
+- **View display settings and metadata**: per-view column label/visibility/order/width/alignment/
+  format overrides keyed by output labels with view > FILE > built-in precedence; changing a view's
+  SQL output columns removes stale display/style metadata (with warning) and appends new labels at
+  the end of the current order; SQL column changes reload open views and reconcile metadata.
+- **Conditional styles**: ordered per-owner rule lists for TABLE/VIEW plus snapshot DEFAULT rules
+  (stored in settings.db and snapshotted into projects), with list inheritance (owner's non-empty
+  list replaces DEFAULT, never concatenates). Operators EQ/NE/GT/GE/LT/LE/BETWEEN/CONTAINS/
+  STARTS_WITH/IS_NULL with typed literal parsing, NULL matching only IS_NULL, first-match-wins
+  foreground/background ARGB and tri-state bold/italic; grid renderer applies rules per raw cell
+  value. Column Display Settings has a Conditional Styles tab with Add/Remove/Up/Down, column
+  selector, operator/value fields, optional color pickers, tri-state bold/italic and sample preview;
+  Settings edits default style rules per scope and Copy global defaults copies display defaults and
+  default rules together.
 
-The automated headless suite is green (M0–M2). Visual/interactive desktop smoke items and real
+The automated headless suite is green (M0–M3). Visual/interactive desktop smoke items and real
 cross-platform checks are tracked separately in [`docs/manual-smoke.md`](docs/manual-smoke.md).
 
-Planned later milestones: M3 views/joins/conditional styles, M4 additional formats/export,
-M5 foreign databases/drivers/credentials, M6 table/index management.
+Planned later milestones: M4 additional formats/export, M5 foreign databases/drivers/credentials,
+M6 table/index management.
 
 ## Requirements
 
@@ -113,12 +142,14 @@ The config directory holds `settings.db` and `logs/jtabular.log` (rolling 10 MB 
 | Add row / delete selected rows | Insert / Delete or toolbar buttons |
 | Sort header | Click header (Shift-click for multi-sort priority) |
 | Column filter | Click funnel icon in the rightmost 22 px of a header |
+| Manage views | Table → Manage Views… (or toolbar Views… on a table tab) |
+| View picker | Toolbar View combo: Table or any saved view for that table |
 
 ## Documentation
 
 - [`PLAN.md`](PLAN.md) — implementation contract and milestone plan.
 - [`docs/decisions.md`](docs/decisions.md) — implementation decisions taken where the plan left
-  choices open (M0–M2).
+  choices open (M0–M3).
 - [`docs/m0-findings.md`](docs/m0-findings.md) — M0 foundation findings, pinned versions and
   thresholds.
 - [`docs/manual-smoke.md`](docs/manual-smoke.md) — per-milestone manual and cross-platform

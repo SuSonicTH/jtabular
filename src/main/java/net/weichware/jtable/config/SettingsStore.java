@@ -35,7 +35,7 @@ public final class SettingsStore implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(SettingsStore.class);
 
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 2;
     public static final String SCOPE_GLOBAL = "GLOBAL";
     public static final String SCOPE_UI = "UI";
     public static final String OWNER_DEFAULT = "DEFAULT";
@@ -79,6 +79,8 @@ public final class SettingsStore implements AutoCloseable {
                 st.executeUpdate("CREATE TABLE IF NOT EXISTS _jtabular_setting_ ("
                         + "scope VARCHAR NOT NULL, owner VARCHAR NOT NULL, name VARCHAR NOT NULL, "
                         + "\"value\" VARCHAR, PRIMARY KEY (scope, owner, name))");
+                // Schema version 2 (M3): global DEFAULT conditional style rules source table.
+                st.executeUpdate(MetadataSchema.CREATE_STYLE_RULE);
             }
             String existing = getMeta(connection, "schema_version");
             if (existing == null) {
@@ -168,6 +170,15 @@ public final class SettingsStore implements AutoCloseable {
 
     public Optional<String> getUiWithFallback(String name, String fallback) {
         return getWithFallback(SCOPE_UI, OWNER_MAIN, name, fallback);
+    }
+
+    /** Records a user-visible read-fallback warning (deduplicated against the last warning). */
+    public void recordReadWarning(String warning) {
+        String text = warning == null ? "Settings database could not be read; using built-in defaults" : warning;
+        String previous = lastReadWarning.getAndSet(text);
+        if (previous == null || !previous.equals(text)) {
+            LOG.warn(text);
+        }
     }
 
     /** Returns and clears the most recent read-fallback warning, if any. */

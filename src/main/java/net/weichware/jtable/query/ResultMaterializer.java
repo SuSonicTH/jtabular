@@ -57,6 +57,12 @@ public final class ResultMaterializer {
     public static ResultSource materialize(Workspace workspace, ResultSet resultSet, String title,
                                            BooleanSupplier cancelled, LongConsumer rowsProgress)
             throws SQLException {
+        return materialize(workspace, resultSet, title, null, cancelled, rowsProgress);
+    }
+
+    public static ResultSource materialize(Workspace workspace, ResultSet resultSet, String title,
+                                           TableRef suppliedRef, BooleanSupplier cancelled,
+                                           LongConsumer rowsProgress) throws SQLException {
         ResultSetMetaData metaData = resultSet.getMetaData();
         int columnCount = metaData.getColumnCount();
         List<ColumnMeta> columns = new ArrayList<>(columnCount);
@@ -86,7 +92,8 @@ public final class ResultMaterializer {
                     false, 0, false, false, category));
             storageColumns.add(storageColumn(jdbcType, typeName, precision, scale, category));
         }
-        TableRef syntheticRef = new TableRef("RESULT", title == null || title.isBlank() ? "Result" : title);
+        TableRef syntheticRef = suppliedRef != null ? suppliedRef
+                : new TableRef("RESULT", title == null || title.isBlank() ? "Result" : title);
         TableMeta tableMeta = new TableMeta(syntheticRef, columns);
 
         String tempName = "jres_" + TEMP_SEQ.incrementAndGet();

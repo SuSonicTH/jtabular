@@ -120,10 +120,25 @@ Status 2026-12-20: implementation complete; `./mvnw test` is green headless and 
 
 ## M3 — Views, joins, conditional styles
 
+Status 2026-12-20: implementation complete; `./mvnw test` is green headless and `./mvnw package` builds the runnable jar. Automated tests/launch verification completed; interactive desktop smoke items below remain for a human on a display.
+
+### Automated tests and launch verification (completed)
+
+- [x] View validation (`ViewsTest`): empty/blank, multiple statements, non-SELECT/WITH, `?` outside literals/comments vs quoted/commented/dollar-quoted `?`, leading comments, WITH/DISTINCT/ORDER BY, trailing semicolon/line comment, duplicate-label alias guidance, typed output metadata extraction, preview rows/limits.
+- [x] Builder (`ViewsTest`): INNER/LEFT/RIGHT/FULL/CROSS joins, self-joins, aliases, column output aliases/order, filter literals (numeric, decimal, boolean, text quoting, date/time/timestamp/timestamp-tz, LIKE escaping, BETWEEN), structural validation errors (duplicate aliases, CROSS/non-CROSS conditions, unknown aliases/operators, missing/invalid literals), builder JSON round-trip/malformed errors, FULL join preview semantics.
+- [x] View repository/service/persistence (`ViewsTest`): create/edit/duplicate/delete, name validation/reserved (including `_jtabular_` and `Table`)/duplicate rejection, default exclusivity/set/clear, duplicate metadata copy, delete removal of view style rules and column display settings, Save/reopen persistence of definitions/default/builder JSON/display settings/default rules, view metadata reconciliation removal/new-label ordering/idempotence and automatic reconciliation on SQL edit.
+- [x] View materialization/grid (`ViewsTest`): session-local materialization preserving inner ORDER BY, filtering/sorting/distinct search over materialization, mid-stream cancellation closing its session, GridDataController multi-chunk loading across 2,500 rows, session closure cleanup.
+- [x] Conditional styles (`StyleRulesTest`): typed comparisons (integer/decimal/float/boolean/text/date/time/timestamp/tz), BETWEEN, CONTAINS/STARTS_WITH display text and case sensitivity, NULL only IS_NULL, first-match-wins/non-null fields, label rule matching, bound/unbound validation, normalization/equality, owner list inheritance without concatenation, global DEFAULT rule persistence, new-project snapshot, copy-global display+rules no-op, default-rule read failure status warning, destructive metadata recovery restoring DEFAULT rules.
+- [x] Table tab integration (`TableTabM3Test`): default view open, picker contents/selection, read-only state/properties, view display settings persistence and interactive resize, view/default style rendering, view switch clearing sort/filter, switching back to editable Table, broken default fallback to Table, broken selected view error panel with Edit view…/Close Tab, fix-and-retry reload, direct `reloadAfterSql` after table drop marking active view broken and after base column changes reconciling display metadata, closed-tab view metadata reconciliation on next open, atomic display+style validation rejecting before any metadata commit and valid combined save, cancelled view-load recovery without a stuck loading panel. The SQL-console/MainWindow refresh wiring is exercised through these TableTab reload paths and remains covered by the interactive checklist below.
+- [x] Runnable jar launch on Linux display (`DISPLAY=:0`) with explicit config/workspace dirs: FlatLaf shell starts, log records `Main window shown`, clean exit.
+
+### Interactive desktop smoke (manual — not yet performed in this automated session)
+
 - [ ] View manager/picker: create/edit/duplicate/delete, default view selection and fallback for broken default, switch resets temp filters/sorts.
 - [ ] Builder: joins/aliases/self-joins, column picker/aliases/order, filter conditions with typed literals, SQL preview, one-way SQL escape warning/discard builder, validation errors/preview.
-- [ ] Broken view error panel with Edit view…/Close tab after table drop via SQL.
-- [ ] View display settings + column metadata updates after SQL column changes; conditional style rule editor (ordered rules, operators, colors, tri-state bold/italic, preview) and grid rendering; inheritance default rules vs owner rules.
+- [ ] Broken view error panel with Edit view…/Close tab after table drop via SQL console, and retry after fixing/recreating; SQL console ALTER/DROP with an open view tab reloading via MainWindow.
+- [ ] View display settings + column metadata updates after SQL column changes; conditional style rule editor (ordered rules, operators, colors, tri-state bold/italic, preview) and grid rendering; inheritance default rules vs owner rules; Save/import during a slow view materialization recovers after the lifecycle operation.
+- [ ] Explorer nested views double-click/context Open; Settings default style rules dialogs and Copy global defaults including rules; view toolbar picker/labels and broken-view panel layout on light/dark theme.
 
 ## M4 — File formats
 

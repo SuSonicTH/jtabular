@@ -12,6 +12,8 @@ import net.weichware.jtable.grid.TableSource;
 import net.weichware.jtable.grid.TableTab;
 import net.weichware.jtable.io.CsvImportConfig;
 import net.weichware.jtable.io.CsvImportService;
+import net.weichware.jtable.model.StyleRule;
+import net.weichware.jtable.model.StyleRuleValidator;
 import net.weichware.jtable.model.TableDdl;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.query.SqlExecutionService;
@@ -19,6 +21,7 @@ import net.weichware.jtable.query.SqlHistory;
 import net.weichware.jtable.storage.ProjectFiles;
 import net.weichware.jtable.storage.StorageException;
 import net.weichware.jtable.storage.Workspace;
+import net.weichware.jtable.views.ViewDefinition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -46,6 +49,7 @@ public final class AppContext {
     private final ConfigLocator config;
     private final SettingsStore settingsStore;
     private volatile GlobalSettings globalSettings;
+    private volatile List<StyleRule> globalDefaultRules = List.of();
     private final AtomicBoolean lifecycleBusy = new AtomicBoolean();
     private volatile Workspace workspace;
     private volatile DisplayFormats displayFormats;
@@ -60,6 +64,7 @@ public final class AppContext {
         this.globalSettings = globalSettings;
         this.workspace = workspace;
         this.globalSettings.defaults();
+        this.globalDefaultRules = List.copyOf(GlobalSettings.loadDefaultRules(settingsStore));
         this.displayFormats = workspace.displayFormats();
         this.recentFiles.addAll(RecentFiles.load(settingsStore));
         String readWarning = settingsStore.drainReadWarning().orElse(null);
@@ -149,13 +154,43 @@ public final class AppContext {
 
     /** Replaces this file's FILE-scope display snapshot in the working copy and marks dirty. */
     public void applyFileSnapshot(Map<String, String> values) {
+        applyFileSnapshot(values, workspace.rememberedDefaultRules());
+    }
+
+    /** Replaces this file's display snapshot and DEFAULT style rules together and marks dirty. */
+    public void applyFileSnapshot(Map<String, String> values, List<StyleRule> defaultRules) {
         Map<String, String> complete = new LinkedHashMap<>(DisplayDefaults.completeSnapshot(values));
-        List<String> errors = DisplaySettingsValidator.validate(complete);
+        List<String> errors = new ArrayList<>(DisplaySettingsValidator.validate(complete));
+        errors.addAll(StyleRuleValidator.validateUnbound(defaultRules));
         if (!errors.isEmpty()) {
             throw new IllegalArgumentException(String.join("\n", errors));
         }
-        workspace.applyFileSnapshot(complete);
+        workspace.applyFileSnapshot(complete, defaultRules);
         displayFormats = workspace.displayFormats();
+        workspaceStateChanged();
+    }
+
+    public List<StyleRule> globalDefaultRules() {
+        return globalDefaultRules;
+    }
+
+    /** Persists global DEFAULT conditional style rules into settings.db. */
+    public void saveGlobalDefaultRules(List<StyleRule> rules) {
+        List<String> errors = StyleRuleValidator.validateUnbound(rules);
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(String.join("\n", errors));
+        }
+        GlobalSettings.writeDefaultRules(settingsStore, rules);
+        globalDefaultRules = List.copyOf(GlobalSettings.loadDefaultRules(settingsStore));
+    }
+
+    /** Replaces this file's DEFAULT style rules (preserving the display snapshot) and marks dirty. */
+    public void applyFileDefaultRules(List<StyleRule> rules) {
+        List<String> errors = StyleRuleValidator.validateUnbound(rules);
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException(String.join("\n", errors));
+        }
+        workspace.applyFileDefaultRules(rules);
         workspaceStateChanged();
     }
 
@@ -165,10 +200,12 @@ public final class AppContext {
                 globalSettings.defaults()));
         Map<String, String> current = new LinkedHashMap<>(DisplayDefaults.completeSnapshot(
                 workspace.rememberedSnapshot()));
-        if (current.equals(global)) {
+        List<StyleRule> globalRules = globalDefaultRules;
+        List<StyleRule> currentRules = workspace.rememberedDefaultRules();
+        if (current.equals(global) && StyleRuleValidator.sameRules(currentRules, globalRules)) {
             return false;
         }
-        workspace.applyFileSnapshot(global);
+        workspace.applyFileSnapshot(global, globalRules);
         displayFormats = workspace.displayFormats();
         workspaceStateChanged();
         return true;
@@ -318,11 +355,19 @@ public final class AppContext {
 
     /** Refreshes explorer and opens/focuses a table tab (metadata loaded off the EDT). */
     public void openTable(TableRef ref) {
+        openTable(ref, null);
+    }
+
+    /** Opens/focuses a table tab, optionally selecting a specific view by name. */
+    public void openTable(TableRef ref, String viewName) {
         if (lifecycleBusy.get()) {
             return;
         }
         MainWindow current = window;
         if (current != null && current.focusTableTab(ref)) {
+            if (viewName != null) {
+                current.selectViewForTable(ref, viewName);
+            }
             return;
         }
         Workspace ws = workspace;
@@ -332,13 +377,14 @@ public final class AppContext {
                     TableSource source = TableSource.load(ws, ref);
                     DisplayFormats formats = ws.displayFormats();
                     ColumnDisplayLayout layout = ws.loadColumnLayout(ref, source.meta());
+                    List<ViewDefinition> views = ws.listViews(ref);
                     SwingUtilities.invokeLater(() -> {
                         if (ws != workspace) {
                             return;
                         }
                         MainWindow w = window;
                         if (w != null) {
-                            w.showTableTab(source, formats, layout);
+                            w.showTableTab(source, formats, layout, views, viewName);
                         }
                     });
                 } catch (RuntimeException e) {

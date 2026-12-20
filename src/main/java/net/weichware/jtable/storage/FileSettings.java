@@ -46,6 +46,16 @@ public final class FileSettings {
         return tableOwner(ref) + ":" + columnName;
     }
 
+    /** View-level metadata owner: table identity plus view name separated by '#'. */
+    public static String viewOwner(TableRef ref, String viewName) {
+        return tableOwner(ref) + "#" + viewName;
+    }
+
+    /** Column-level metadata owner for a view output label/name. */
+    public static String viewColumnOwner(TableRef ref, String viewName, String columnName) {
+        return viewOwner(ref, viewName) + ":" + columnName;
+    }
+
     public static Map<String, String> snapshot(Connection connection) throws SQLException {
         return MetadataSchema.readFileSettings(connection);
     }
@@ -126,9 +136,24 @@ public final class FileSettings {
      */
     public static ColumnDisplayLayout loadColumnLayout(Connection connection, TableRef ref, TableMeta meta)
             throws SQLException {
+        return loadLayout(connection, SCOPE_TABLE, tableOwner(ref), tableOwner(ref) + ":", meta);
+    }
+
+    /**
+     * Resolves effective column display settings for a view: view column override &gt;
+     * view-level override &gt; FILE snapshot &gt; built-in/type default.
+     */
+    public static ColumnDisplayLayout loadViewColumnLayout(Connection connection, TableRef ref,
+                                                           String viewName, TableMeta meta) throws SQLException {
+        String owner = viewOwner(ref, viewName);
+        return loadLayout(connection, SCOPE_VIEW, owner, owner + ":", meta);
+    }
+
+    private static ColumnDisplayLayout loadLayout(Connection connection, String scope, String scopeOwner,
+                                                   String columnPrefix, TableMeta meta) throws SQLException {
         Map<String, String> fileSettings = MetadataSchema.readFileSettings(connection);
-        Map<String, String> tableSettings = loadScopeSettings(connection, SCOPE_TABLE, tableOwner(ref));
-        Map<String, Map<String, String>> columnSettings = loadColumnSettings(connection, ref);
+        Map<String, String> scopeSettings = loadScopeSettings(connection, scope, scopeOwner);
+        Map<String, Map<String, String>> columnSettings = loadColumnSettings(connection, columnPrefix);
         int defaultWidth = parseWidth(fileSettings.get(DisplayDefaults.KEY_DEFAULT_WIDTH));
         if (defaultWidth < ColumnDisplay.MIN_WIDTH || defaultWidth > ColumnDisplay.MAX_WIDTH) {
             defaultWidth = ColumnDisplay.DEFAULT_WIDTH;
@@ -137,19 +162,19 @@ public final class FileSettings {
         for (int i = 0; i < meta.columns().size(); i++) {
             ColumnMeta column = meta.columns().get(i);
             Map<String, String> perColumn = columnSettings.getOrDefault(column.name(), Map.of());
-            String label = firstNonBlank(resolve(perColumn, tableSettings, fileSettings, KEY_LABEL), column.name());
-            boolean visible = parseBoolean(resolve(perColumn, tableSettings, fileSettings, KEY_VISIBLE), true);
-            int order = parseInt(resolve(perColumn, tableSettings, fileSettings, KEY_ORDER), i);
+            String label = firstNonBlank(resolve(perColumn, scopeSettings, fileSettings, KEY_LABEL), column.name());
+            boolean visible = parseBoolean(resolve(perColumn, scopeSettings, fileSettings, KEY_VISIBLE), true);
+            int order = parseInt(resolve(perColumn, scopeSettings, fileSettings, KEY_ORDER), i);
             if (order < 0) {
                 order = i;
             }
-            int width = parseInt(resolve(perColumn, tableSettings, fileSettings, KEY_WIDTH), defaultWidth);
+            int width = parseInt(resolve(perColumn, scopeSettings, fileSettings, KEY_WIDTH), defaultWidth);
             if (width < ColumnDisplay.MIN_WIDTH || width > ColumnDisplay.MAX_WIDTH) {
                 width = defaultWidth;
             }
             ColumnDisplay.Alignment alignment = ColumnDisplay.Alignment.parse(
-                    resolve(perColumn, tableSettings, fileSettings, KEY_ALIGNMENT));
-            String format = resolve(perColumn, tableSettings, fileSettings, KEY_FORMAT);
+                    resolve(perColumn, scopeSettings, fileSettings, KEY_ALIGNMENT));
+            String format = resolve(perColumn, scopeSettings, fileSettings, KEY_FORMAT);
             displays.add(new ColumnDisplay(column.name(), label, visible, order, width, alignment,
                     format == null ? "" : format));
         }
@@ -177,10 +202,9 @@ public final class FileSettings {
         return values;
     }
 
-    private static Map<String, Map<String, String>> loadColumnSettings(Connection connection, TableRef ref)
+    private static Map<String, Map<String, String>> loadColumnSettings(Connection connection, String prefix)
             throws SQLException {
         Map<String, Map<String, String>> values = new LinkedHashMap<>();
-        String prefix = tableOwner(ref) + ":";
         String pattern = escapeLike(prefix) + "%";
         try (PreparedStatement ps = connection.prepareStatement(
                 "SELECT owner, name, \"value\" FROM _jtabular_setting_ "

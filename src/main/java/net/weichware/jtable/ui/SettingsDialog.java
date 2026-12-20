@@ -5,6 +5,8 @@ import net.weichware.jtable.app.MainWindow;
 import net.weichware.jtable.config.ColumnDisplay;
 import net.weichware.jtable.config.DisplayDefaults;
 import net.weichware.jtable.config.DisplaySettingsValidator;
+import net.weichware.jtable.model.StyleRule;
+import net.weichware.jtable.model.StyleRuleValidator;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -41,8 +43,10 @@ public final class SettingsDialog {
     private static final class ScopePanel extends JPanel {
         final Map<String, JTextField> fields = new LinkedHashMap<>();
         final JComboBox<String> alignmentCombo = new JComboBox<>(new String[]{"Default", "Left", "Center", "Right"});
+        private final JLabel rulesLabel = new JLabel();
+        private List<StyleRule> rules = new ArrayList<>();
 
-        ScopePanel(Map<String, String> values) {
+        ScopePanel(Map<String, String> values, List<StyleRule> initialRules) {
             super(new GridBagLayout());
             setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
             GridBagConstraints c = new GridBagConstraints();
@@ -77,7 +81,32 @@ public final class SettingsDialog {
             c.gridx = 2;
             c.weightx = 0;
             add(new JLabel("<html><i>Default uses numbers right, booleans center, text left</i></html>"), c);
+            row++;
+            c.gridx = 0;
+            c.gridy = row;
+            c.gridwidth = 3;
+            c.anchor = GridBagConstraints.WEST;
+            JPanel rulesRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+            JButton editRules = new JButton("Default style rules…");
+            editRules.addActionListener(e -> StyleRuleEditorDialog.showDefaultRules(this,
+                    "Default Conditional Style Rules", rules, StyleRuleValidator::validateUnbound,
+                    StyleRuleValidator.SCOPE_DEFAULT, StyleRuleValidator.DEFAULT_OWNER_ID)
+                    .ifPresent(this::setRules));
+            rulesRow.add(editRules);
+            rulesRow.add(rulesLabel);
+            add(rulesRow, c);
             applyValues(values);
+            setRules(initialRules);
+        }
+
+        void setRules(List<StyleRule> rules) {
+            this.rules = rules == null ? new ArrayList<>() : new ArrayList<>(rules);
+            rulesLabel.setText(rules.isEmpty() ? "(none — no default conditional styles)"
+                    : rules.size() + " default rule(s)");
+        }
+
+        List<StyleRule> rules() {
+            return new ArrayList<>(rules);
         }
 
         private int addField(GridBagConstraints c, int row, String label, String key, String tooltip) {
@@ -130,9 +159,9 @@ public final class SettingsDialog {
         dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
 
         ScopePanel globalPanel = new ScopePanel(DisplayDefaults.completeSnapshot(
-                context.globalSettings().defaults()));
+                context.globalSettings().defaults()), context.globalDefaultRules());
         ScopePanel filePanel = new ScopePanel(DisplayDefaults.completeSnapshot(
-                context.workspace().rememberedSnapshot()));
+                context.workspace().rememberedSnapshot()), context.workspace().rememberedDefaultRules());
 
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("Global defaults (new files)", globalPanel);
@@ -151,21 +180,28 @@ public final class SettingsDialog {
                 + "Global defaults tab and mark the project dirty");
         copyGlobal.addActionListener(e -> {
             Map<String, String> globalValues = globalPanel.values();
+            List<StyleRule> globalRules = globalPanel.rules();
             List<String> errors = new ArrayList<>(DisplaySettingsValidator.validate(globalValues));
+            errors.addAll(StyleRuleValidator.validateUnbound(globalRules));
             if (!errors.isEmpty()) {
                 JOptionPane.showMessageDialog(dialog, String.join("\n", errors),
                         "Invalid global defaults", JOptionPane.WARNING_MESSAGE);
                 return;
             }
-            if (DisplayDefaults.completeSnapshot(globalValues).equals(DisplayDefaults.completeSnapshot(
-                    context.workspace().rememberedSnapshot()))) {
+            boolean valuesSame = DisplayDefaults.completeSnapshot(globalValues).equals(
+                    DisplayDefaults.completeSnapshot(context.workspace().rememberedSnapshot()));
+            boolean rulesSame = StyleRuleValidator.sameRules(globalRules,
+                    context.workspace().rememberedDefaultRules());
+            if (valuesSame && rulesSame) {
                 filePanel.applyValues(globalValues);
+                filePanel.setRules(globalRules);
                 context.status("Global defaults already match this file; no changes made");
                 return;
             }
             try {
-                context.applyFileSnapshot(globalValues);
+                context.applyFileSnapshot(globalValues, globalRules);
                 filePanel.applyValues(globalValues);
+                filePanel.setRules(globalRules);
                 if (mainWindow != null) {
                     mainWindow.reloadDisplaySettingsAfterSnapshotChange();
                 }
@@ -182,28 +218,44 @@ public final class SettingsDialog {
         save.addActionListener(e -> {
             Map<String, String> globalValues = globalPanel.values();
             Map<String, String> fileValues = filePanel.values();
+            List<StyleRule> globalRules = globalPanel.rules();
+            List<StyleRule> fileRules = filePanel.rules();
             List<String> errors = new ArrayList<>();
             for (String error : DisplaySettingsValidator.validate(globalValues)) {
                 errors.add("Global defaults: " + error);
             }
+            for (String error : StyleRuleValidator.validateUnbound(globalRules)) {
+                errors.add("Global default style rules: " + error);
+            }
             for (String error : DisplaySettingsValidator.validate(fileValues)) {
                 errors.add("This file: " + error);
+            }
+            for (String error : StyleRuleValidator.validateUnbound(fileRules)) {
+                errors.add("This file default style rules: " + error);
             }
             if (!errors.isEmpty()) {
                 JOptionPane.showMessageDialog(dialog, String.join("\n", errors),
                         "Invalid settings", JOptionPane.WARNING_MESSAGE);
                 return;
             }
-            boolean globalChanged = !DisplayDefaults.completeSnapshot(globalValues)
+            boolean globalValuesChanged = !DisplayDefaults.completeSnapshot(globalValues)
                     .equals(DisplayDefaults.completeSnapshot(context.globalSettings().defaults()));
-            boolean fileChanged = !DisplayDefaults.completeSnapshot(fileValues)
+            boolean globalRulesChanged = !StyleRuleValidator.sameRules(globalRules, context.globalDefaultRules());
+            boolean fileValuesChanged = !DisplayDefaults.completeSnapshot(fileValues)
                     .equals(DisplayDefaults.completeSnapshot(context.workspace().rememberedSnapshot()));
+            boolean fileRulesChanged = !StyleRuleValidator.sameRules(fileRules,
+                    context.workspace().rememberedDefaultRules());
+            boolean globalChanged = globalValuesChanged || globalRulesChanged;
+            boolean fileChanged = fileValuesChanged || fileRulesChanged;
             try {
-                if (globalChanged) {
+                if (globalValuesChanged) {
                     context.saveGlobalDefaults(globalValues);
                 }
+                if (globalRulesChanged) {
+                    context.saveGlobalDefaultRules(globalRules);
+                }
                 if (fileChanged) {
-                    context.applyFileSnapshot(fileValues);
+                    context.applyFileSnapshot(fileValues, fileRules);
                 }
             } catch (RuntimeException ex) {
                 JOptionPane.showMessageDialog(dialog, ex.getMessage(),

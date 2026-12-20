@@ -53,26 +53,42 @@ public final class GlobalSettings {
     /** Snapshot of the global default style rules stored with owner_scope DEFAULT. */
     public static List<StyleRule> loadDefaultRules(SettingsStore store) {
         try {
-            return store.query(connection -> {
-                List<StyleRule> rules = new ArrayList<>();
-                try (PreparedStatement ps = connection.prepareStatement(
-                        "SELECT owner_scope, owner_id, ordinal, column_name, operator, literal1, literal2, "
-                                + "fg_argb, bg_argb, bold, italic FROM _jtabular_style_rule_ "
-                                + "WHERE owner_scope = 'DEFAULT' ORDER BY owner_id, ordinal");
-                     ResultSet rs = ps.executeQuery()) {
-                    while (rs.next()) {
-                        rules.add(new StyleRule(
-                                rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4),
-                                rs.getString(5), rs.getString(6), rs.getString(7),
-                                nullableInt(rs, 8), nullableInt(rs, 9),
-                                nullableBoolean(rs, 10), nullableBoolean(rs, 11)));
-                    }
-                }
-                return rules;
-            });
+            return store.query(connection -> net.weichware.jtable.storage.MetadataSchema.readRules(
+                    connection, "DEFAULT", "DEFAULT"));
         } catch (SettingsStore.SettingsException e) {
+            store.recordReadWarning("Settings database could not be read; using built-in defaults ("
+                    + e.getMessage() + ")");
             return List.of();
         }
+    }
+
+    /** Replaces the global default style rule list in settings.db atomically. */
+    public static void writeDefaultRules(SettingsStore store, List<StyleRule> rules) {
+        List<StyleRule> normalized = net.weichware.jtable.model.StyleRuleValidator.normalize(
+                "DEFAULT", "DEFAULT", rules);
+        store.query(connection -> {
+            boolean autoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try {
+                net.weichware.jtable.storage.MetadataSchema.replaceRules(
+                        connection, "DEFAULT", "DEFAULT", normalized);
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    e.addSuppressed(rollbackFailure);
+                }
+                throw e;
+            } finally {
+                try {
+                    connection.setAutoCommit(autoCommit);
+                } catch (SQLException ignored) {
+                    // best effort
+                }
+            }
+            return null;
+        });
     }
 
     private static Integer nullableInt(ResultSet rs, int index) throws SQLException {

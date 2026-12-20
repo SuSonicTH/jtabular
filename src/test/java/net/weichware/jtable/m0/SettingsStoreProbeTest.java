@@ -45,7 +45,7 @@ class SettingsStoreProbeTest {
         try (SettingsStore store = new SettingsStore(locator(configDir))) {
             store.initialize();
             assertThat(configDir.resolve("settings.db.mv.db")).exists();
-            assertThat(store.getMeta("schema_version")).contains("1");
+            assertThat(store.getMeta("schema_version")).contains(Integer.toString(SettingsStore.SCHEMA_VERSION));
             assertThat(store.getMeta("app_version")).isPresent();
 
             store.put(SettingsStore.SCOPE_GLOBAL, "default", "null.display", "");
@@ -177,7 +177,8 @@ class SettingsStoreProbeTest {
                 while (rs.next()) {
                     names.add(rs.getString(1));
                 }
-                assertThat(names).containsExactly("_JTABULAR_META_", "_JTABULAR_SETTING_");
+                assertThat(names).containsExactly("_JTABULAR_META_", "_JTABULAR_SETTING_",
+                        "_JTABULAR_STYLE_RULE_");
             }
         }
     }

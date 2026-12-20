@@ -446,13 +446,24 @@ public final class Workspace implements AutoCloseable {
      * copy used for destructive-SQL recovery and marks the workspace dirty.
      */
     public void applyFileSnapshot(Map<String, String> values) {
+        applyFileSnapshot(values, rememberedDefaultRules);
+    }
+
+    /**
+     * Replaces this file's FILE-scope display snapshot and DEFAULT style rules together in
+     * one transaction and marks the workspace dirty.
+     */
+    public void applyFileSnapshot(Map<String, String> values, List<StyleRule> defaultRules) {
         Map<String, String> snapshot = values == null ? Map.of() : java.util.Collections.unmodifiableMap(
                 new LinkedHashMap<>(values));
+        List<StyleRule> rules = java.util.Collections.unmodifiableList(
+                net.weichware.jtable.model.StyleRuleValidator.normalize("DEFAULT", "DEFAULT", defaultRules));
         withConnection(connection -> {
             boolean autoCommit = connection.getAutoCommit();
             connection.setAutoCommit(false);
             try {
                 MetadataSchema.writeFileSettings(connection, snapshot);
+                MetadataSchema.replaceRules(connection, "DEFAULT", "DEFAULT", rules);
                 connection.commit();
             } catch (SQLException | RuntimeException e) {
                 try {
@@ -471,12 +482,123 @@ public final class Workspace implements AutoCloseable {
             return null;
         });
         rememberedSnapshot = snapshot;
+        rememberedDefaultRules = rules;
         markDirty();
+    }
+
+    /** Replaces this file's DEFAULT style rule list while preserving the display snapshot. */
+    public void applyFileDefaultRules(List<StyleRule> rules) {
+        applyFileSnapshot(rememberedSnapshot, rules);
+    }
+
+    public List<StyleRule> effectiveStyleRules(String ownerScope, String ownerId) {
+        return withConnection(connection -> MetadataSchema.readEffectiveRules(connection, ownerScope, ownerId));
+    }
+
+    public List<StyleRule> ownStyleRules(String ownerScope, String ownerId) {
+        return withConnection(connection -> MetadataSchema.readRules(connection, ownerScope, ownerId));
+    }
+
+    /** Replaces one owner's ordered style rule list transactionally and marks dirty. */
+    public void replaceStyleRules(String ownerScope, String ownerId, List<StyleRule> rules) {
+        List<StyleRule> normalized = net.weichware.jtable.model.StyleRuleValidator.normalize(
+                ownerScope, ownerId, rules);
+        withConnection(connection -> {
+            boolean autoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try {
+                MetadataSchema.replaceRules(connection, ownerScope, ownerId, normalized);
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    e.addSuppressed(rollbackFailure);
+                }
+                throw e;
+            } finally {
+                try {
+                    connection.setAutoCommit(autoCommit);
+                } catch (SQLException ignored) {
+                    // best effort
+                }
+            }
+            return null;
+        });
+        markDirty();
+    }
+
+    public List<net.weichware.jtable.views.ViewDefinition> listViews(TableRef table) {
+        return withConnection(connection -> net.weichware.jtable.views.ViewRepository.list(connection, table));
+    }
+
+    public List<net.weichware.jtable.views.ViewDefinition> listAllViews() {
+        return withConnection(net.weichware.jtable.views.ViewRepository::listAll);
+    }
+
+    public Map<TableRef, List<net.weichware.jtable.views.ViewDefinition>> viewsByTable() {
+        return withConnection(net.weichware.jtable.views.ViewRepository::listByTable);
+    }
+
+    public net.weichware.jtable.views.ViewDefinition findView(TableRef table, String viewName) {
+        return withConnection(connection -> net.weichware.jtable.views.ViewRepository.find(connection, table,
+                viewName));
     }
 
     /** Loads the effective column display layout for a base table. */
     public net.weichware.jtable.config.ColumnDisplayLayout loadColumnLayout(TableRef ref, TableMeta meta) {
         return withConnection(connection -> FileSettings.loadColumnLayout(connection, ref, meta));
+    }
+
+    /** Loads the effective column display layout for a view. */
+    public net.weichware.jtable.config.ColumnDisplayLayout loadViewColumnLayout(TableRef ref, String viewName,
+                                                                                TableMeta meta) {
+        return withConnection(connection -> FileSettings.loadViewColumnLayout(connection, ref, viewName, meta));
+    }
+
+    /**
+     * Writes per-column display settings for a view in one transaction (null value deletes an
+     * override) and marks the workspace dirty without bumping the data generation.
+     */
+    public void updateViewColumnSettings(TableRef ref, String viewName,
+                                         Map<String, Map<String, String>> columnSettings) {
+        if (columnSettings == null || columnSettings.isEmpty()) {
+            return;
+        }
+        withConnection(connection -> {
+            boolean autoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try {
+                for (Map.Entry<String, Map<String, String>> columnEntry : columnSettings.entrySet()) {
+                    String owner = FileSettings.viewColumnOwner(ref, viewName, columnEntry.getKey());
+                    for (Map.Entry<String, String> setting : columnEntry.getValue().entrySet()) {
+                        if (setting.getValue() == null) {
+                            FileSettings.deleteSetting(connection, FileSettings.SCOPE_COLUMN, owner,
+                                    setting.getKey());
+                        } else {
+                            FileSettings.putSetting(connection, FileSettings.SCOPE_COLUMN, owner,
+                                    setting.getKey(), setting.getValue());
+                        }
+                    }
+                }
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    e.addSuppressed(rollbackFailure);
+                }
+                throw e;
+            } finally {
+                try {
+                    connection.setAutoCommit(autoCommit);
+                } catch (SQLException ignored) {
+                    // best effort
+                }
+            }
+            return null;
+        });
+        markDirty();
     }
 
     /**
@@ -503,6 +625,56 @@ public final class Workspace implements AutoCloseable {
                         }
                     }
                 }
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    e.addSuppressed(rollbackFailure);
+                }
+                throw e;
+            } finally {
+                try {
+                    connection.setAutoCommit(autoCommit);
+                } catch (SQLException ignored) {
+                    // best effort
+                }
+            }
+            return null;
+        });
+        markDirty();
+    }
+
+    /**
+     * Writes column display settings for a table or view and an owner's style rule list in
+     * one transaction, then marks the workspace dirty without bumping the data generation.
+     */
+    public void updateColumnSettingsAndStyleRules(TableRef ref, String viewName,
+                                                  Map<String, Map<String, String>> columnSettings,
+                                                  String ruleScope, String ruleOwnerId,
+                                                  List<StyleRule> rules) {
+        Map<String, Map<String, String>> settings = columnSettings == null ? Map.of() : columnSettings;
+        List<StyleRule> normalized = net.weichware.jtable.model.StyleRuleValidator.normalize(
+                ruleScope, ruleOwnerId, rules);
+        withConnection(connection -> {
+            boolean autoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try {
+                for (Map.Entry<String, Map<String, String>> columnEntry : settings.entrySet()) {
+                    String owner = viewName != null
+                            ? FileSettings.viewColumnOwner(ref, viewName, columnEntry.getKey())
+                            : FileSettings.columnOwner(ref, columnEntry.getKey());
+                    for (Map.Entry<String, String> setting : columnEntry.getValue().entrySet()) {
+                        if (setting.getValue() == null) {
+                            FileSettings.deleteSetting(connection, FileSettings.SCOPE_COLUMN, owner,
+                                    setting.getKey());
+                        } else {
+                            FileSettings.putSetting(connection, FileSettings.SCOPE_COLUMN, owner,
+                                    setting.getKey(), setting.getValue());
+                        }
+                    }
+                }
+                MetadataSchema.replaceRules(connection, ruleScope, ruleOwnerId, normalized);
                 connection.commit();
             } catch (SQLException | RuntimeException e) {
                 try {

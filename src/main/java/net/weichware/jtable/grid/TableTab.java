@@ -9,16 +9,27 @@ import net.weichware.jtable.model.DataCategory;
 import net.weichware.jtable.model.EditCoordinator;
 import net.weichware.jtable.model.EditService;
 import net.weichware.jtable.model.DisplayFormatValidator;
+import net.weichware.jtable.model.StyleRule;
+import net.weichware.jtable.model.StyleRuleEvaluator;
+import net.weichware.jtable.model.StyleRuleValidator;
 import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.model.TypeConverter;
+import net.weichware.jtable.query.ResultMaterializer;
 import net.weichware.jtable.storage.FileSettings;
 import net.weichware.jtable.storage.Workspace;
 import net.weichware.jtable.ui.RequiredValuesDialog;
+import net.weichware.jtable.views.ViewBuilderDialog;
+import net.weichware.jtable.views.ViewDefinition;
+import net.weichware.jtable.views.ViewManagerDialog;
+import net.weichware.jtable.views.ViewMaterializer;
+import net.weichware.jtable.views.ViewMetadata;
+import net.weichware.jtable.views.ViewSource;
 
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
@@ -57,6 +68,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.Future;
 
 /**
  * One tab: virtual grid over an editable base table or a read-only materialized SQL
@@ -75,9 +88,13 @@ public final class TableTab {
     private final TableRef ref;
     private TableSource source;
     private ResultSource resultSource;
+    private ViewSource viewSource;
+    private ViewDefinition currentView;
+    private List<ViewDefinition> views = List.of();
     private TableMeta meta;
     private DisplayFormats formats;
     private ColumnDisplayLayout layout;
+    private List<StyleRule> styleRules = List.of();
 
     private final JPanel panel = new JPanel(new BorderLayout());
     private final JPanel centerArea = new JPanel(new BorderLayout());
@@ -94,8 +111,11 @@ public final class TableTab {
     private final JButton deleteButton = new JButton("Delete Rows");
     private final JButton clearFiltersButton = new JButton("Clear Filters");
     private final JButton clearSortButton = new JButton("Clear Sort");
+    private final JButton viewsButton = new JButton("Views…");
     private final JLabel infoLabel = new JLabel(" ");
     private final JLabel readOnlyLabel = new JLabel("Read-only");
+    private final JLabel viewLabel = new JLabel("View:");
+    private final JComboBox<ViewChoice> viewPicker = new JComboBox<>();
 
     private FilterSet filters = FilterSet.empty();
     private SortState sortState = SortState.empty();
@@ -109,6 +129,17 @@ public final class TableTab {
     private boolean broken;
     private String brokenMessage = "";
     private boolean updatingColumns;
+    private boolean updatingViewPicker;
+    private boolean viewLoading;
+    private boolean viewBroken;
+    private String viewBrokenMessage = "";
+    private ViewDefinition viewBrokenDefinition;
+    private String loadedViewName;
+    private String baseUnavailableMessage;
+    private long viewLoadSequence;
+    private Future<?> viewLoadFuture;
+    private Timer viewRetryTimer;
+    private String pendingColumnViewName;
 
     private final Timer columnPersistTimer;
     private final Map<String, Map<String, String>> pendingColumnSettings = new LinkedHashMap<>();
@@ -116,20 +147,37 @@ public final class TableTab {
     private record ContextClick(int row, int viewColumn) {
     }
 
+    private record ViewChoice(String label, ViewDefinition view) {
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    private record LoadedView(ViewSource view, ColumnDisplayLayout layout, List<StyleRule> rules,
+                              ViewMetadata.ReconcileResult reconciliation, String error) {
+    }
+
     public TableTab(AppContext context, TableSource source, DisplayFormats formats) {
         this(context, source, formats, null);
     }
 
     public TableTab(AppContext context, TableSource source, DisplayFormats formats, ColumnDisplayLayout layout) {
-        this(context, source, null, formats, layout);
+        this(context, source, formats, layout, loadViewsQuietly(context, source.ref()), null);
+    }
+
+    public TableTab(AppContext context, TableSource source, DisplayFormats formats, ColumnDisplayLayout layout,
+                    List<ViewDefinition> providedViews, String initialViewName) {
+        this(context, source, null, formats, layout, providedViews, initialViewName);
     }
 
     public TableTab(AppContext context, ResultSource resultSource, DisplayFormats formats) {
-        this(context, null, resultSource, formats, null);
+        this(context, null, resultSource, formats, null, null, null);
     }
 
     private TableTab(AppContext context, TableSource source, ResultSource resultSource, DisplayFormats formats,
-                     ColumnDisplayLayout providedLayout) {
+                     ColumnDisplayLayout providedLayout, List<ViewDefinition> providedViews,
+                     String initialViewName) {
         this.context = context;
         this.workspace = context.workspace();
         this.source = source;
@@ -140,6 +188,13 @@ public final class TableTab {
         this.layout = providedLayout != null ? providedLayout
                 : (source != null ? workspace.loadColumnLayout(ref, meta)
                 : ColumnDisplayLayout.defaults(meta, this.formats));
+        if (source != null) {
+            this.views = providedViews == null ? loadViewsQuietly(context, ref) : List.copyOf(providedViews);
+            this.styleRules = loadEffectiveRules(StyleRuleValidator.SCOPE_TABLE, FileSettings.tableOwner(ref));
+        } else {
+            this.styleRules = loadEffectiveRules(StyleRuleValidator.SCOPE_DEFAULT,
+                    StyleRuleValidator.DEFAULT_OWNER_ID);
+        }
 
         this.model = createModel();
         this.table = new JTable(model);
@@ -230,6 +285,16 @@ public final class TableTab {
 
         JPanel toolbar = new JPanel(new BorderLayout());
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        boolean baseTab = resultSource == null;
+        viewLabel.setVisible(baseTab);
+        viewPicker.setVisible(baseTab);
+        viewsButton.setVisible(baseTab);
+        if (baseTab) {
+            left.add(viewLabel);
+            viewPicker.setMaximumRowCount(16);
+            left.add(viewPicker);
+            left.add(viewsButton);
+        }
         left.add(addButton);
         left.add(deleteButton);
         left.add(clearFiltersButton);
@@ -242,32 +307,71 @@ public final class TableTab {
         deleteButton.addActionListener(e -> deleteSelectedRows());
         clearFiltersButton.addActionListener(e -> clearFilters());
         clearSortButton.addActionListener(e -> clearSort());
+        viewPicker.addActionListener(e -> {
+            if (!updatingViewPicker && !disposed) {
+                handleViewPickerChanged();
+            }
+        });
+        viewsButton.addActionListener(e -> {
+            if (!disposed && !context.isLifecycleBusy()) {
+                ViewManagerDialog.show(panel, context, TableTab.this);
+            }
+        });
 
         centerArea.add(scrollPane, BorderLayout.CENTER);
         panel.add(toolbar, BorderLayout.NORTH);
         panel.add(centerArea, BorderLayout.CENTER);
 
+        if (source != null) {
+            rebuildViewPicker(null);
+            String targetName = initialViewName;
+            boolean usingDefault = false;
+            if (targetName == null) {
+                ViewDefinition defaultView = views.stream().filter(ViewDefinition::isDefault).findFirst().orElse(null);
+                if (defaultView != null) {
+                    targetName = defaultView.name();
+                    usingDefault = true;
+                }
+            } else if ("Table".equals(targetName)) {
+                targetName = null;
+            }
+            ViewDefinition initialDef = targetName == null ? null : findView(targetName);
+            if (initialDef != null) {
+                selectPickerValue(initialDef);
+                startViewLoad(initialDef, null, false, usingDefault);
+                return;
+            }
+        }
         applyColumnLayout();
         updateColumnInteractionEnabled();
         updateToolbar();
         model.controller().refresh(filters, sortState.keys());
     }
 
+    private static List<ViewDefinition> loadViewsQuietly(AppContext context, TableRef ref) {
+        try {
+            return context.workspace().listViews(ref);
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+    }
+
     private VirtualTableModel createModel() {
         GridBackend backend = resultSource != null
                 ? resultSource.backend()
-                : new TableGridBackend(workspace, meta);
+                : (viewSource != null ? viewSource.backend() : new TableGridBackend(workspace, source.meta()));
         VirtualTableModel created = new VirtualTableModel(workspace, backend, new ModelListener(),
-                () -> !context.isLifecycleBusy() && !disposed && !broken && resultSource == null,
+                () -> !context.isLifecycleBusy() && !disposed && !broken && !viewBroken && !viewLoading
+                        && resultSource == null && currentView == null,
                 SwingUtilities::invokeLater);
-        if (resultSource == null) {
+        if (resultSource == null && currentView == null) {
             created.setCellCommitter(this::commitCellEdit);
         }
         return created;
     }
 
     private EditCoordinator createCoordinator() {
-        return new EditCoordinator(workspace, meta, new CoordinatorListener(),
+        return new EditCoordinator(workspace, source.meta(), new CoordinatorListener(),
                 SwingUtilities::invokeLater, () -> filters);
     }
 
@@ -395,6 +499,51 @@ public final class TableTab {
         return clearSortButton;
     }
 
+    public JButton viewsButton() {
+        return viewsButton;
+    }
+
+    public JComboBox<?> viewPicker() {
+        return viewPicker;
+    }
+
+    public List<ViewDefinition> views() {
+        return views;
+    }
+
+    public ViewDefinition currentView() {
+        return currentView;
+    }
+
+    public ViewSource viewSource() {
+        return viewSource;
+    }
+
+    public boolean isViewLoading() {
+        return viewLoading;
+    }
+
+    public boolean isViewBroken() {
+        return viewBroken;
+    }
+
+    public String viewErrorMessage() {
+        return viewBrokenMessage;
+    }
+
+    /** Current picker selection label: "Table" or the selected view name. */
+    public String selectedViewName() {
+        return currentView == null ? "Table" : currentView.name();
+    }
+
+    public List<String> viewNames() {
+        return views.stream().map(ViewDefinition::name).toList();
+    }
+
+    public List<StyleRule> styleRules() {
+        return styleRules;
+    }
+
     public boolean isResultTab() {
         return resultSource != null;
     }
@@ -404,11 +553,722 @@ public final class TableTab {
     }
 
     public boolean isBroken() {
-        return broken;
+        return broken || viewBroken;
     }
 
     public boolean isDisplaySettingsEditable() {
-        return resultSource == null && !broken && !disposed;
+        return resultSource == null && !broken && !viewBroken && !viewLoading && !disposed;
+    }
+
+    /** Selects "Table" (null/blank/"Table") or a view by name; returns false if unknown. */
+    public boolean selectView(String viewName) {
+        if (disposed || resultSource != null) {
+            return false;
+        }
+        if (viewName == null || viewName.isBlank()) {
+            selectPickerValue(null);
+            requestSelectView(null);
+            return true;
+        }
+        ViewDefinition def = findView(viewName);
+        if (def == null) {
+            try {
+                views = workspace.listViews(ref);
+            } catch (RuntimeException e) {
+                return false;
+            }
+            rebuildViewPicker(currentView == null ? null : currentView.name());
+            def = findView(viewName);
+        }
+        if (def == null) {
+            if ("Table".equals(viewName)) {
+                selectPickerValue(null);
+                requestSelectView(null);
+                return true;
+            }
+            return false;
+        }
+        selectPickerValue(def);
+        requestSelectView(def);
+        return true;
+    }
+
+    private ViewDefinition findView(String name) {
+        if (name == null) {
+            return null;
+        }
+        for (ViewDefinition view : views) {
+            if (view.name().equals(name)) {
+                return view;
+            }
+        }
+        return null;
+    }
+
+    private void rebuildViewPicker(String selectedName) {
+        if (viewPicker == null) {
+            return;
+        }
+        updatingViewPicker = true;
+        try {
+            viewPicker.removeAllItems();
+            viewPicker.addItem(new ViewChoice("Table", null));
+            for (ViewDefinition view : views) {
+                viewPicker.addItem(new ViewChoice(view.name(), view));
+            }
+            int index = 0;
+            if (selectedName != null) {
+                for (int i = 1; i < viewPicker.getItemCount(); i++) {
+                    ViewChoice choice = viewPicker.getItemAt(i);
+                    if (choice.view() != null && choice.view().name().equals(selectedName)) {
+                        index = i;
+                        break;
+                    }
+                }
+            }
+            viewPicker.setSelectedIndex(index);
+        } finally {
+            updatingViewPicker = false;
+        }
+    }
+
+    private void selectPickerValue(ViewDefinition def) {
+        if (viewPicker == null) {
+            return;
+        }
+        updatingViewPicker = true;
+        try {
+            String name = def == null ? null : def.name();
+            int target = 0;
+            for (int i = 1; i < viewPicker.getItemCount(); i++) {
+                ViewChoice choice = viewPicker.getItemAt(i);
+                if (choice.view() != null && choice.view().name().equals(name)) {
+                    target = i;
+                    break;
+                }
+            }
+            if (viewPicker.getSelectedIndex() != target) {
+                viewPicker.setSelectedIndex(target);
+            }
+        } finally {
+            updatingViewPicker = false;
+        }
+    }
+
+    private void handleViewPickerChanged() {
+        Object item = viewPicker.getSelectedItem();
+        if (!(item instanceof ViewChoice choice)) {
+            return;
+        }
+        if (choice.view() == null) {
+            requestSelectView(null);
+        } else {
+            requestSelectView(choice.view());
+        }
+    }
+
+    private boolean hasPendingEditWork() {
+        return pendingOperations > 0 || (editCoordinator != null && editCoordinator.pendingCount() > 0)
+                || model.pendingCount() > 0 || table.isEditing();
+    }
+
+    private void requestSelectView(ViewDefinition def) {
+        if (disposed || resultSource != null) {
+            return;
+        }
+        if (context.isLifecycleBusy()) {
+            syncPickerToCurrentView();
+            return;
+        }
+        if (hasPendingEditWork()) {
+            context.status("Wait for pending edits to finish before switching views");
+            syncPickerToCurrentView();
+            return;
+        }
+        if (def == null) {
+            if (currentView == null && !viewBroken && !viewLoading) {
+                syncPickerToCurrentView();
+                return;
+            }
+            if (!flushColumnPersistence()) {
+                syncPickerToCurrentView();
+                return;
+            }
+            filters = FilterSet.empty();
+            sortState = SortState.empty();
+            table.getTableHeader().repaint();
+            cancelPendingViewLoad();
+            closeViewSource();
+            viewLoading = false;
+            viewBroken = false;
+            viewBrokenMessage = "";
+            viewBrokenDefinition = null;
+            loadedViewName = null;
+            currentView = null;
+            selectPickerValue(null);
+            if (baseUnavailableMessage != null) {
+                markBroken(baseUnavailableMessage);
+                updateToolbar();
+                return;
+            }
+            activateBaseMode();
+            return;
+        }
+        if (currentView != null && def.name().equals(currentView.name()) && !viewBroken && !viewLoading
+                && viewSource != null) {
+            currentView = def;
+            syncPickerToCurrentView();
+            return;
+        }
+        if (!flushColumnPersistence()) {
+            syncPickerToCurrentView();
+            return;
+        }
+        filters = FilterSet.empty();
+        sortState = SortState.empty();
+        table.getTableHeader().repaint();
+        cancelPendingViewLoad();
+        closeViewSource();
+        currentView = def;
+        selectPickerValue(def);
+        startViewLoad(def, null, false, false);
+    }
+
+    private void syncPickerToCurrentView() {
+        selectPickerValue(currentView);
+    }
+
+    private void cancelPendingViewLoad() {
+        viewLoadSequence++;
+        if (viewLoadFuture != null) {
+            viewLoadFuture.cancel(true);
+            viewLoadFuture = null;
+        }
+    }
+
+    private void closeViewSource() {
+        if (viewSource != null) {
+            try {
+                viewSource.close();
+            } catch (RuntimeException ignored) {
+                // best effort
+            }
+            viewSource = null;
+        }
+    }
+
+    private void activateBaseMode() {
+        if (disposed || source == null) {
+            return;
+        }
+        stopViewRetryTimer();
+        cancelPendingViewLoad();
+        closeViewSource();
+        currentView = null;
+        loadedViewName = null;
+        viewLoading = false;
+        viewBroken = false;
+        viewBrokenMessage = "";
+        viewBrokenDefinition = null;
+        selectPickerValue(null);
+        meta = source.meta();
+        layout = workspace.loadColumnLayout(ref, meta);
+        styleRules = loadEffectiveRules(StyleRuleValidator.SCOPE_TABLE, FileSettings.tableOwner(ref));
+        if (model != null) {
+            model.close();
+        }
+        editCoordinator = createCoordinator();
+        model = createModel();
+        applyModelToTable();
+        centerArea.removeAll();
+        centerArea.add(scrollPane, BorderLayout.CENTER);
+        centerArea.revalidate();
+        centerArea.repaint();
+        applyColumnLayout();
+        updateColumnInteractionEnabled();
+        updateToolbar();
+        model.controller().refresh(filters, sortState.keys());
+        context.actionsChanged();
+    }
+
+    private void startViewLoad(ViewDefinition def, List<String> previousLabels, boolean preserveFiltersSorts,
+                               boolean fallbackToTableOnFailure) {
+        if (disposed || def == null) {
+            return;
+        }
+        stopViewRetryTimer();
+        TableMeta oldMeta = meta;
+        FilterSet oldFilters = preserveFiltersSorts ? filters : FilterSet.empty();
+        SortState oldSorts = preserveFiltersSorts ? sortState : SortState.empty();
+        currentView = def;
+        selectPickerValue(def);
+        viewLoading = true;
+        viewBroken = false;
+        viewBrokenMessage = "";
+        viewBrokenDefinition = null;
+        closeViewSource();
+        if (model != null) {
+            model.close();
+        }
+        editCoordinator = null;
+        pendingOperations = 0;
+        showLoadingPanel("Loading view \"" + def.name() + "\"…");
+        updateToolbar();
+        long sequence = ++viewLoadSequence;
+        Workspace ws = context.workspace();
+        context.status("Loading view \"" + def.name() + "\"…");
+        Future<?>[] selfFuture = new Future<?>[1];
+        java.util.concurrent.atomic.AtomicReference<ViewSource> owned = new java.util.concurrent.atomic.AtomicReference<>();
+        try {
+            viewLoadFuture = ws.submitFetch(() -> {
+                try {
+                    ViewSource loaded = ViewMaterializer.materialize(ws, ref, def,
+                            () -> viewLoadCancelled(sequence, ws, selfFuture),
+                            rows -> {
+                                if (ws == context.workspace() && sequence == viewLoadSequence) {
+                                    context.status("Loading view \"" + def.name() + "\"… " + rows + " row(s)");
+                                }
+                            });
+                    owned.set(loaded);
+                    if (viewLoadCancelled(sequence, ws, selfFuture)) {
+                        closeOwnedView(owned);
+                        return null;
+                    }
+                    List<String> newLabels = loaded.meta().columns().stream().map(ColumnMeta::name).toList();
+                    boolean explicitReload = previousLabels != null;
+                    ViewMetadata.ReconcileResult[] holder = new ViewMetadata.ReconcileResult[1];
+                    ws.withConnection(connection -> {
+                        boolean autoCommit = connection.getAutoCommit();
+                        connection.setAutoCommit(false);
+                        try {
+                            List<String> oldLabels = previousLabels;
+                            if (oldLabels == null) {
+                                List<String> stored = ViewMetadata.storedColumnLabels(connection, ref, def.name());
+                                List<StyleRule> ownRules = net.weichware.jtable.storage.MetadataSchema.readRules(
+                                        connection, StyleRuleValidator.SCOPE_VIEW,
+                                        FileSettings.viewOwner(ref, def.name()));
+                                if (!stored.isEmpty()) {
+                                    oldLabels = stored;
+                                } else if (!ownRules.isEmpty()) {
+                                    oldLabels = newLabels;
+                                }
+                            }
+                            if (oldLabels != null) {
+                                holder[0] = ViewMetadata.reconcile(connection, ref, def.name(), oldLabels,
+                                        newLabels);
+                            }
+                            connection.commit();
+                        } catch (java.sql.SQLException | RuntimeException e) {
+                            try {
+                                connection.rollback();
+                            } catch (java.sql.SQLException rollbackFailure) {
+                                e.addSuppressed(rollbackFailure);
+                            }
+                            throw e;
+                        } finally {
+                            try {
+                                connection.setAutoCommit(autoCommit);
+                            } catch (java.sql.SQLException ignored) {
+                                // best effort
+                            }
+                        }
+                        return null;
+                    });
+                    ViewMetadata.ReconcileResult reconcile = holder[0];
+                    if (reconcile != null && reconcile.changed() && explicitReload) {
+                        ws.markDirty();
+                    }
+                    if (viewLoadCancelled(sequence, ws, selfFuture)) {
+                        closeOwnedView(owned);
+                        return null;
+                    }
+                    ColumnDisplayLayout loadedLayout = ws.loadViewColumnLayout(ref, def.name(), loaded.meta());
+                    List<StyleRule> loadedRules = ws.effectiveStyleRules(StyleRuleValidator.SCOPE_VIEW,
+                            FileSettings.viewOwner(ref, def.name()));
+                    if (viewLoadCancelled(sequence, ws, selfFuture)) {
+                        closeOwnedView(owned);
+                        return null;
+                    }
+                    ViewSource handedOff = owned.get();
+                    if (handedOff == null) {
+                        return null;
+                    }
+                    return new LoadedView(handedOff, loadedLayout, loadedRules, reconcile, null);
+                } catch (CancellationException | ResultMaterializer.CancelledException e) {
+                    closeOwnedView(owned);
+                    return null;
+                } catch (Throwable e) {
+                    closeOwnedView(owned);
+                    return new LoadedView(null, null, null, null, messageOf(e));
+                }
+            });
+            selfFuture[0] = viewLoadFuture;
+        } catch (RuntimeException e) {
+            viewLoading = false;
+            LoadedView failed = new LoadedView(null, null, null, null, messageOf(e));
+            SwingUtilities.invokeLater(() -> finishViewLoad(sequence, def, failed, previousLabels,
+                    preserveFiltersSorts, fallbackToTableOnFailure, oldMeta, oldFilters, oldSorts));
+            return;
+        }
+        // Observe completion on a daemon thread that only posts the result to the EDT.
+        Future<?> future = viewLoadFuture;
+        Thread observer = new Thread(() -> {
+            LoadedView result = null;
+            try {
+                result = (LoadedView) future.get();
+                // Ownership transfers to the LoadedView/finishViewLoad on normal completion.
+                owned.set(null);
+            } catch (CancellationException e) {
+                closeOwnedView(owned);
+                result = null;
+            } catch (Exception e) {
+                closeOwnedView(owned);
+                if (!(e.getCause() instanceof CancellationException)) {
+                    result = new LoadedView(null, null, null, null, messageOf(e));
+                }
+            }
+            final LoadedView value = result;
+            SwingUtilities.invokeLater(() -> {
+                if (ws != context.workspace()) {
+                    if (value != null && value.view() != null) {
+                        value.view().close();
+                    }
+                    return;
+                }
+                finishViewLoad(sequence, def, value, previousLabels, preserveFiltersSorts,
+                        fallbackToTableOnFailure, oldMeta, oldFilters, oldSorts);
+            });
+        }, "jt-view-wait");
+        observer.setDaemon(true);
+        observer.start();
+    }
+
+    private static void closeOwnedView(java.util.concurrent.atomic.AtomicReference<ViewSource> owned) {
+        ViewSource view = owned.getAndSet(null);
+        if (view != null) {
+            try {
+                view.close();
+            } catch (RuntimeException ignored) {
+                // best effort
+            }
+        }
+    }
+
+    private boolean viewLoadCancelled(long sequence, Workspace ws, Future<?>[] selfFuture) {
+        return disposed || sequence != viewLoadSequence || ws != context.workspace()
+                || Thread.currentThread().isInterrupted()
+                || (selfFuture[0] != null && selfFuture[0].isCancelled());
+    }
+
+    private void scheduleViewRetry(long sequence, ViewDefinition def, List<String> previousLabels,
+                                   boolean preserveFiltersSorts, boolean fallbackToTableOnFailure) {
+        stopViewRetryTimer();
+        viewRetryTimer = new Timer(50, e -> {
+            if (disposed || sequence != viewLoadSequence) {
+                stopViewRetryTimer();
+                return;
+            }
+            if (context.isLifecycleBusy()) {
+                return;
+            }
+            stopViewRetryTimer();
+            if (currentView != null && currentView.name().equals(def.name())) {
+                viewLoading = false;
+                startViewLoad(def, previousLabels, preserveFiltersSorts, fallbackToTableOnFailure);
+            }
+        });
+        viewRetryTimer.setRepeats(true);
+        viewRetryTimer.start();
+    }
+
+    private void stopViewRetryTimer() {
+        if (viewRetryTimer != null) {
+            viewRetryTimer.stop();
+            viewRetryTimer = null;
+        }
+    }
+
+    private void finishViewLoad(long sequence, ViewDefinition def, LoadedView loaded,
+                                List<String> previousLabels, boolean preserveFiltersSorts,
+                                boolean fallbackToTableOnFailure, TableMeta oldMeta, FilterSet oldFilters,
+                                SortState oldSorts) {
+        if (disposed) {
+            if (loaded != null && loaded.view() != null) {
+                loaded.view().close();
+            }
+            return;
+        }
+        if (sequence != viewLoadSequence) {
+            if (loaded != null && loaded.view() != null) {
+                loaded.view().close();
+            }
+            return;
+        }
+        viewLoadFuture = null;
+        if (loaded == null || loaded.view() == null || loaded.error() != null) {
+            if (loaded == null) {
+                // Cancelled by a lifecycle operation: retry once the lifecycle busy state clears
+                // (and onWorkspaceSaved/refreshTabsAfterLifecycle may also retry sooner).
+                if (context.isLifecycleBusy()) {
+                    scheduleViewRetry(sequence, def, previousLabels, preserveFiltersSorts,
+                            fallbackToTableOnFailure);
+                    return;
+                }
+                viewLoading = false;
+                startViewLoad(def, previousLabels, preserveFiltersSorts, fallbackToTableOnFailure);
+                return;
+            }
+            viewLoading = false;
+            String message = loaded.error() == null ? "View could not be loaded" : loaded.error();
+            if (fallbackToTableOnFailure) {
+                currentView = null;
+                loadedViewName = null;
+                viewBroken = false;
+                selectPickerValue(null);
+                activateBaseMode();
+                context.status("Default view \"" + def.name() + "\" could not be opened; showing Table: " + message);
+                context.showNonModalError("Default view unavailable",
+                        "View \"" + def.name() + "\" could not be opened; showing Table instead.\n\n" + message);
+            } else {
+                showBrokenViewPanel(def, message);
+            }
+            return;
+        }
+        viewLoading = false;
+        viewSource = loaded.view();
+        currentView = viewSource.definition();
+        selectPickerValue(currentView);
+        loadedViewName = currentView.name();
+        meta = viewSource.meta();
+        layout = loaded.layout;
+        styleRules = loaded.rules == null ? List.of() : loaded.rules;
+        FilterSet preservedFilters = FilterSet.empty();
+        List<SortKey> preservedSorts = new ArrayList<>();
+        if (preserveFiltersSorts && oldMeta != null) {
+            for (String columnName : oldFilters.activeColumns()) {
+                ColumnMeta oldColumn = oldMeta.column(columnName);
+                ColumnMeta newColumn = meta.column(columnName);
+                if (oldColumn != null && newColumn != null && oldColumn.category() == newColumn.category()) {
+                    preservedFilters = preservedFilters.with(columnName, oldFilters.filter(columnName));
+                }
+            }
+            for (SortKey key : oldSorts.keys()) {
+                if (meta.column(key.columnName()) != null) {
+                    preservedSorts.add(key);
+                }
+            }
+        }
+        if (preserveFiltersSorts) {
+            filters = preservedFilters;
+            sortState = new SortState(preservedSorts);
+            table.getTableHeader().repaint();
+        }
+        editCoordinator = null;
+        model = createModel();
+        applyModelToTable();
+        centerArea.removeAll();
+        centerArea.add(scrollPane, BorderLayout.CENTER);
+        centerArea.revalidate();
+        centerArea.repaint();
+        applyColumnLayout();
+        updateColumnInteractionEnabled();
+        updateToolbar();
+        model.controller().refresh(filters, sortState.keys());
+        if (loaded.reconciliation() != null && loaded.reconciliation().changed()) {
+            String warning = loaded.reconciliation().warningMessage();
+            context.status(warning);
+            if (!warning.isBlank()) {
+                context.showNonModalError("View columns changed", warning);
+            }
+            context.workspaceStateChanged();
+        } else {
+            context.actionsChanged();
+        }
+    }
+
+    private void showLoadingPanel(String message) {
+        JLabel loading = new JLabel(message);
+        loading.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        loading.setVerticalAlignment(JLabel.TOP);
+        centerArea.removeAll();
+        centerArea.add(loading, BorderLayout.CENTER);
+        centerArea.revalidate();
+        centerArea.repaint();
+    }
+
+    private void showBrokenViewPanel(ViewDefinition def, String message) {
+        viewBroken = true;
+        viewBrokenMessage = message == null ? "" : message;
+        viewBrokenDefinition = def;
+        viewLoading = false;
+        viewSource = null;
+        editCoordinator = null;
+        if (def != null) {
+            currentView = def;
+            selectPickerValue(def);
+        }
+        String title = (def == null ? "View" : "View \"" + def.name() + "\"") + " on " + ref.displayName();
+        JLabel label = new JLabel("<html><b>" + escapeHtml(title) + "</b><br>Unavailable: "
+                + escapeHtml(viewBrokenMessage) + "</html>");
+        label.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        label.setVerticalAlignment(JLabel.TOP);
+        JButton editButton = new JButton("Edit view…");
+        editButton.addActionListener(e -> {
+            ViewDefinition target = viewBrokenDefinition != null ? viewBrokenDefinition
+                    : (currentView != null ? currentView : workspace.findView(ref, selectedViewName()));
+            if (target != null) {
+                ViewBuilderDialog.showEdit(panel, context, ref, target, () -> reloadAfterViewEdited(target.name()));
+            }
+        });
+        JButton closeButton = new JButton("Close Tab");
+        closeButton.addActionListener(e -> {
+            net.weichware.jtable.app.MainWindow window = context.window();
+            if (window != null) {
+                window.closeTab(TableTab.this);
+            } else {
+                dispose();
+            }
+        });
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        actions.add(editButton);
+        actions.add(closeButton);
+        JPanel brokenPanel = new JPanel(new BorderLayout());
+        brokenPanel.add(label, BorderLayout.CENTER);
+        brokenPanel.add(actions, BorderLayout.SOUTH);
+        centerArea.removeAll();
+        centerArea.add(brokenPanel, BorderLayout.CENTER);
+        centerArea.revalidate();
+        centerArea.repaint();
+        updateColumnInteractionEnabled();
+        updateToolbar();
+        context.status("View \"" + (def == null ? "" : def.name()) + "\" is unavailable: " + viewBrokenMessage);
+    }
+
+    private void reloadAfterViewEdited(String editedName) {
+        if (disposed || resultSource != null) {
+            return;
+        }
+        refreshViewsMetadataInternal(editedName, true);
+    }
+
+    /** Refreshes the view picker after manager/builder changes and reloads the active view. */
+    public void refreshViewsAfterMetadataChange() {
+        if (disposed || resultSource != null) {
+            return;
+        }
+        refreshViewsMetadataInternal(null, true);
+    }
+
+    private void refreshViewsMetadataInternal(String editedName, boolean reloadChangedView) {
+        try {
+            views = workspace.listViews(ref);
+        } catch (RuntimeException e) {
+            return;
+        }
+        ViewDefinition selected = currentView;
+        rebuildViewPicker(selected == null ? null : selected.name());
+        if (selected == null) {
+            selectPickerValue(null);
+            return;
+        }
+        ViewDefinition updated = findView(selected.name());
+        if (updated == null) {
+            // The active view was deleted: fall back to the base table with temporary state reset.
+            currentView = null;
+            selectPickerValue(null);
+            filters = FilterSet.empty();
+            sortState = SortState.empty();
+            table.getTableHeader().repaint();
+            cancelPendingViewLoad();
+            closeViewSource();
+            viewLoading = false;
+            viewBroken = false;
+            viewBrokenMessage = "";
+            viewBrokenDefinition = null;
+            loadedViewName = null;
+            activateBaseMode();
+            return;
+        }
+        boolean definitionChanged = !updated.sqlText().equals(selected.sqlText())
+                || !updated.sourceMode().equals(selected.sourceMode())
+                || !java.util.Objects.equals(updated.builderJson(), selected.builderJson());
+        currentView = updated;
+        selectPickerValue(updated);
+        if (reloadChangedView && (definitionChanged || viewBroken || editedName != null && editedName.equals(updated.name()))) {
+            List<String> oldLabels = loadedViewName != null && loadedViewName.equals(updated.name())
+                    ? meta.columns().stream().map(ColumnMeta::name).toList() : null;
+            if (!hasPendingEditWork()) {
+                cancelPendingViewLoad();
+                closeViewSource();
+                startViewLoad(updated, oldLabels, true, false);
+            }
+        }
+    }
+
+    private List<StyleRule> loadEffectiveRules(String scope, String ownerId) {
+        try {
+            return workspace.effectiveStyleRules(scope, ownerId);
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+    }
+
+    private String activeStyleScope() {
+        if (resultSource != null) {
+            return StyleRuleValidator.SCOPE_DEFAULT;
+        }
+        return currentView != null ? StyleRuleValidator.SCOPE_VIEW : StyleRuleValidator.SCOPE_TABLE;
+    }
+
+    private String activeStyleOwnerId() {
+        if (resultSource != null) {
+            return StyleRuleValidator.DEFAULT_OWNER_ID;
+        }
+        return currentView != null ? FileSettings.viewOwner(ref, currentView.name())
+                : FileSettings.tableOwner(ref);
+    }
+
+    public boolean isStyleRulesEditable() {
+        return resultSource == null && !broken && !viewBroken && !viewLoading && !disposed;
+    }
+
+    /** Own rule list for the active owner (empty means the DEFAULT rule list is inherited). */
+    public List<StyleRule> ownStyleRules() {
+        if (resultSource != null) {
+            return List.of();
+        }
+        try {
+            return workspace.ownStyleRules(activeStyleScope(), activeStyleOwnerId());
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+    }
+
+    public String styleOwnerScope() {
+        return activeStyleScope();
+    }
+
+    public String styleOwnerId() {
+        return activeStyleOwnerId();
+    }
+
+    /** Validates, persists and applies conditional style rules for the active table/view owner. */
+    public List<String> saveStyleRules(List<StyleRule> rules) {
+        if (!isStyleRulesEditable()) {
+            return List.of("Conditional styles can be edited only for available tables and views");
+        }
+        List<String> errors = StyleRuleValidator.validate(rules, meta, layout, formats);
+        if (!errors.isEmpty()) {
+            return errors;
+        }
+        String scope = activeStyleScope();
+        String ownerId = activeStyleOwnerId();
+        workspace.replaceStyleRules(scope, ownerId, rules);
+        styleRules = loadEffectiveRules(scope, ownerId);
+        table.repaint();
+        context.status("Conditional style rules saved");
+        context.workspaceStateChanged();
+        return List.of();
     }
 
     /** Column name of the current cell/column selection (or the first column). */
@@ -428,11 +1288,28 @@ public final class TableTab {
     }
 
     public void markBrokenAfterSql(String message) {
-        markBroken(message);
+        if (currentView != null) {
+            markViewBrokenAfterSql(message);
+        } else {
+            markBroken(message);
+        }
+    }
+
+    public void markViewBrokenAfterSql(String message) {
+        if (disposed) {
+            return;
+        }
+        cancelPendingViewLoad();
+        closeViewSource();
+        if (model != null) {
+            model.close();
+        }
+        applyModelToTable();
+        showBrokenViewPanel(currentView, message);
     }
 
     public boolean isEditableSource() {
-        return resultSource == null && !broken && !disposed;
+        return resultSource == null && currentView == null && !broken && !viewBroken && !viewLoading && !disposed;
     }
 
     public int pendingOperations() {
@@ -465,6 +1342,14 @@ public final class TableTab {
             return "<html><b>" + escapeHtml(displayTitle()) + "</b><br>Unavailable: "
                     + escapeHtml(brokenMessage) + "</html>";
         }
+        if (viewBroken) {
+            return "<html><b>View \"" + escapeHtml(currentView == null ? "" : currentView.name())
+                    + "\" on " + escapeHtml(ref.displayName()) + "</b><br>Unavailable: "
+                    + escapeHtml(viewBrokenMessage) + "</html>";
+        }
+        if (viewLoading && (meta == null || model == null)) {
+            return "Loading view…";
+        }
         int viewCol = table.getSelectedColumn();
         if (viewCol < 0) {
             viewCol = table.getColumnCount() > 0 ? 0 : -1;
@@ -481,6 +1366,9 @@ public final class TableTab {
         StringBuilder sb = new StringBuilder("<html>");
         if (resultSource != null) {
             sb.append("<b>Result: ").append(escapeHtml(resultSource.title())).append("</b> (read-only)<br>");
+        } else if (currentView != null) {
+            sb.append("<b>View: ").append(escapeHtml(currentView.name())).append("</b> on ")
+                    .append(escapeHtml(ref.displayName())).append(" (read-only)<br>");
         } else {
             sb.append("<b>").append(escapeHtml(ref.displayName())).append("</b><br>");
         }
@@ -507,6 +1395,8 @@ public final class TableTab {
         }
         if (resultSource != null) {
             sb.append("<br>Editable: no (read-only result)");
+        } else if (currentView != null) {
+            sb.append("<br>Editable: no (read-only view)");
         } else {
             sb.append("<br>Editable: ").append(column.isEditable() ? "yes" : "no (read-only)");
         }
@@ -533,7 +1423,23 @@ public final class TableTab {
         if (resultSource != null) {
             return resultSource.title();
         }
+        if (currentView != null) {
+            return ref.displayName() + " — " + currentView.name();
+        }
         return ref.displayName();
+    }
+
+    private static String messageOf(Throwable error) {
+        Throwable current = error;
+        while (current != null && current.getCause() != null
+                && (current.getMessage() == null || current.getMessage().isBlank())) {
+            current = current.getCause();
+        }
+        if (current == null) {
+            return "Unknown error";
+        }
+        return current.getMessage() == null || current.getMessage().isBlank()
+                ? current.getClass().getSimpleName() : current.getMessage();
     }
 
     private static String escapeHtml(String text) {
@@ -571,6 +1477,9 @@ public final class TableTab {
                         if (resultSource != null) {
                             return resultSource.fetchDistinctValues(col, currentFilters, search, effectiveFormats);
                         }
+                        if (viewSource != null) {
+                            return viewSource.fetchDistinctValues(col, currentFilters, search, effectiveFormats);
+                        }
                         return DistinctValuesService.fetch(workspace, meta, col, currentFilters, search,
                                 effectiveFormats);
                     },
@@ -589,7 +1498,7 @@ public final class TableTab {
         if (context.isLifecycleBusy()) {
             return true;
         }
-        if (broken) {
+        if (broken || viewBroken || viewLoading) {
             return true;
         }
         if (pendingOperations > 0 || model.pendingCount() > 0) {
@@ -653,9 +1562,20 @@ public final class TableTab {
         restoreScrollRow = Math.max(0, row);
     }
 
-    private void startEditingSelectedCell() {
+    private String readOnlyMessage() {
         if (resultSource != null) {
-            context.status("This result is read-only");
+            return "This result is read-only";
+        }
+        if (currentView != null) {
+            return "This view is read-only";
+        }
+        return null;
+    }
+
+    private void startEditingSelectedCell() {
+        String readOnly = readOnlyMessage();
+        if (readOnly != null) {
+            context.status(readOnly);
             return;
         }
         if (context.isLifecycleBusy() || table.isEditing()) {
@@ -683,7 +1603,7 @@ public final class TableTab {
     }
 
     private void commitCellEdit(RowIdentity identity, String columnName, Object value) {
-        if (disposed || resultSource != null) {
+        if (disposed || resultSource != null || currentView != null) {
             return;
         }
         ColumnMeta column = meta.column(columnName);
@@ -705,8 +1625,9 @@ public final class TableTab {
     }
 
     private void setSelectedCellNull() {
-        if (resultSource != null) {
-            context.status("This result is read-only; cannot set NULL");
+        String readOnly = readOnlyMessage();
+        if (readOnly != null) {
+            context.status(readOnly + "; cannot set NULL");
             return;
         }
         if (context.isLifecycleBusy() || pendingOperations > 0 || editCoordinator == null) {
@@ -735,8 +1656,9 @@ public final class TableTab {
     }
 
     private void addRow() {
-        if (resultSource != null) {
-            context.status("This result is read-only");
+        String readOnly = readOnlyMessage();
+        if (readOnly != null) {
+            context.status(readOnly);
             return;
         }
         if (blockedByLifecycleOrPending()) {
@@ -764,8 +1686,9 @@ public final class TableTab {
     }
 
     private void deleteSelectedRows() {
-        if (resultSource != null) {
-            context.status("This result is read-only; rows cannot be deleted");
+        String readOnly = readOnlyMessage();
+        if (readOnly != null) {
+            context.status(readOnly + "; rows cannot be deleted");
             return;
         }
         if (blockedByLifecycleOrPending()) {
@@ -935,7 +1858,7 @@ public final class TableTab {
     }
 
     private boolean canSetNullForContext() {
-        if (resultSource != null || lastContextClick == null || context.isLifecycleBusy() || broken) {
+        if (!isEditableSource() || lastContextClick == null || context.isLifecycleBusy()) {
             return false;
         }
         int modelCol = table.convertColumnIndexToModel(lastContextClick.viewColumn);
@@ -1002,7 +1925,7 @@ public final class TableTab {
     }
 
     private void onColumnWidthChanged(TableColumn column) {
-        if (updatingColumns || disposed || broken || columnPersistTimer == null) {
+        if (updatingColumns || disposed || broken || viewBroken || viewLoading || columnPersistTimer == null) {
             return;
         }
         int modelIndex = column.getModelIndex();
@@ -1039,7 +1962,8 @@ public final class TableTab {
     }
 
     private void onColumnMoved() {
-        if (updatingColumns || disposed || broken || resultSource != null || context.isLifecycleBusy()) {
+        if (updatingColumns || disposed || broken || viewBroken || viewLoading || resultSource != null
+                || context.isLifecycleBusy()) {
             return;
         }
         List<String> visibleOrder = new ArrayList<>();
@@ -1087,6 +2011,9 @@ public final class TableTab {
 
     private void queueColumnSetting(String columnName, String key, String value) {
         boolean wasEmpty = pendingColumnSettings.isEmpty();
+        if (wasEmpty) {
+            pendingColumnViewName = currentView == null ? null : currentView.name();
+        }
         pendingColumnSettings.computeIfAbsent(columnName, k -> new LinkedHashMap<>()).put(key, value);
         if (wasEmpty) {
             workspace.markDirty();
@@ -1114,6 +2041,7 @@ public final class TableTab {
     private boolean persistPendingColumnSettings() {
         if (pendingColumnSettings.isEmpty() || disposed || broken || resultSource != null) {
             pendingColumnSettings.clear();
+            pendingColumnViewName = null;
             return true;
         }
         if (context.isLifecycleBusy()) {
@@ -1127,8 +2055,13 @@ public final class TableTab {
             changes.put(entry.getKey(), new LinkedHashMap<>(entry.getValue()));
         }
         try {
-            workspace.updateColumnSettings(ref, changes);
+            if (pendingColumnViewName != null) {
+                workspace.updateViewColumnSettings(ref, pendingColumnViewName, changes);
+            } else {
+                workspace.updateColumnSettings(ref, changes);
+            }
             pendingColumnSettings.clear();
+            pendingColumnViewName = null;
             context.workspaceStateChanged();
             context.status("Column layout updated");
             return true;
@@ -1190,15 +2123,102 @@ public final class TableTab {
             updates.put(column.name(), values);
         }
         pendingColumnSettings.clear();
+        pendingColumnViewName = null;
         if (columnPersistTimer != null) {
             columnPersistTimer.stop();
         }
-        workspace.updateColumnSettings(ref, updates);
-        layout = workspace.loadColumnLayout(ref, meta);
+        String viewName = currentView == null ? null : currentView.name();
+        if (viewName != null) {
+            workspace.updateViewColumnSettings(ref, viewName, updates);
+            layout = workspace.loadViewColumnLayout(ref, viewName, meta);
+        } else {
+            workspace.updateColumnSettings(ref, updates);
+            layout = workspace.loadColumnLayout(ref, meta);
+        }
         applyColumnLayout();
         updateToolbar();
         context.workspaceStateChanged();
         context.status("Column display settings saved");
+        return List.of();
+    }
+
+    /**
+     * Validates and persists column display settings together with owner conditional style
+     * rules in one transaction. Both are validated against the prospective new layout before
+     * anything is written, so invalid style rules never leave column settings partially saved.
+     */
+    public List<String> saveDisplayAndStyleSettings(List<ColumnDisplay> displays, List<StyleRule> rules) {
+        if (!isDisplaySettingsEditable() || !isStyleRulesEditable()) {
+            return List.of("This tab does not support display settings");
+        }
+        List<String> errors = new ArrayList<>(validateDisplaySettings(displays));
+        List<ColumnDisplay> nonNull = new ArrayList<>();
+        if (displays != null) {
+            for (ColumnDisplay display : displays) {
+                if (display == null) {
+                    continue;
+                }
+                nonNull.add(display);
+                ColumnMeta column = meta.column(display.columnName());
+                if (column == null) {
+                    errors.add(display.columnName() + ": unknown column");
+                    continue;
+                }
+                DisplayFormatValidator.validate(column.category(), display.formatOverride())
+                        .ifPresent(error -> errors.add(display.columnName() + ": " + error));
+            }
+        }
+        if (!errors.isEmpty()) {
+            return errors;
+        }
+        ColumnDisplayLayout prospective = new ColumnDisplayLayout(meta, nonNull);
+        List<String> styleErrors = StyleRuleValidator.validate(rules, meta, prospective, formats);
+        if (!styleErrors.isEmpty()) {
+            return styleErrors;
+        }
+        Map<String, Map<String, String>> updates = new LinkedHashMap<>();
+        for (ColumnDisplay display : nonNull) {
+            Map<String, String> values = new LinkedHashMap<>();
+            ColumnMeta column = meta.column(display.columnName());
+            if (column == null) {
+                continue;
+            }
+            if (display.label() == null || display.label().isBlank()
+                    || display.label().equals(column.name())) {
+                values.put(FileSettings.KEY_LABEL, null);
+            } else {
+                values.put(FileSettings.KEY_LABEL, display.label());
+            }
+            values.put(FileSettings.KEY_VISIBLE, Boolean.toString(display.visible()));
+            values.put(FileSettings.KEY_ORDER, Integer.toString(display.order()));
+            values.put(FileSettings.KEY_WIDTH, Integer.toString(display.width()));
+            values.put(FileSettings.KEY_ALIGNMENT, display.alignment().name());
+            if (display.formatOverride() == null || display.formatOverride().isBlank()) {
+                values.put(FileSettings.KEY_FORMAT, null);
+            } else {
+                values.put(FileSettings.KEY_FORMAT, display.formatOverride());
+            }
+            updates.put(column.name(), values);
+        }
+        pendingColumnSettings.clear();
+        pendingColumnViewName = null;
+        if (columnPersistTimer != null) {
+            columnPersistTimer.stop();
+        }
+        String viewName = currentView == null ? null : currentView.name();
+        String scope = activeStyleScope();
+        String ownerId = activeStyleOwnerId();
+        workspace.updateColumnSettingsAndStyleRules(ref, viewName, updates, scope, ownerId, rules);
+        if (viewName != null) {
+            layout = workspace.loadViewColumnLayout(ref, viewName, meta);
+        } else {
+            layout = workspace.loadColumnLayout(ref, meta);
+        }
+        styleRules = loadEffectiveRules(scope, ownerId);
+        applyColumnLayout();
+        updateToolbar();
+        context.workspaceStateChanged();
+        context.status("Display settings and conditional styles saved");
         return List.of();
     }
 
@@ -1243,13 +2263,31 @@ public final class TableTab {
             setText(text);
             setOpaque(true);
             setHorizontalAlignment(alignmentFor(column));
-            setFont(table.getFont().deriveFont(pending ? Font.ITALIC : Font.PLAIN));
+            int fontStyle = pending ? Font.ITALIC : Font.PLAIN;
             Color bg = isSelected ? table.getSelectionBackground() : table.getBackground();
             Color fg = isSelected ? table.getSelectionForeground() : table.getForeground();
             if (pending) {
                 bg = mix(bg, UIManager.getColor("Component.accentColor") != null
                         ? UIManager.getColor("Component.accentColor") : new Color(42, 120, 200));
             }
+            if (column != null && !styleRules.isEmpty()) {
+                ColumnDisplay display = layout.display(column.name());
+                StyleRuleEvaluator.Result style = StyleRuleEvaluator.evaluate(styleRules, column,
+                        display == null ? column.name() : display.label(), actual, formatsForColumn(column));
+                if (style.fgArgb() != null) {
+                    fg = new Color(style.fgArgb(), true);
+                }
+                if (style.bgArgb() != null) {
+                    bg = new Color(style.bgArgb(), true);
+                }
+                if (style.bold() != null) {
+                    fontStyle = style.bold() ? (fontStyle | Font.BOLD) : (fontStyle & ~Font.BOLD);
+                }
+                if (style.italic() != null) {
+                    fontStyle = style.italic() ? (fontStyle | Font.ITALIC) : (fontStyle & ~Font.ITALIC);
+                }
+            }
+            setFont(table.getFont().deriveFont(fontStyle));
             setBackground(bg);
             setForeground(fg);
             setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 4));
@@ -1419,17 +2457,33 @@ public final class TableTab {
         if (disposed) {
             return;
         }
-        boolean blocked = context.isLifecycleBusy() || pendingOperations > 0 || broken;
-        boolean editable = resultSource == null;
+        boolean blocked = context.isLifecycleBusy() || pendingOperations > 0 || broken || viewBroken || viewLoading;
+        boolean editable = resultSource == null && currentView == null && !broken && !viewBroken && !viewLoading;
         addButton.setEnabled(!blocked && editable && canAddRowStateOnly());
         deleteButton.setEnabled(!blocked && editable && table.getSelectedRowCount() > 0
                 && model.controller().isReady());
         clearFiltersButton.setEnabled(!blocked && !filters.isEmpty());
         clearSortButton.setEnabled(!blocked && !sortState.isEmpty());
-        readOnlyLabel.setVisible(resultSource != null);
+        readOnlyLabel.setVisible(resultSource != null || currentView != null);
+        if (viewPicker != null) {
+            boolean baseTab = resultSource == null;
+            viewLabel.setVisible(baseTab);
+            viewPicker.setVisible(baseTab);
+            viewsButton.setVisible(baseTab);
+            viewPicker.setEnabled(baseTab && !context.isLifecycleBusy());
+            viewsButton.setEnabled(baseTab && !context.isLifecycleBusy() && !broken);
+        }
         StringBuilder info = new StringBuilder();
         if (resultSource != null) {
             info.append("Read-only result");
+        } else if (currentView != null) {
+            info.append(viewBroken ? "View unavailable" : "View: " + currentView.name());
+        }
+        if (viewLoading) {
+            if (info.length() > 0) {
+                info.append("  ");
+            }
+            info.append("Loading view…");
         }
         if (!filters.isEmpty()) {
             if (info.length() > 0) {
@@ -1454,7 +2508,7 @@ public final class TableTab {
     }
 
     private boolean canAddRowStateOnly() {
-        return model.controller().isReady();
+        return editCoordinator != null && model.controller().isReady();
     }
 
     /** Called after a successful Save when the workspace was reopened and settings reloaded. */
@@ -1473,11 +2527,49 @@ public final class TableTab {
         }
         this.formats = newFormats == null ? DisplayFormats.defaults() : newFormats;
         table.putClientProperty(CLIENT_PROP_FORMATS, this.formats);
-        if (resultSource == null) {
-            layout = workspace.loadColumnLayout(ref, meta);
-        } else {
+        if (resultSource != null) {
             layout = ColumnDisplayLayout.defaults(meta, this.formats);
+            styleRules = loadEffectiveRules(StyleRuleValidator.SCOPE_DEFAULT,
+                    StyleRuleValidator.DEFAULT_OWNER_ID);
+            applyColumnLayout();
+            updateColumnInteractionEnabled();
+            model.clearAllPending();
+            model.controller().refresh(filters, sortState.keys());
+            table.getTableHeader().repaint();
+            updateToolbar();
+            return;
         }
+        if (currentView != null) {
+            try {
+                views = workspace.listViews(ref);
+            } catch (RuntimeException ignored) {
+                // keep previous view list
+            }
+            ViewDefinition updated = findView(currentView.name());
+            if (updated == null) {
+                currentView = null;
+                selectPickerValue(null);
+                viewBroken = false;
+                viewBrokenMessage = "";
+                viewBrokenDefinition = null;
+                loadedViewName = null;
+                filters = FilterSet.empty();
+                sortState = SortState.empty();
+                table.getTableHeader().repaint();
+                activateBaseMode();
+                return;
+            }
+            currentView = updated;
+            rebuildViewPicker(updated.name());
+            List<String> oldLabels = loadedViewName != null && loadedViewName.equals(updated.name()) && meta != null
+                    ? meta.columns().stream().map(ColumnMeta::name).toList() : null;
+            cancelPendingViewLoad();
+            closeViewSource();
+            startViewLoad(updated, oldLabels, true, false);
+            return;
+        }
+        styleRules = loadEffectiveRules(StyleRuleValidator.SCOPE_TABLE, FileSettings.tableOwner(ref));
+        layout = workspace.loadColumnLayout(ref, meta);
         applyColumnLayout();
         updateColumnInteractionEnabled();
         // Metadata is stable across Save for same schema; preserve filters/sorts and refresh.
@@ -1499,7 +2591,7 @@ public final class TableTab {
         if (disposed || table == null) {
             return;
         }
-        boolean allow = !context.isLifecycleBusy() && !broken;
+        boolean allow = !context.isLifecycleBusy() && !broken && !viewBroken && !viewLoading;
         JTableHeader header = table.getTableHeader();
         if (header != null) {
             header.setResizingAllowed(allow);
@@ -1512,17 +2604,79 @@ public final class TableTab {
      * still-compatible columns, otherwise drops them) or marks it broken if the table is gone.
      */
     public void reloadAfterSql(TableSource newSource, ColumnDisplayLayout newLayout, DisplayFormats newFormats) {
+        List<ViewDefinition> refreshed = null;
+        try {
+            refreshed = workspace.listViews(ref);
+        } catch (RuntimeException ignored) {
+            // use existing view list
+        }
+        reloadAfterSql(newSource, newLayout, newFormats, refreshed, false, null);
+    }
+
+    public void reloadAfterSql(TableSource newSource, ColumnDisplayLayout newLayout, DisplayFormats newFormats,
+                               List<ViewDefinition> refreshedViews, boolean tableMissing, String errorMessage) {
         if (disposed || resultSource != null) {
             return;
         }
+        if (refreshedViews != null) {
+            views = List.copyOf(refreshedViews);
+            rebuildViewPicker(currentView == null ? null : currentView.name());
+        }
         if (newSource == null) {
-            markBroken("The table no longer exists or its metadata is unavailable.");
+            String message = errorMessage == null || errorMessage.isBlank()
+                    ? "The table no longer exists or its metadata is unavailable." : errorMessage;
+            baseUnavailableMessage = message;
+            if (currentView != null) {
+                cancelPendingViewLoad();
+                closeViewSource();
+                if (model != null) {
+                    model.close();
+                }
+                applyModelToTable();
+                showBrokenViewPanel(currentView, message);
+            } else {
+                markBroken(message);
+            }
             return;
         }
         boolean hadPendingColumnSettings = !pendingColumnSettings.isEmpty();
         boolean flushedPending = hadPendingColumnSettings && flushColumnPersistence();
         if (table.isEditing()) {
             table.getCellEditor().cancelCellEditing();
+        }
+        source = newSource;
+        baseUnavailableMessage = null;
+        formats = newFormats == null ? DisplayFormats.defaults() : newFormats;
+        table.putClientProperty(CLIENT_PROP_FORMATS, formats);
+        if (currentView != null) {
+            ViewDefinition updated = findView(currentView.name());
+            if (updated == null) {
+                cancelPendingViewLoad();
+                closeViewSource();
+                currentView = null;
+                viewBroken = false;
+                viewBrokenMessage = "";
+                viewBrokenDefinition = null;
+                loadedViewName = null;
+                broken = false;
+                brokenMessage = "";
+                selectPickerValue(null);
+                filters = FilterSet.empty();
+                sortState = SortState.empty();
+                table.getTableHeader().repaint();
+                activateBaseMode();
+                return;
+            }
+            currentView = updated;
+            selectPickerValue(updated);
+            List<String> oldLabels = loadedViewName != null && loadedViewName.equals(updated.name()) && meta != null
+                    ? meta.columns().stream().map(ColumnMeta::name).toList() : null;
+            if (!hasPendingEditWork()) {
+                cancelPendingViewLoad();
+                closeViewSource();
+                startViewLoad(updated, oldLabels, true, false);
+            }
+            return;
         }
         TableMeta oldMeta = meta;
         FilterSet oldFilters = filters;
@@ -1531,13 +2685,16 @@ public final class TableTab {
         boolean wasBroken = broken;
         broken = false;
         brokenMessage = "";
-        source = newSource;
+        viewBroken = false;
+        viewBrokenMessage = "";
+        viewBrokenDefinition = null;
+        loadedViewName = null;
         meta = newSource.meta();
-        formats = newFormats == null ? DisplayFormats.defaults() : newFormats;
         if (flushedPending) {
             newLayout = workspace.loadColumnLayout(ref, meta);
         }
         layout = newLayout != null ? newLayout : workspace.loadColumnLayout(ref, meta);
+        styleRules = loadEffectiveRules(StyleRuleValidator.SCOPE_TABLE, FileSettings.tableOwner(ref));
 
         FilterSet preservedFilters = FilterSet.empty();
         for (String columnName : oldFilters.activeColumns()) {
@@ -1587,12 +2744,19 @@ public final class TableTab {
         if (disposed) {
             return;
         }
+        stopViewRetryTimer();
         broken = true;
         brokenMessage = message == null ? "" : message;
+        viewBroken = false;
+        viewLoading = false;
+        loadedViewName = null;
+        cancelPendingViewLoad();
+        closeViewSource();
         if (columnPersistTimer != null) {
             columnPersistTimer.stop();
         }
         pendingColumnSettings.clear();
+        pendingColumnViewName = null;
         model.close();
         brokenLabel.setText("<html><b>" + escapeHtml(displayTitle()) + "</b><br>Unavailable: "
                 + escapeHtml(brokenMessage) + "</html>");
@@ -1630,6 +2794,10 @@ public final class TableTab {
             columnPersistTimer.stop();
         }
         pendingColumnSettings.clear();
+        pendingColumnViewName = null;
+        stopViewRetryTimer();
+        cancelPendingViewLoad();
+        closeViewSource();
         if (resultSource != null) {
             resultSource.close();
         }

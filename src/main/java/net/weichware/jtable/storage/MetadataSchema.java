@@ -284,21 +284,108 @@ public final class MetadataSchema {
 
     /** Reads default style rules in the file snapshot. */
     public static List<StyleRule> readDefaultRules(Connection connection) throws SQLException {
+        return readRules(connection, "DEFAULT", "DEFAULT");
+    }
+
+    /** Reads one owner's ordered style rules (owner scope/id are exact metadata keys). */
+    public static List<StyleRule> readRules(Connection connection, String ownerScope, String ownerId)
+            throws SQLException {
         List<StyleRule> rules = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(
                 "SELECT owner_scope, owner_id, ordinal, column_name, operator, literal1, literal2, "
                         + "fg_argb, bg_argb, bold, italic FROM _jtabular_style_rule_ "
-                        + "WHERE owner_scope = 'DEFAULT' ORDER BY owner_id, ordinal");
-             ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                rules.add(new StyleRule(
-                        rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4),
-                        rs.getString(5), rs.getString(6), rs.getString(7),
-                        nullableInt(rs, 8), nullableInt(rs, 9),
-                        nullableBoolean(rs, 10), nullableBoolean(rs, 11)));
+                        + "WHERE owner_scope = ? AND owner_id = ? ORDER BY ordinal")) {
+            ps.setString(1, ownerScope);
+            ps.setString(2, ownerId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    rules.add(readRuleRow(rs));
+                }
             }
         }
         return rules;
+    }
+
+    /**
+     * Effective ordered rule list: an owner's non-empty own list, otherwise the snapshot
+     * DEFAULT list as a whole (lists are never concatenated).
+     */
+    public static List<StyleRule> readEffectiveRules(Connection connection, String ownerScope, String ownerId)
+            throws SQLException {
+        List<StyleRule> own = readRules(connection, ownerScope, ownerId);
+        if (!own.isEmpty()) {
+            return own;
+        }
+        if ("DEFAULT".equals(ownerScope) && "DEFAULT".equals(ownerId)) {
+            return own;
+        }
+        return readRules(connection, "DEFAULT", "DEFAULT");
+    }
+
+    /** Replaces one owner's ordered rule list; ordinals are assigned sequentially from 0. */
+    public static void replaceRules(Connection connection, String ownerScope, String ownerId,
+                                    List<StyleRule> rules) throws SQLException {
+        deleteRules(connection, ownerScope, ownerId);
+        if (rules == null || rules.isEmpty()) {
+            return;
+        }
+        try (PreparedStatement ps = connection.prepareStatement(
+                "INSERT INTO _jtabular_style_rule_ (owner_scope, owner_id, ordinal, column_name, operator, "
+                        + "literal1, literal2, fg_argb, bg_argb, bold, italic) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+            int ordinal = 0;
+            for (StyleRule rule : rules) {
+                if (rule == null) {
+                    continue;
+                }
+                ps.setString(1, ownerScope);
+                ps.setString(2, ownerId);
+                ps.setInt(3, ordinal++);
+                ps.setString(4, rule.columnName());
+                ps.setString(5, rule.operator());
+                ps.setString(6, rule.literal1());
+                ps.setString(7, rule.literal2());
+                setNullableInt(ps, 8, rule.fgArgb());
+                setNullableInt(ps, 9, rule.bgArgb());
+                setNullableBoolean(ps, 10, rule.bold());
+                setNullableBoolean(ps, 11, rule.italic());
+                ps.addBatch();
+            }
+            ps.executeBatch();
+        }
+    }
+
+    public static void deleteRules(Connection connection, String ownerScope, String ownerId) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(
+                "DELETE FROM _jtabular_style_rule_ WHERE owner_scope = ? AND owner_id = ?")) {
+            ps.setString(1, ownerScope);
+            ps.setString(2, ownerId);
+            ps.executeUpdate();
+        }
+    }
+
+    private static StyleRule readRuleRow(ResultSet rs) throws SQLException {
+        return new StyleRule(
+                rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4),
+                rs.getString(5), rs.getString(6), rs.getString(7),
+                nullableInt(rs, 8), nullableInt(rs, 9),
+                nullableBoolean(rs, 10), nullableBoolean(rs, 11));
+    }
+
+    private static void setNullableInt(PreparedStatement ps, int index, Integer value) throws SQLException {
+        if (value == null) {
+            ps.setNull(index, java.sql.Types.INTEGER);
+        } else {
+            ps.setInt(index, value);
+        }
+    }
+
+    private static void setNullableBoolean(PreparedStatement ps, int index, Boolean value) throws SQLException {
+        if (value == null) {
+            ps.setNull(index, java.sql.Types.BOOLEAN);
+        } else {
+            ps.setBoolean(index, value);
+        }
     }
 
     private static Integer nullableInt(ResultSet rs, int index) throws SQLException {

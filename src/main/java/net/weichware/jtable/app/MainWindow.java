@@ -15,6 +15,7 @@ import net.weichware.jtable.ui.ColumnDisplaySettingsDialog;
 import net.weichware.jtable.ui.CsvWizardDialog;
 import net.weichware.jtable.ui.NewTableDialog;
 import net.weichware.jtable.ui.SettingsDialog;
+import net.weichware.jtable.views.ViewDefinition;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -99,6 +100,9 @@ public final class MainWindow extends JFrame {
     private final JLabel stateLabel = new JLabel(" ");
     private final JLabel configLabel = new JLabel();
 
+    private record ExplorerView(TableRef table, String viewName) {
+    }
+
     private final DefaultMutableTreeNode rootNode = new DefaultMutableTreeNode("Project");
     private final DefaultTreeModel treeModel = new DefaultTreeModel(rootNode);
     private final JTree explorerTree = new JTree(treeModel);
@@ -124,6 +128,7 @@ public final class MainWindow extends JFrame {
     private JMenuItem clearSortItem;
     private JMenuItem copyCellsItem;
     private JMenuItem displaySettingsMenuItem;
+    private JMenuItem manageViewsItem;
     private JMenuItem settingsItem;
     private JCheckBoxMenuItem sqlDockItem;
     private JMenu recentMenu;
@@ -278,6 +283,13 @@ public final class MainWindow extends JFrame {
         displaySettingsMenuItem = new JMenuItem("Column Display Settings…");
         displaySettingsMenuItem.addActionListener(e -> requestDisplaySettings());
         tableMenu.add(displaySettingsMenuItem);
+        manageViewsItem = new JMenuItem("Manage Views…");
+        manageViewsItem.addActionListener(e -> triggerActive(tab -> {
+            if (!tab.isResultTab() && !context.isLifecycleBusy()) {
+                tab.viewsButton().doClick();
+            }
+        }));
+        tableMenu.add(manageViewsItem);
         menuBar.add(tableMenu);
 
         JMenu viewMenu = new JMenu("View");
@@ -325,7 +337,7 @@ public final class MainWindow extends JFrame {
         JMenu helpMenu = new JMenu("Help");
         JMenuItem aboutItem = new JMenuItem("About jtabular");
         aboutItem.addActionListener(e -> JOptionPane.showMessageDialog(this,
-                "jtabular " + versionString() + "\nNative tabular data tool (M2)",
+                "jtabular " + versionString() + "\nNative tabular data tool (M3)",
                 "About jtabular", JOptionPane.INFORMATION_MESSAGE));
         helpMenu.add(aboutItem);
         menuBar.add(helpMenu);
@@ -419,15 +431,35 @@ public final class MainWindow extends JFrame {
         rootNode.setUserObject("Project");
         explorerTree.setRootVisible(true);
         explorerTree.setShowsRootHandles(true);
-        explorerTree.setCellRenderer(new DefaultTreeCellRenderer());
+        explorerTree.setCellRenderer(new DefaultTreeCellRenderer() {
+            @Override
+            public java.awt.Component getTreeCellRendererComponent(JTree tree, Object value, boolean sel,
+                                                                  boolean expanded, boolean leaf, int row,
+                                                                  boolean hasFocus) {
+                Object display = value;
+                if (value instanceof DefaultMutableTreeNode node) {
+                    Object user = node.getUserObject();
+                    if (user instanceof TableRef ref) {
+                        display = ref.displayName();
+                    } else if (user instanceof ExplorerView view) {
+                        display = view.viewName();
+                    }
+                }
+                return super.getTreeCellRendererComponent(tree, display, sel, expanded, leaf, row, hasFocus);
+            }
+        });
         explorerTree.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) {
                     TreePath path = explorerTree.getPathForLocation(e.getX(), e.getY());
-                    if (path != null && path.getLastPathComponent() instanceof DefaultMutableTreeNode node
-                            && node.getUserObject() instanceof TableRef ref) {
-                        context.openTable(ref);
+                    if (path != null && path.getLastPathComponent() instanceof DefaultMutableTreeNode node) {
+                        Object user = node.getUserObject();
+                        if (user instanceof TableRef ref) {
+                            context.openTable(ref);
+                        } else if (user instanceof ExplorerView view) {
+                            context.openTable(view.table(), view.viewName());
+                        }
                     }
                 }
             }
@@ -457,11 +489,16 @@ public final class MainWindow extends JFrame {
         }
         TreePath path = explorerTree.getPathForLocation(e.getX(), e.getY());
         TableRef ref = null;
+        String viewName = null;
         if (path != null) {
             explorerTree.setSelectionPath(path);
-            if (path.getLastPathComponent() instanceof DefaultMutableTreeNode node
-                    && node.getUserObject() instanceof TableRef tableRef) {
-                ref = tableRef;
+            if (path.getLastPathComponent() instanceof DefaultMutableTreeNode node) {
+                if (node.getUserObject() instanceof TableRef tableRef) {
+                    ref = tableRef;
+                } else if (node.getUserObject() instanceof ExplorerView view) {
+                    ref = view.table();
+                    viewName = view.viewName();
+                }
             }
         }
         JPopupMenu menu = new JPopupMenu();
@@ -472,9 +509,14 @@ public final class MainWindow extends JFrame {
         JMenuItem open = new JMenuItem("Open");
         open.setEnabled(ref != null && !context.isLifecycleBusy());
         TableRef target = ref;
+        String targetView = viewName;
         open.addActionListener(a -> {
             if (target != null) {
-                context.openTable(target);
+                if (targetView != null) {
+                    context.openTable(target, targetView);
+                } else {
+                    context.openTable(target);
+                }
             }
         });
         menu.add(open);
@@ -488,7 +530,7 @@ public final class MainWindow extends JFrame {
         propertiesLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
         panel.add(propertiesLabel, BorderLayout.NORTH);
         displaySettingsButton.setEnabled(false);
-        displaySettingsButton.setToolTipText("Select a base table to edit column display settings");
+        displaySettingsButton.setToolTipText("Select a table or view to edit display settings and styles");
         displaySettingsButton.addActionListener(e -> requestDisplaySettings());
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         buttonPanel.add(displaySettingsButton);
@@ -662,28 +704,45 @@ public final class MainWindow extends JFrame {
 
     public void showTableTab(TableSource source, DisplayFormats formats) {
         ColumnDisplayLayout layout = context.workspace().loadColumnLayout(source.ref(), source.meta());
-        showTableTab(source, formats, layout);
+        List<ViewDefinition> views = context.workspace().listViews(source.ref());
+        showTableTab(source, formats, layout, views, null);
     }
 
     public void showTableTab(TableSource source, DisplayFormats formats, ColumnDisplayLayout layout) {
+        List<ViewDefinition> views = context.workspace().listViews(source.ref());
+        showTableTab(source, formats, layout, views, null);
+    }
+
+    public void showTableTab(TableSource source, DisplayFormats formats, ColumnDisplayLayout layout,
+                             List<ViewDefinition> views, String initialViewName) {
         TableRef ref = source.ref();
         TableTab existing = tabsByRef.get(ref);
         if (existing != null) {
             int index = tabs.indexOfComponent(existing.component());
             if (existing.isBroken()) {
-                existing.reloadAfterSql(source, layout, formats);
+                existing.reloadAfterSql(source, layout, formats, views, false, null);
             }
             if (index >= 0) {
                 tabs.setSelectedIndex(index);
+            }
+            if (initialViewName != null) {
+                existing.selectView(initialViewName);
             }
             updateProperties();
             updateActions();
             return;
         }
-        TableTab tab = new TableTab(context, source, formats, layout);
+        TableTab tab = new TableTab(context, source, formats, layout, views, initialViewName);
         tableTabs.add(tab);
         tabsByRef.put(ref, tab);
         addTabComponent(tab, ref.displayName(), ref.displayName());
+    }
+
+    public void selectViewForTable(TableRef ref, String viewName) {
+        TableTab tab = tabsByRef.get(ref);
+        if (tab != null) {
+            tab.selectView(viewName);
+        }
     }
 
     public void showResultTab(ResultSource source, DisplayFormats formats) {
@@ -822,7 +881,7 @@ public final class MainWindow extends JFrame {
             formats = context.workspace().displayFormats();
         }
         for (TableTab tab : allTabs()) {
-            if (!tab.model().controller().isClosed()) {
+            if (!tab.isResultTab() || !tab.model().controller().isClosed()) {
                 tab.onWorkspaceSaved(formats, null);
             }
         }
@@ -836,7 +895,7 @@ public final class MainWindow extends JFrame {
             formats = context.workspace().displayFormats();
         }
         for (TableTab tab : allTabs()) {
-            if (!tab.model().controller().isClosed() && !tab.isBroken()) {
+            if ((!tab.isResultTab() || !tab.model().controller().isClosed()) && !tab.isBroken()) {
                 tab.onWorkspaceSaved(formats, null);
             }
         }
@@ -904,7 +963,8 @@ public final class MainWindow extends JFrame {
         });
     }
 
-    private record ReloadData(TableTab tab, TableSource source, ColumnDisplayLayout layout, String error) {
+    private record ReloadData(TableTab tab, TableSource source, ColumnDisplayLayout layout,
+                              List<ViewDefinition> views, String error) {
     }
 
     private void reloadBaseTabsAfterSql() {
@@ -928,14 +988,20 @@ public final class MainWindow extends JFrame {
                     if (tab.isResultTab()) {
                         continue;
                     }
+                    List<ViewDefinition> views = null;
+                    try {
+                        views = ws.listViews(tab.ref());
+                    } catch (RuntimeException ignored) {
+                        // keep previous view list
+                    }
                     try {
                         TableSource source = TableSource.load(ws, tab.ref());
                         ColumnDisplayLayout layout = ws.loadColumnLayout(tab.ref(), source.meta());
-                        loaded.add(new ReloadData(tab, source, layout, null));
+                        loaded.add(new ReloadData(tab, source, layout, views, null));
                     } catch (RuntimeException e) {
                         String message = e.getMessage() == null || e.getMessage().isBlank()
                                 ? "Table no longer exists" : e.getMessage();
-                        loaded.add(new ReloadData(tab, null, null, message));
+                        loaded.add(new ReloadData(tab, null, null, views, message));
                     }
                 }
                 final DisplayFormats finalFormats = formats;
@@ -945,9 +1011,11 @@ public final class MainWindow extends JFrame {
                     }
                     for (ReloadData data : loaded) {
                         if (data.source() != null) {
-                            data.tab().reloadAfterSql(data.source(), data.layout(), finalFormats);
+                            data.tab().reloadAfterSql(data.source(), data.layout(), finalFormats,
+                                    data.views(), false, null);
                         } else {
-                            data.tab().markBrokenAfterSql(data.error());
+                            data.tab().reloadAfterSql(null, null, finalFormats, data.views(), true,
+                                    data.error());
                         }
                     }
                     updateTitle();
@@ -1083,9 +1151,10 @@ public final class MainWindow extends JFrame {
             ws.submitFetch(() -> {
                 try {
                     List<TableRef> tables = ws.listTables();
+                    java.util.Map<TableRef, List<ViewDefinition>> views = ws.viewsByTable();
                     SwingUtilities.invokeLater(() -> {
                         if (ws == context.workspace()) {
-                            updateExplorerTree(tables);
+                            updateExplorerTree(tables, views);
                         }
                     });
                 } catch (RuntimeException e) {
@@ -1102,7 +1171,7 @@ public final class MainWindow extends JFrame {
         }
     }
 
-    private void updateExplorerTree(List<TableRef> tables) {
+    private void updateExplorerTree(List<TableRef> tables, Map<TableRef, List<ViewDefinition>> viewsByTable) {
         Object selected = null;
         TreePath selection = explorerTree.getSelectionPath();
         if (selection != null && selection.getLastPathComponent() instanceof DefaultMutableTreeNode node) {
@@ -1116,9 +1185,26 @@ public final class MainWindow extends JFrame {
             if (ref.equals(selected)) {
                 toSelect = new TreePath(node.getPath());
             }
+            List<ViewDefinition> views = viewsByTable == null ? null : viewsByTable.get(ref);
+            if (views != null) {
+                for (ViewDefinition view : views) {
+                    ExplorerView explorerView = new ExplorerView(ref, view.name());
+                    DefaultMutableTreeNode viewNode = new DefaultMutableTreeNode(explorerView);
+                    node.add(viewNode);
+                    if (explorerView.equals(selected)) {
+                        toSelect = new TreePath(viewNode.getPath());
+                    }
+                }
+            }
         }
         treeModel.reload();
         explorerTree.expandPath(new TreePath(rootNode.getPath()));
+        for (int i = 0; i < rootNode.getChildCount(); i++) {
+            DefaultMutableTreeNode child = (DefaultMutableTreeNode) rootNode.getChildAt(i);
+            if (child.getChildCount() > 0) {
+                explorerTree.expandPath(new TreePath(child.getPath()));
+            }
+        }
         if (toSelect != null) {
             explorerTree.setSelectionPath(toSelect);
         }
@@ -1187,11 +1273,11 @@ public final class MainWindow extends JFrame {
         if (active != null) {
             propertiesLabel.setText(active.selectedColumnInfo());
             displaySettingsButton.setToolTipText(active.isDisplaySettingsEditable()
-                    ? "Edit label, visibility, order, width, alignment and format override for this table's columns"
-                    : "Column display settings apply to base tables only");
+                    ? "Edit label, visibility, order, width, alignment, format override and conditional styles"
+                    : "Display settings apply to tables and views only");
             return;
         }
-        displaySettingsButton.setToolTipText("Select a base table to edit column display settings");
+        displaySettingsButton.setToolTipText("Select a table or view to edit display settings and styles");
         net.weichware.jtable.storage.Workspace ws = context.workspace();
         StringBuilder sb = new StringBuilder("<html><b>Project</b><br>");
         sb.append("Name: ").append(escapeHtml(ws.displayName())).append("<br>");
@@ -1231,6 +1317,7 @@ public final class MainWindow extends JFrame {
             copyCellsItem.setEnabled(!blocked && active != null && !active.isBroken()
                     && active.table().getSelectedRowCount() > 0);
             displaySettingsMenuItem.setEnabled(!blocked && active != null && active.isDisplaySettingsEditable());
+            manageViewsItem.setEnabled(!blocked && active != null && !active.isResultTab());
             settingsItem.setEnabled(!blocked);
             if (sqlDockItem != null) {
                 sqlDockItem.setEnabled(true);
@@ -1257,7 +1344,7 @@ public final class MainWindow extends JFrame {
 
     public void onSaved(Path target, DisplayFormats formats) {
         for (TableTab tab : allTabs()) {
-            if (!tab.model().controller().isClosed()) {
+            if (!tab.isResultTab() || !tab.model().controller().isClosed()) {
                 tab.onWorkspaceSaved(formats, null);
             }
         }

@@ -40,7 +40,8 @@ class TableTabTest {
                 tabRef.set(tab);
             });
             TableTab tab = tabRef.get();
-            await(() -> tab.model().controller().isReady() && !tab.model().controller().isLoading());
+            await(() -> tab.model().controller().isReady() && !tab.model().controller().isLoading()
+                    && tab.addButton().isEnabled());
             assertThat(tab.model().getRowCount()).isEqualTo(1);
             assertThat(tab.addButton().isEnabled()).isTrue();
             Object initial = awaitValue(tab, 0, 1, "first");
