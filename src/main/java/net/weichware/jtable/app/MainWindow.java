@@ -2,10 +2,19 @@ package net.weichware.jtable.app;
 
 import com.formdev.flatlaf.FlatDarkLaf;
 import com.formdev.flatlaf.FlatLightLaf;
-import net.weichware.jtable.config.ConfigLocator;
+import net.weichware.jtable.config.DisplayFormats;
+import net.weichware.jtable.grid.TableSource;
+import net.weichware.jtable.grid.TableTab;
+import net.weichware.jtable.model.TableRef;
+import net.weichware.jtable.storage.ProjectFiles;
+import net.weichware.jtable.ui.CsvWizardDialog;
+import net.weichware.jtable.ui.NewTableDialog;
 
 import javax.swing.BorderFactory;
+import javax.swing.JButton;
 import javax.swing.JCheckBoxMenuItem;
+import javax.swing.JDialog;
+import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
@@ -13,144 +22,466 @@ import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
+import javax.swing.JTable;
+import javax.swing.JTextArea;
 import javax.swing.JTree;
 import javax.swing.KeyStroke;
+import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.WindowConstants;
+import javax.swing.event.TreeSelectionEvent;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.DefaultTreeCellRenderer;
 import javax.swing.tree.DefaultTreeModel;
+import javax.swing.tree.TreePath;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.GraphicsEnvironment;
+import java.awt.GridLayout;
+import java.awt.Rectangle;
+import java.awt.Toolkit;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.NumberFormat;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
- * M0 shell: FlatLaf main window with menu bar, hideable side panels, central tabbed
- * area and status bar. Project/table functionality arrives in M1.
+ * Main application window: menu bar, toolbar-backed table tabs, explorer/properties side
+ * panels, status bar, lifecycle prompts and persisted UI state.
  */
 public final class MainWindow extends JFrame {
 
-    private final ConfigLocator config;
+    private static final String UI_THEME = "ui.theme";
+    private static final String UI_LEFT = "ui.leftPanel";
+    private static final String UI_RIGHT = "ui.rightPanel";
+    private static final String UI_BOUNDS = "ui.windowBounds";
+
+    private final AppContext context;
     private final JTabbedPane tabs = new JTabbedPane();
-    private final JPanel leftPanel = createSidePanel("Explorer", createPlaceholderTree());
-    private final JPanel rightPanel = createSidePanel("Properties", createPropertiesPlaceholder());
+    private final List<TableTab> tableTabs = new ArrayList<>();
+    private final Map<TableRef, TableTab> tabsByRef = new LinkedHashMap<>();
+
+    private final JPanel leftPanelContainer;
+    private final JPanel rightPanelContainer;
+    private final JPanel statusBar;
     private final JLabel statusLabel = new JLabel("Ready");
+    private final JLabel stateLabel = new JLabel(" ");
     private final JLabel configLabel = new JLabel();
-    private final JPanel statusBar = createStatusBar();
+
+    private final DefaultMutableTreeNode rootNode = new DefaultMutableTreeNode("Project");
+    private final DefaultTreeModel treeModel = new DefaultTreeModel(rootNode);
+    private final JTree explorerTree = new JTree(treeModel);
+    private final JLabel emptyHint = new JLabel("<html><center>No tables yet.<br>Use <b>Table → New Table…</b><br>"
+            + "or <b>File → Import CSV/TSV…</b></center></html>");
+    private final JLabel propertiesLabel = new JLabel("No table open");
+    private final JButton displaySettingsButton = new JButton("Display settings…");
+
     private JCheckBoxMenuItem leftPanelItem;
     private JCheckBoxMenuItem rightPanelItem;
-    private boolean darkTheme;
+    private JCheckBoxMenuItem darkThemeItem;
+    private JMenuItem newProjectItem;
+    private JMenuItem openItem;
+    private JMenuItem saveItem;
+    private JMenuItem saveAsItem;
+    private JMenuItem importItem;
+    private JMenuItem closeProjectItem;
+    private JMenuItem exitItem;
+    private JMenuItem newTableItem;
+    private JMenuItem addRowItem;
+    private JMenuItem deleteRowsItem;
+    private JMenuItem clearFiltersItem;
+    private JMenuItem clearSortItem;
+    private JMenu recentMenu;
 
-    public MainWindow(ConfigLocator config) {
+    private boolean darkTheme;
+    private boolean updatingUi;
+    private boolean pendingWaiterActive;
+    private Runnable pendingContinuation;
+    private javax.swing.Timer pendingWaitTimer;
+
+    public MainWindow(AppContext context) {
         super("jtabular");
-        this.config = config;
-        configLabel.setText("Config: " + config.configDir());
-        setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
+        this.context = context;
+        context.attachWindow(this);
+        setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         setMinimumSize(new Dimension(800, 500));
         setPreferredSize(new Dimension(1200, 800));
 
+        loadPreferences();
         setJMenuBar(createMenuBar());
         setLayout(new BorderLayout());
+        leftPanelContainer = createSidePanel("Explorer", createExplorerContent());
+        rightPanelContainer = createSidePanel("Properties", createPropertiesContent());
         add(createCenter(), BorderLayout.CENTER);
-        add(statusBar, BorderLayout.SOUTH);
+        add(statusBar = createStatusBar(), BorderLayout.SOUTH);
+        applyPanelVisibility();
+        restoreWindowBounds();
 
-        pack();
-        setLocationRelativeTo(null);
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                requestExit();
+            }
+        });
+        tabs.addChangeListener(e -> {
+            if (!updatingUi) {
+                updateProperties();
+                updateActiveStateLabel();
+                updateActions();
+            }
+        });
+        configLabel.setText("Config: " + context.config().configDir());
+        refreshExplorer();
+        updateTitle();
+        updateProperties();
+        updateActions();
+        updateRecentMenu();
+        applyThemeBorders();
+        String warning = context.startupWarning();
+        if (warning == null) {
+            warning = context.settingsStore().drainReadWarning().orElse(null);
+        }
+        if (warning != null) {
+            setStatusMessage(warning);
+        }
+    }
+
+    private void loadPreferences() {
+        String savedTheme = context.uiState(UI_THEME, "light");
+        darkTheme = "dark".equalsIgnoreCase(savedTheme);
+    }
+
+    /** Installs the saved FlatLaf theme before the window is constructed. */
+    public static void setupLookAndFeel(AppContext context) {
+        String theme = context.uiState(UI_THEME, "light");
+        if ("dark".equalsIgnoreCase(theme)) {
+            FlatDarkLaf.setup();
+        } else {
+            FlatLightLaf.setup();
+        }
     }
 
     private JMenuBar createMenuBar() {
         JMenuBar menuBar = new JMenuBar();
+        int mask = menuShortcutMask();
 
         JMenu fileMenu = new JMenu("File");
         fileMenu.setMnemonic(KeyEvent.VK_F);
-        JMenuItem exitItem = new JMenuItem("Exit");
-        exitItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Q, InputEvent.CTRL_DOWN_MASK));
-        exitItem.addActionListener(e -> dispatchEvent(new java.awt.event.WindowEvent(this, java.awt.event.WindowEvent.WINDOW_CLOSING)));
+        newProjectItem = new JMenuItem("New Project");
+        newProjectItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_N, mask));
+        newProjectItem.addActionListener(e -> requestNewProject());
+        fileMenu.add(newProjectItem);
+        openItem = new JMenuItem("Open…");
+        openItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_O, mask));
+        openItem.addActionListener(e -> requestOpenProject());
+        fileMenu.add(openItem);
+        recentMenu = new JMenu("Open Recent");
+        fileMenu.add(recentMenu);
+        fileMenu.addSeparator();
+        saveItem = new JMenuItem("Save");
+        saveItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S, mask));
+        saveItem.addActionListener(e -> requestSave());
+        fileMenu.add(saveItem);
+        saveAsItem = new JMenuItem("Save As…");
+        saveAsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S, mask | InputEvent.SHIFT_DOWN_MASK));
+        saveAsItem.addActionListener(e -> requestSaveAs());
+        fileMenu.add(saveAsItem);
+        fileMenu.addSeparator();
+        importItem = new JMenuItem("Import CSV/TSV…");
+        importItem.addActionListener(e -> requestImportCsv());
+        fileMenu.add(importItem);
+        fileMenu.addSeparator();
+        closeProjectItem = new JMenuItem("Close Project");
+        closeProjectItem.addActionListener(e -> requestCloseProject());
+        fileMenu.add(closeProjectItem);
+        exitItem = new JMenuItem("Exit");
+        exitItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Q, mask));
+        exitItem.addActionListener(e -> requestExit());
+        fileMenu.addSeparator();
         fileMenu.add(exitItem);
         menuBar.add(fileMenu);
+
+        JMenu tableMenu = new JMenu("Table");
+        tableMenu.setMnemonic(KeyEvent.VK_T);
+        newTableItem = new JMenuItem("New Table…");
+        newTableItem.addActionListener(e -> {
+            if (!context.isLifecycleBusy() && !pendingWaiterActive) {
+                runAfterPendingEdits(() -> {
+                    if (!context.isLifecycleBusy()) {
+                        NewTableDialog.show(this, context);
+                    }
+                });
+            }
+        });
+        tableMenu.add(newTableItem);
+        tableMenu.addSeparator();
+        addRowItem = new JMenuItem("Add Row");
+        addRowItem.addActionListener(e -> triggerActive(tab -> tab.addButton().doClick()));
+        tableMenu.add(addRowItem);
+        deleteRowsItem = new JMenuItem("Delete Rows");
+        deleteRowsItem.addActionListener(e -> triggerActive(tab -> tab.deleteButton().doClick()));
+        tableMenu.add(deleteRowsItem);
+        tableMenu.addSeparator();
+        clearFiltersItem = new JMenuItem("Clear Filters");
+        clearFiltersItem.addActionListener(e -> triggerActive(tab -> tab.clearFiltersButton().doClick()));
+        tableMenu.add(clearFiltersItem);
+        clearSortItem = new JMenuItem("Clear Sort");
+        clearSortItem.addActionListener(e -> triggerActive(tab -> tab.clearSortButton().doClick()));
+        tableMenu.add(clearSortItem);
+        menuBar.add(tableMenu);
 
         JMenu viewMenu = new JMenu("View");
         viewMenu.setMnemonic(KeyEvent.VK_V);
         leftPanelItem = new JCheckBoxMenuItem("Left Panel", true);
-        leftPanelItem.addActionListener(e -> leftPanel.setVisible(leftPanelItem.isSelected()));
+        leftPanelItem.addActionListener(e -> {
+            if (updatingUi) {
+                return;
+            }
+            leftPanelContainer.setVisible(leftPanelItem.isSelected());
+            context.saveUiState(UI_LEFT, Boolean.toString(leftPanelItem.isSelected()));
+            revalidate();
+        });
         rightPanelItem = new JCheckBoxMenuItem("Right Panel", true);
-        rightPanelItem.addActionListener(e -> rightPanel.setVisible(rightPanelItem.isSelected()));
+        rightPanelItem.addActionListener(e -> {
+            if (updatingUi) {
+                return;
+            }
+            rightPanelContainer.setVisible(rightPanelItem.isSelected());
+            context.saveUiState(UI_RIGHT, Boolean.toString(rightPanelItem.isSelected()));
+            revalidate();
+        });
         viewMenu.add(leftPanelItem);
         viewMenu.add(rightPanelItem);
         viewMenu.addSeparator();
-        JMenuItem themeItem = new JMenuItem("Toggle Light/Dark Theme");
-        themeItem.addActionListener(e -> toggleTheme());
-        viewMenu.add(themeItem);
+        darkThemeItem = new JCheckBoxMenuItem("Dark Theme", darkTheme);
+        darkThemeItem.addActionListener(e -> {
+            if (!updatingUi) {
+                setDarkTheme(darkThemeItem.isSelected());
+            }
+        });
+        viewMenu.add(darkThemeItem);
         menuBar.add(viewMenu);
 
         JMenu helpMenu = new JMenu("Help");
         JMenuItem aboutItem = new JMenuItem("About jtabular");
         aboutItem.addActionListener(e -> JOptionPane.showMessageDialog(this,
-                "jtabular\nNative tabular data tool (M0 shell)",
+                "jtabular " + versionString() + "\nNative tabular data tool (M1)",
                 "About jtabular", JOptionPane.INFORMATION_MESSAGE));
         helpMenu.add(aboutItem);
         menuBar.add(helpMenu);
         return menuBar;
     }
 
+    private static int menuShortcutMask() {
+        try {
+            return Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+        } catch (RuntimeException e) {
+            return InputEvent.CTRL_DOWN_MASK;
+        }
+    }
+
+    private static String versionString() {
+        String version = MainWindow.class.getPackage().getImplementationVersion();
+        return version == null || version.isBlank() ? "0.1.0-SNAPSHOT" : version;
+    }
+
     private JPanel createCenter() {
+        leftPanelContainer.setPreferredSize(new Dimension(220, 0));
+        rightPanelContainer.setPreferredSize(new Dimension(250, 0));
         JPanel center = new JPanel(new BorderLayout());
-        leftPanel.setPreferredSize(new Dimension(220, 0));
-        rightPanel.setPreferredSize(new Dimension(240, 0));
-        center.add(leftPanel, BorderLayout.WEST);
+        center.add(leftPanelContainer, BorderLayout.WEST);
         center.add(tabs, BorderLayout.CENTER);
-        center.add(rightPanel, BorderLayout.EAST);
+        center.add(rightPanelContainer, BorderLayout.EAST);
         return center;
     }
 
-    private static JPanel createSidePanel(String title, java.awt.Component content) {
+    private JPanel createSidePanel(String title, java.awt.Component content) {
         JPanel panel = new JPanel(new BorderLayout());
         JLabel header = new JLabel(title);
         header.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
         header.setFont(header.getFont().deriveFont(Font.BOLD));
         panel.add(header, BorderLayout.NORTH);
-        panel.add(new JScrollPane(content), BorderLayout.CENTER);
-        panel.setBorder(sidePanelBorder());
+        panel.add(content, BorderLayout.CENTER);
         return panel;
     }
 
-    private static javax.swing.border.Border sidePanelBorder() {
-        return BorderFactory.createMatteBorder(0, 0, 0, 1, UIManager.getColor("Component.borderColor"));
+    private javax.swing.border.Border sidePanelBorder(boolean left) {
+        Color border = UIManager.getColor("Component.borderColor");
+        if (border == null) {
+            border = Color.GRAY;
+        }
+        return left ? BorderFactory.createMatteBorder(0, 0, 0, 1, border)
+                : BorderFactory.createMatteBorder(0, 1, 0, 0, border);
     }
 
-    private static JTree createPlaceholderTree() {
-        DefaultMutableTreeNode root = new DefaultMutableTreeNode("Project");
-        return new JTree(new DefaultTreeModel(root));
+    private JPanel createExplorerContent() {
+        JPanel panel = new JPanel(new BorderLayout());
+        rootNode.setUserObject("Project");
+        explorerTree.setRootVisible(true);
+        explorerTree.setShowsRootHandles(true);
+        explorerTree.setCellRenderer(new DefaultTreeCellRenderer());
+        explorerTree.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) {
+                    TreePath path = explorerTree.getPathForLocation(e.getX(), e.getY());
+                    if (path != null && path.getLastPathComponent() instanceof DefaultMutableTreeNode node
+                            && node.getUserObject() instanceof TableRef ref) {
+                        context.openTable(ref);
+                    }
+                }
+            }
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                maybeExplorerPopup(e);
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                maybeExplorerPopup(e);
+            }
+        });
+        explorerTree.addTreeSelectionListener((TreeSelectionEvent e) -> updateProperties());
+        emptyHint.setHorizontalAlignment(JLabel.CENTER);
+        emptyHint.setBorder(BorderFactory.createEmptyBorder(16, 8, 16, 8));
+        emptyHint.setForeground(UIManager.getColor("Label.disabledForeground"));
+        panel.add(new JScrollPane(explorerTree), BorderLayout.CENTER);
+        panel.add(emptyHint, BorderLayout.SOUTH);
+        return panel;
     }
 
-    private static JLabel createPropertiesPlaceholder() {
-        JLabel label = new JLabel("No selection");
-        label.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        label.setVerticalAlignment(JLabel.TOP);
-        return label;
+    private void maybeExplorerPopup(MouseEvent e) {
+        if (!e.isPopupTrigger()) {
+            return;
+        }
+        TreePath path = explorerTree.getPathForLocation(e.getX(), e.getY());
+        TableRef ref = null;
+        if (path != null) {
+            explorerTree.setSelectionPath(path);
+            if (path.getLastPathComponent() instanceof DefaultMutableTreeNode node
+                    && node.getUserObject() instanceof TableRef tableRef) {
+                ref = tableRef;
+            }
+        }
+        JPopupMenu menu = new JPopupMenu();
+        JMenuItem newTable = new JMenuItem("New Table…");
+        newTable.setEnabled(!context.isLifecycleBusy());
+        newTable.addActionListener(a -> NewTableDialog.show(this, context));
+        menu.add(newTable);
+        JMenuItem open = new JMenuItem("Open");
+        open.setEnabled(ref != null && !context.isLifecycleBusy());
+        TableRef target = ref;
+        open.addActionListener(a -> {
+            if (target != null) {
+                context.openTable(target);
+            }
+        });
+        menu.add(open);
+        menu.show(explorerTree, e.getX(), e.getY());
+    }
+
+    private JPanel createPropertiesContent() {
+        JPanel panel = new JPanel(new BorderLayout(0, 6));
+        panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        propertiesLabel.setVerticalAlignment(JLabel.TOP);
+        propertiesLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
+        panel.add(propertiesLabel, BorderLayout.NORTH);
+        displaySettingsButton.setEnabled(false);
+        displaySettingsButton.setToolTipText("Column display settings dialog arrives in M2");
+        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        buttonPanel.add(displaySettingsButton);
+        panel.add(buttonPanel, BorderLayout.SOUTH);
+        return panel;
     }
 
     private JPanel createStatusBar() {
         JPanel bar = new JPanel(new BorderLayout(12, 0));
-        bar.setBorder(statusBarBorder());
         bar.add(statusLabel, BorderLayout.WEST);
+        stateLabel.setHorizontalAlignment(JLabel.CENTER);
+        bar.add(stateLabel, BorderLayout.CENTER);
         bar.add(configLabel, BorderLayout.EAST);
         return bar;
     }
 
-    private static javax.swing.border.Border statusBarBorder() {
-        return BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(1, 0, 0, 0, UIManager.getColor("Component.borderColor")),
-                BorderFactory.createEmptyBorder(4, 8, 4, 8));
+    private void applyPanelVisibility() {
+        updatingUi = true;
+        try {
+            boolean left = !"false".equalsIgnoreCase(context.uiState(UI_LEFT, "true"));
+            boolean right = !"false".equalsIgnoreCase(context.uiState(UI_RIGHT, "true"));
+            leftPanelContainer.setVisible(left);
+            leftPanelItem.setSelected(left);
+            rightPanelContainer.setVisible(right);
+            rightPanelItem.setSelected(right);
+            if (darkThemeItem != null) {
+                darkThemeItem.setSelected(darkTheme);
+            }
+        } finally {
+            updatingUi = false;
+        }
     }
 
-    private void toggleTheme() {
-        darkTheme = !darkTheme;
+    private void restoreWindowBounds() {
+        String stored = context.uiState(UI_BOUNDS, "");
+        boolean restored = false;
+        if (stored != null && !stored.isBlank()) {
+            String[] parts = stored.split(",");
+            if (parts.length == 4) {
+                try {
+                    int x = Integer.parseInt(parts[0].trim());
+                    int y = Integer.parseInt(parts[1].trim());
+                    int w = Integer.parseInt(parts[2].trim());
+                    int h = Integer.parseInt(parts[3].trim());
+                    Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+                    int width = Math.max(800, Math.min(w, Math.max(800, screen.width)));
+                    int height = Math.max(500, Math.min(h, Math.max(500, screen.height)));
+                    int clampedX = Math.max(screen.x, Math.min(x, screen.x + screen.width - width));
+                    int clampedY = Math.max(screen.y, Math.min(y, screen.y + screen.height - height));
+                    setBounds(clampedX, clampedY, width, height);
+                    restored = true;
+                } catch (RuntimeException ignored) {
+                    restored = false;
+                }
+            }
+        }
+        if (!restored) {
+            pack();
+            setLocationRelativeTo(null);
+        }
+    }
+
+    private void applyThemeBorders() {
+        leftPanelContainer.setBorder(sidePanelBorder(true));
+        rightPanelContainer.setBorder(sidePanelBorder(false));
+        Color border = UIManager.getColor("Component.borderColor");
+        if (border == null) {
+            border = Color.GRAY;
+        }
+        statusBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, border),
+                BorderFactory.createEmptyBorder(4, 8, 4, 8)));
+    }
+
+    private void setDarkTheme(boolean dark) {
+        darkTheme = dark;
         if (darkTheme) {
             FlatDarkLaf.setup();
         } else {
@@ -158,22 +489,653 @@ public final class MainWindow extends JFrame {
         }
         SwingUtilities.updateComponentTreeUI(this);
         applyThemeBorders();
+        context.saveUiState(UI_THEME, darkTheme ? "dark" : "light");
+        for (TableTab tab : tableTabs) {
+            tab.table().getTableHeader().repaint();
+            tab.table().repaint();
+        }
+        repaint();
     }
 
-    private void applyThemeBorders() {
-        leftPanel.setBorder(sidePanelBorder());
-        rightPanel.setBorder(sidePanelBorder());
-        statusBar.setBorder(statusBarBorder());
+    public void saveUiState() {
+        Rectangle bounds = getBounds();
+        context.saveUiState(UI_BOUNDS, bounds.x + "," + bounds.y + "," + bounds.width + "," + bounds.height);
+        context.saveUiState(UI_LEFT, Boolean.toString(leftPanelContainer.isVisible()));
+        context.saveUiState(UI_RIGHT, Boolean.toString(rightPanelContainer.isVisible()));
+        context.saveUiState(UI_THEME, darkTheme ? "dark" : "light");
+    }
+
+    // ---- workspace/tabs/explorer ----
+
+    public void onWorkspaceReplaced() {
+        for (TableTab tab : tableTabs) {
+            tab.dispose();
+        }
+        tableTabs.clear();
+        tabsByRef.clear();
+        updatingUi = true;
+        try {
+            tabs.removeAll();
+        } finally {
+            updatingUi = false;
+        }
+        stateLabel.setText(" ");
+        refreshExplorer();
+        updateTitle();
+        updateProperties();
+        updateRecentMenu();
+        updateActions();
+    }
+
+    public void showTableTab(TableSource source, DisplayFormats formats) {
+        TableRef ref = source.ref();
+        TableTab existing = tabsByRef.get(ref);
+        if (existing != null) {
+            int index = tabs.indexOfComponent(existing.component());
+            if (index >= 0) {
+                tabs.setSelectedIndex(index);
+            }
+            return;
+        }
+        TableTab tab = new TableTab(context, source, formats);
+        tableTabs.add(tab);
+        tabsByRef.put(ref, tab);
+        JPanel header = createTabHeader(tab);
+        tabs.addTab(ref.displayName(), tab.component());
+        tabs.setTabComponentAt(tabs.getTabCount() - 1, header);
+        tabs.setToolTipTextAt(tabs.getTabCount() - 1, ref.displayName());
+        tab.table().getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting() && tabs.getSelectedComponent() == tab.component()) {
+                updateProperties();
+                updateActions();
+            }
+        });
+        tab.table().getColumnModel().getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting() && tabs.getSelectedComponent() == tab.component()) {
+                updateProperties();
+            }
+        });
+        tab.table().addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                if (tabs.getSelectedComponent() == tab.component()) {
+                    updateProperties();
+                }
+            }
+        });
+        tabs.setSelectedComponent(tab.component());
+        updateProperties();
+        updateActions();
+        refreshExplorer();
+    }
+
+    private JPanel createTabHeader(TableTab tab) {
+        JPanel header = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        header.setOpaque(false);
+        JLabel label = new JLabel(tab.ref().displayName());
+        JButton close = new JButton("×");
+        close.setToolTipText("Close tab");
+        close.setFocusable(false);
+        close.setContentAreaFilled(false);
+        close.setBorderPainted(false);
+        close.setMargin(new java.awt.Insets(0, 2, 0, 2));
+        close.addActionListener(e -> closeTab(tab, header));
+        header.add(label);
+        header.add(close);
+        return header;
+    }
+
+    private void closeTab(TableTab tab, JPanel header) {
+        if (context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        if (tab.table().isEditing()) {
+            if (!tab.table().getCellEditor().stopCellEditing()) {
+                return; // invalid input keeps editing
+            }
+        }
+        if (tab.hasPendingEdits()) {
+            setStatusMessage("Wait for pending edits to finish before closing this tab");
+            return;
+        }
+        int index = tabs.indexOfComponent(tab.component());
+        tab.dispose();
+        tableTabs.remove(tab);
+        tabsByRef.remove(tab.ref());
+        if (index >= 0) {
+            tabs.removeTabAt(index);
+        }
+        updateProperties();
+        updateActions();
+    }
+
+    public boolean focusTableTab(TableRef ref) {
+        TableTab tab = tabsByRef.get(ref);
+        if (tab == null) {
+            return false;
+        }
+        int index = tabs.indexOfComponent(tab.component());
+        if (index >= 0) {
+            tabs.setSelectedIndex(index);
+            return true;
+        }
+        return false;
+    }
+
+    public void refreshTabsAfterLifecycle() {
+        DisplayFormats formats = context.workspace().displayFormats();
+        for (TableTab tab : new ArrayList<>(tableTabs)) {
+            if (!tab.model().controller().isClosed()) {
+                tab.onWorkspaceSaved(context.displayFormats() != null ? context.displayFormats() : formats, null);
+            }
+        }
+        updateProperties();
+    }
+
+    // ---- explorer ----
+
+    public void refreshExplorer() {
+        net.weichware.jtable.storage.Workspace ws = context.workspace();
+        try {
+            ws.submitFetch(() -> {
+                try {
+                    List<TableRef> tables = ws.listTables();
+                    SwingUtilities.invokeLater(() -> {
+                        if (ws == context.workspace()) {
+                            updateExplorerTree(tables);
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (ws == context.workspace()) {
+                            setStatusMessage("Could not refresh explorer: " + e.getMessage());
+                        }
+                    });
+                }
+                return null;
+            });
+        } catch (RuntimeException e) {
+            // Workspace closing; ignore.
+        }
+    }
+
+    private void updateExplorerTree(List<TableRef> tables) {
+        Object selected = null;
+        TreePath selection = explorerTree.getSelectionPath();
+        if (selection != null && selection.getLastPathComponent() instanceof DefaultMutableTreeNode node) {
+            selected = node.getUserObject();
+        }
+        rootNode.removeAllChildren();
+        TreePath toSelect = null;
+        for (TableRef ref : tables) {
+            DefaultMutableTreeNode node = new DefaultMutableTreeNode(ref);
+            rootNode.add(node);
+            if (ref.equals(selected)) {
+                toSelect = new TreePath(node.getPath());
+            }
+        }
+        treeModel.reload();
+        explorerTree.expandPath(new TreePath(rootNode.getPath()));
+        if (toSelect != null) {
+            explorerTree.setSelectionPath(toSelect);
+        }
+        emptyHint.setVisible(tables.isEmpty());
+        if (tables.isEmpty()) {
+            explorerTree.setVisible(false);
+        } else {
+            explorerTree.setVisible(true);
+        }
         revalidate();
         repaint();
     }
 
-    /** Sets the status bar message (M0 tests/manual verification). */
-    public void setStatus(String message) {
-        statusLabel.setText(message);
+    // ---- status/properties/state ----
+
+    public void setStatusMessage(String message) {
+        statusLabel.setText(message == null ? "" : message);
     }
 
-    public Path configDir() {
-        return config.configDir();
+    private static final class TableState {
+        boolean loading;
+        int rowCount;
+        String error;
+    }
+
+    private final Map<TableTab, TableState> tableStates = new LinkedHashMap<>();
+
+    public void onTableStateChanged(TableTab tab, boolean loading, int rowCount, String error) {
+        TableState state = tableStates.computeIfAbsent(tab, t -> new TableState());
+        state.loading = loading;
+        state.rowCount = rowCount;
+        state.error = error;
+        if (activeTab() == tab) {
+            updateActiveStateLabel();
+        }
+    }
+
+    private void updateActiveStateLabel() {
+        TableTab tab = activeTab();
+        if (tab == null) {
+            stateLabel.setText(" ");
+            return;
+        }
+        TableState state = tableStates.get(tab);
+        if (state == null) {
+            stateLabel.setText("Loading…");
+            return;
+        }
+        if (state.error != null) {
+            stateLabel.setText("Error");
+        } else if (state.loading) {
+            stateLabel.setText("Loading…");
+        } else {
+            String count = NumberFormat.getIntegerInstance().format(state.rowCount) + " rows";
+            if (!tab.filters().isEmpty()) {
+                count += " (filtered)";
+            }
+            stateLabel.setText(count);
+        }
+    }
+
+    public void updateProperties() {
+        TableTab active = activeTab();
+        if (active != null) {
+            propertiesLabel.setText(active.selectedColumnInfo());
+            return;
+        }
+        net.weichware.jtable.storage.Workspace ws = context.workspace();
+        StringBuilder sb = new StringBuilder("<html><b>Project</b><br>");
+        sb.append("Name: ").append(escapeHtml(ws.displayName())).append("<br>");
+        sb.append("State: ").append(ws.isDirty() ? "modified" : "clean").append("<br>");
+        sb.append(ws.targetFile().map(p -> "File: " + escapeHtml(p.toString())).orElse("File: not saved yet"));
+        sb.append("</html>");
+        propertiesLabel.setText(sb.toString());
+    }
+
+    private static String escapeHtml(String text) {
+        return text == null ? "" : text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    public void updateTitle() {
+        net.weichware.jtable.storage.Workspace ws = context.workspace();
+        String label = ws.targetFile().map(Path::toString).orElse(ws.displayName());
+        String star = ws.isDirty() ? " *" : "";
+        setTitle("jtabular — " + label + star);
+    }
+
+    public void updateActions() {
+        boolean blocked = context.isLifecycleBusy() || pendingWaiterActive;
+        TableTab active = activeTab();
+        if (newProjectItem != null) {
+            newProjectItem.setEnabled(!blocked);
+            openItem.setEnabled(!blocked);
+            saveItem.setEnabled(!blocked);
+            saveAsItem.setEnabled(!blocked);
+            importItem.setEnabled(!blocked);
+            closeProjectItem.setEnabled(!blocked);
+            exitItem.setEnabled(!blocked);
+            newTableItem.setEnabled(!blocked);
+            addRowItem.setEnabled(!blocked && active != null && active.addButton().isEnabled() && active.canAddRow());
+            deleteRowsItem.setEnabled(!blocked && active != null && active.canDeleteRows());
+            clearFiltersItem.setEnabled(!blocked && active != null && active.clearFiltersButton().isEnabled());
+            clearSortItem.setEnabled(!blocked && active != null && active.clearSortButton().isEnabled());
+        }
+    }
+
+    public void onLifecycleBusyChanged() {
+        boolean busy = context.isLifecycleBusy();
+        for (TableTab tab : tableTabs) {
+            tab.onLifecycleStateChanged();
+        }
+        if (busy) {
+            stateLabel.setText("Busy…");
+        } else {
+            updateActiveStateLabel();
+        }
+        updateActions();
+    }
+
+    public void onSaved(Path target, DisplayFormats formats) {
+        for (TableTab tab : new ArrayList<>(tableTabs)) {
+            tab.onWorkspaceSaved(formats, null);
+        }
+        tableStates.clear();
+        updateActiveStateLabel();
+        updateTitle();
+        updateProperties();
+        updateRecentMenu();
+        updateActions();
+    }
+
+    public void onSaveOrLifecycleFinished(boolean success) {
+        refreshTabsAfterLifecycle();
+        updateTitle();
+        updateProperties();
+        updateActions();
+    }
+
+    private void triggerActive(java.util.function.Consumer<TableTab> action) {
+        TableTab active = activeTab();
+        if (active != null && !context.isLifecycleBusy()) {
+            action.accept(active);
+        }
+    }
+
+    private TableTab activeTab() {
+        int index = tabs.getSelectedIndex();
+        if (index < 0 || index >= tabs.getTabCount()) {
+            return null;
+        }
+        java.awt.Component component = tabs.getComponentAt(index);
+        for (TableTab tab : tableTabs) {
+            if (tab.component() == component) {
+                return tab;
+            }
+        }
+        return null;
+    }
+
+    // ---- recent files ----
+
+    private void updateRecentMenu() {
+        if (recentMenu == null) {
+            return;
+        }
+        recentMenu.removeAll();
+        List<Path> recent = context.recentFiles();
+        if (recent.isEmpty()) {
+            JMenuItem none = new JMenuItem("(no recent files)");
+            none.setEnabled(false);
+            recentMenu.add(none);
+            return;
+        }
+        for (Path file : recent) {
+            JMenuItem item = new JMenuItem(file.getFileName().toString() + " — " + file.getParent());
+            item.setToolTipText(file.toString());
+            item.addActionListener(e -> proceedOrResolveDirty(() ->
+                    context.openProjectAsync(file, null,
+                            error -> showNonModalError("Could not open project", error))));
+            recentMenu.add(item);
+        }
+    }
+
+    // ---- file actions/prompts ----
+
+    private void requestNewProject() {
+        proceedOrResolveDirty(() -> context.newProjectAsync(null,
+                error -> showNonModalError("Could not create project", error)));
+    }
+
+    private void requestCloseProject() {
+        proceedOrResolveDirty(() -> context.newProjectAsync(null,
+                error -> showNonModalError("Could not close project", error)));
+    }
+
+    private void requestOpenProject() {
+        JFileChooser chooser = new JFileChooser();
+        Path current = context.workspace().targetFile().orElse(null);
+        if (current != null && current.getParent() != null) {
+            chooser.setCurrentDirectory(current.getParent().toFile());
+        } else {
+            chooser.setCurrentDirectory(new File(System.getProperty("user.home", ".")));
+        }
+        chooser.setDialogTitle("Open jtabular Project");
+        chooser.setFileFilter(new FileNameExtensionFilter("jtabular project (*.jtab.mv.db)", "jtab.mv.db"));
+        chooser.setAcceptAllFileFilterUsed(true);
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        Path selected = chooser.getSelectedFile().toPath();
+        proceedOrResolveDirty(() -> context.openProjectAsync(selected, null,
+                error -> showNonModalError("Could not open project", error)));
+    }
+
+    private void requestSave() {
+        if (context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            if (context.isLifecycleBusy()) {
+                return;
+            }
+            Path existing = context.workspace().targetFile().orElse(null);
+            if (existing == null) {
+                requestSaveAsNow();
+            } else {
+                saveTo(existing, null);
+            }
+        });
+    }
+
+    private void requestSaveAs() {
+        if (context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        runAfterPendingEdits(this::requestSaveAsNow);
+    }
+
+    private void requestSaveAsNow() {
+        if (context.isLifecycleBusy()) {
+            return;
+        }
+        Path target = chooseSaveTarget();
+        if (target != null) {
+            saveTo(target, null);
+        }
+    }
+
+    private Path chooseSaveTarget() {
+        net.weichware.jtable.storage.Workspace ws = context.workspace();
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Save jtabular Project");
+        chooser.setFileFilter(new FileNameExtensionFilter("jtabular project (*.jtab.mv.db)", "jtab.mv.db"));
+        Path existing = ws.targetFile().orElse(null);
+        if (existing != null && existing.getParent() != null) {
+            chooser.setCurrentDirectory(existing.getParent().toFile());
+            chooser.setSelectedFile(existing.toFile());
+        } else {
+            chooser.setCurrentDirectory(new File(System.getProperty("user.home", ".")));
+            chooser.setSelectedFile(new File(ws.displayName() + ".jtab.mv.db"));
+        }
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return null;
+        }
+        Path physical = ProjectFiles.physicalPath(chooser.getSelectedFile().toPath());
+        if (Files.exists(physical)) {
+            int confirm = JOptionPane.showConfirmDialog(this,
+                    "Replace existing file?\n" + physical, "Confirm Save As",
+                    JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+            if (confirm != JOptionPane.YES_OPTION) {
+                return null;
+            }
+        }
+        return physical;
+    }
+
+    private void saveTo(Path target, Runnable onSuccess) {
+        context.saveAsync(target, () -> {
+            updateRecentMenu();
+            if (onSuccess != null) {
+                onSuccess.run();
+            }
+        }, error -> {
+            setStatusMessage(error);
+            showNonModalError("Save failed", error);
+        });
+    }
+
+    private enum DirtyChoice {
+        SAVE, DISCARD, CANCEL
+    }
+
+    private DirtyChoice askSaveDiscardCancel() {
+        Object[] options = {"Save", "Discard", "Cancel"};
+        int choice = JOptionPane.showOptionDialog(this,
+                "Save changes to \"" + context.workspace().displayName() + "\" before continuing?",
+                "Unsaved changes", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE,
+                null, options, options[0]);
+        return switch (choice) {
+            case 0 -> DirtyChoice.SAVE;
+            case 1 -> DirtyChoice.DISCARD;
+            default -> DirtyChoice.CANCEL;
+        };
+    }
+
+    /**
+     * Stops an active cell editor, waits for all pending edit writes/callbacks to settle,
+     * then invokes the action on the EDT. Invalid cell input aborts the action.
+     */
+    private void runAfterPendingEdits(Runnable action) {
+        if (context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        for (TableTab tab : new ArrayList<>(tableTabs)) {
+            if (tab.table().isEditing()) {
+                if (!tab.table().getCellEditor().stopCellEditing()) {
+                    return; // invalid input keeps the cell in edit mode
+                }
+            }
+        }
+        if (!hasPendingEdits()) {
+            action.run();
+            return;
+        }
+        pendingWaiterActive = true;
+        pendingContinuation = action;
+        setStatusMessage("Waiting for pending edits to finish…");
+        updateActions();
+        if (pendingWaitTimer == null) {
+            pendingWaitTimer = new javax.swing.Timer(20, e -> checkPendingWaiterDone());
+            pendingWaitTimer.setRepeats(true);
+        }
+        pendingWaitTimer.start();
+    }
+
+    private boolean hasPendingEdits() {
+        for (TableTab tab : tableTabs) {
+            if (tab.hasPendingEdits()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void checkPendingWaiterDone() {
+        if (hasPendingEdits() || context.isLifecycleBusy()) {
+            return;
+        }
+        if (pendingWaitTimer != null) {
+            pendingWaitTimer.stop();
+        }
+        Runnable action = pendingContinuation;
+        pendingContinuation = null;
+        // One more EDT turn ensures already-queued coordinator callbacks (dirty/title/refresh)
+        // have run before we inspect dirty state or discard the workspace.
+        SwingUtilities.invokeLater(() -> {
+            if (hasPendingEdits() || context.isLifecycleBusy()) {
+                pendingWaiterActive = false;
+                if (action != null) {
+                    runAfterPendingEdits(action);
+                }
+                return;
+            }
+            pendingWaiterActive = false;
+            updateActions();
+            if (action != null) {
+                action.run();
+            }
+        });
+    }
+
+    /** Resolves dirty state before continuing: clean/discard proceed; save proceeds after save. */
+    private void proceedOrResolveDirty(Runnable proceed) {
+        if (context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        runAfterPendingEdits(() -> proceedOrResolveDirtyNow(proceed));
+    }
+
+    private void proceedOrResolveDirtyNow(Runnable proceed) {
+        if (context.isLifecycleBusy()) {
+            return;
+        }
+        net.weichware.jtable.storage.Workspace ws = context.workspace();
+        if (!ws.isDirty()) {
+            proceed.run();
+            return;
+        }
+        DirtyChoice choice = askSaveDiscardCancel();
+        if (choice == DirtyChoice.CANCEL) {
+            return;
+        }
+        if (choice == DirtyChoice.DISCARD) {
+            proceed.run();
+            return;
+        }
+        Path target = ws.targetFile().orElse(null);
+        if (target == null) {
+            target = chooseSaveTarget();
+            if (target == null) {
+                return;
+            }
+        }
+        saveTo(target, proceed);
+    }
+
+    private void requestImportCsv() {
+        if (context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        runAfterPendingEdits(this::requestImportCsvNow);
+    }
+
+    private void requestImportCsvNow() {
+        if (context.isLifecycleBusy()) {
+            return;
+        }
+        JFileChooser chooser = new JFileChooser();
+        Path current = context.workspace().targetFile().orElse(null);
+        if (current != null && current.getParent() != null) {
+            chooser.setCurrentDirectory(current.getParent().toFile());
+        } else {
+            chooser.setCurrentDirectory(new File(System.getProperty("user.home", ".")));
+        }
+        chooser.setDialogTitle("Import CSV / TSV");
+        chooser.setFileFilter(new FileNameExtensionFilter("CSV / TSV (*.csv, *.tsv, *.txt)", "csv", "tsv", "txt"));
+        chooser.setAcceptAllFileFilterUsed(true);
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        Path file = chooser.getSelectedFile().toPath();
+        CsvWizardDialog.show(this, context, file);
+    }
+
+    private void requestExit() {
+        if (context.isLifecycleBusy()) {
+            return;
+        }
+        proceedOrResolveDirty(() -> context.shutdownAndExit());
+    }
+
+    public void showNonModalError(String title, String message) {
+        JDialog dialog = new JDialog(this, title, false);
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JTextArea area = new JTextArea(message == null ? "" : message);
+        area.setEditable(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setOpaque(false);
+        area.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        area.setPreferredSize(new Dimension(460, Math.min(260, 60 + (message == null ? 0 : message.length() / 2))));
+        JButton close = new JButton("Close");
+        close.addActionListener(e -> dialog.dispose());
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        buttons.add(close);
+        dialog.getContentPane().setLayout(new BorderLayout());
+        dialog.getContentPane().add(new JScrollPane(area), BorderLayout.CENTER);
+        dialog.getContentPane().add(buttons, BorderLayout.SOUTH);
+        dialog.pack();
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
     }
 }

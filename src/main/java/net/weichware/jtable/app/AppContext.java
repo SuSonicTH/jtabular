@@ -1,0 +1,656 @@
+package net.weichware.jtable.app;
+
+import net.weichware.jtable.config.ConfigLocator;
+import net.weichware.jtable.config.DisplayFormats;
+import net.weichware.jtable.config.GlobalSettings;
+import net.weichware.jtable.config.RecentFiles;
+import net.weichware.jtable.config.SettingsStore;
+import net.weichware.jtable.grid.TableSource;
+import net.weichware.jtable.grid.TableTab;
+import net.weichware.jtable.io.CsvImportConfig;
+import net.weichware.jtable.io.CsvImportService;
+import net.weichware.jtable.model.TableDdl;
+import net.weichware.jtable.model.TableRef;
+import net.weichware.jtable.storage.ProjectFiles;
+import net.weichware.jtable.storage.StorageException;
+import net.weichware.jtable.storage.Workspace;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import javax.swing.SwingUtilities;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.LongConsumer;
+
+/**
+ * Manual composition root: owns configuration/settings, the current project workspace and
+ * the main window, and marshals long operations onto the workspace's serialized long-op
+ * executor with EDT callbacks and lifecycle-busy guards.
+ */
+public final class AppContext {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AppContext.class);
+
+    private final ConfigLocator config;
+    private final SettingsStore settingsStore;
+    private final GlobalSettings globalSettings;
+    private final AtomicBoolean lifecycleBusy = new AtomicBoolean();
+    private volatile Workspace workspace;
+    private volatile DisplayFormats displayFormats;
+    private volatile MainWindow window;
+    private final List<Path> recentFiles = new ArrayList<>();
+    private String startupWarning;
+
+    private AppContext(ConfigLocator config, SettingsStore settingsStore, GlobalSettings globalSettings,
+                       Workspace workspace, String initialWarning) {
+        this.config = config;
+        this.settingsStore = settingsStore;
+        this.globalSettings = globalSettings;
+        this.workspace = workspace;
+        this.globalSettings.defaults();
+        this.displayFormats = workspace.displayFormats();
+        this.recentFiles.addAll(RecentFiles.load(settingsStore));
+        String readWarning = settingsStore.drainReadWarning().orElse(null);
+        this.startupWarning = initialWarning != null ? initialWarning : readWarning;
+    }
+
+    /** Initializes settings, cleans stale workspaces and creates the initial empty project. */
+    public static AppContext start(ConfigLocator config) {
+        SettingsStore store = new SettingsStore(config);
+        String initWarning = null;
+        try {
+            store.initialize();
+        } catch (SettingsStore.SettingsException e) {
+            String message = e.getMessage() == null ? "" : e.getMessage();
+            if (message.contains("newer jtabular")) {
+                throw e; // schema newer than this app: explicit error, never silently ignored
+            }
+            store.markDegraded(message);
+            initWarning = "Settings database unavailable; using built-in defaults (" + message + ")";
+        }
+        GlobalSettings global = GlobalSettings.load(store);
+        Workspace.cleanupStaleWorkspaces(config);
+        Workspace workspace = Workspace.createInMemory(config, store);
+        return new AppContext(config, store, global, workspace, initWarning);
+    }
+
+    public ConfigLocator config() {
+        return config;
+    }
+
+    public SettingsStore settingsStore() {
+        return settingsStore;
+    }
+
+    public GlobalSettings globalSettings() {
+        return globalSettings;
+    }
+
+    public Workspace workspace() {
+        return workspace;
+    }
+
+    public DisplayFormats displayFormats() {
+        return displayFormats;
+    }
+
+    public MainWindow window() {
+        return window;
+    }
+
+    void attachWindow(MainWindow window) {
+        this.window = window;
+    }
+
+    public boolean isLifecycleBusy() {
+        return lifecycleBusy.get();
+    }
+
+    public String startupWarning() {
+        String warning = startupWarning;
+        startupWarning = null;
+        return warning;
+    }
+
+    public String uiState(String key, String fallback) {
+        return settingsStore.getUiWithFallback(key, fallback).orElse(fallback);
+    }
+
+    public void saveUiState(String key, String value) {
+        settingsStore.putUiBestEffort(key, value);
+    }
+
+    public List<Path> recentFiles() {
+        return List.copyOf(recentFiles);
+    }
+
+    public void status(String message) {
+        MainWindow current = window;
+        if (current == null) {
+            return;
+        }
+        if (SwingUtilities.isEventDispatchThread()) {
+            current.setStatusMessage(message);
+        } else {
+            SwingUtilities.invokeLater(() -> current.setStatusMessage(message));
+        }
+    }
+
+    public void actionsChanged() {
+        MainWindow current = window;
+        if (current == null) {
+            return;
+        }
+        if (SwingUtilities.isEventDispatchThread()) {
+            current.updateActions();
+        } else {
+            SwingUtilities.invokeLater(current::updateActions);
+        }
+    }
+
+    /** Refreshes title dirty marker, properties and action enablement after data changes. */
+    public void workspaceStateChanged() {
+        MainWindow current = window;
+        if (current == null) {
+            return;
+        }
+        Runnable update = () -> {
+            current.updateTitle();
+            current.updateProperties();
+            current.updateActions();
+        };
+        if (SwingUtilities.isEventDispatchThread()) {
+            update.run();
+        } else {
+            SwingUtilities.invokeLater(update);
+        }
+    }
+
+    public void tableStateChanged(TableTab tab, boolean loading, int rowCount, String error) {
+        MainWindow current = window;
+        if (current == null) {
+            return;
+        }
+        if (SwingUtilities.isEventDispatchThread()) {
+            current.onTableStateChanged(tab, loading, rowCount, error);
+        } else {
+            SwingUtilities.invokeLater(() -> current.onTableStateChanged(tab, loading, rowCount, error));
+        }
+    }
+
+    public void showNonModalError(String title, String message) {
+        MainWindow current = window;
+        if (current == null) {
+            return;
+        }
+        if (SwingUtilities.isEventDispatchThread()) {
+            current.showNonModalError(title, message);
+        } else {
+            SwingUtilities.invokeLater(() -> current.showNonModalError(title, message));
+        }
+    }
+
+    private void setLifecycleBusy(boolean busy) {
+        lifecycleBusy.set(busy);
+        MainWindow current = window;
+        if (current != null) {
+            if (SwingUtilities.isEventDispatchThread()) {
+                current.onLifecycleBusyChanged();
+            } else {
+                SwingUtilities.invokeLater(current::onLifecycleBusyChanged);
+            }
+        }
+    }
+
+    /** Refreshes explorer and opens/focuses a table tab (metadata loaded off the EDT). */
+    public void openTable(TableRef ref) {
+        if (lifecycleBusy.get()) {
+            return;
+        }
+        MainWindow current = window;
+        if (current != null && current.focusTableTab(ref)) {
+            return;
+        }
+        Workspace ws = workspace;
+        try {
+            ws.submitFetch(() -> {
+                try {
+                    TableSource source = TableSource.load(ws, ref);
+                    DisplayFormats formats = ws.displayFormats();
+                    SwingUtilities.invokeLater(() -> {
+                        if (ws != workspace) {
+                            return;
+                        }
+                        MainWindow w = window;
+                        if (w != null) {
+                            w.showTableTab(source, formats);
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    SwingUtilities.invokeLater(() -> showNonModalError("Could not open table",
+                            "Could not open table " + ref.displayName() + ": " + messageOf(e)));
+                }
+                return null;
+            });
+        } catch (RuntimeException e) {
+            showNonModalError("Could not open table", messageOf(e));
+        }
+    }
+
+    /** Executes New Table DDL on the long-op executor; callbacks are invoked on the EDT. */
+    public void createTable(TableDdl.NewTableSpec spec, Consumer<String> onError, Runnable onSuccess) {
+        if (lifecycleBusy.getAndSet(true)) {
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        Workspace ws = workspace;
+        setLifecycleBusy(true);
+        try {
+            ws.submitLong(() -> {
+                String error = null;
+                try {
+                    ws.withConnection(connection -> {
+                        TableDdl.createTable(connection, spec);
+                        return null;
+                    });
+                    ws.markDirty();
+                    ws.bumpGeneration();
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                }
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    if (ws != workspace) {
+                        lifecycleBusy.set(false);
+                        return;
+                    }
+                    setLifecycleBusy(false);
+                    if (failure != null) {
+                        onError.accept(failure);
+                    } else {
+                        MainWindow current = window;
+                        if (current != null) {
+                            current.refreshExplorer();
+                            current.updateTitle();
+                        }
+                        TableRef ref = new TableRef("PUBLIC", spec.tableName());
+                        openTable(ref);
+                        status("Table \"" + spec.tableName() + "\" created");
+                        if (onSuccess != null) {
+                            onSuccess.run();
+                        }
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(messageOf(e));
+        }
+    }
+
+    /** Saves/Save As on the long-op executor; the workspace stays usable on failure. */
+    public void saveAsync(Path target, Runnable onSuccess, Consumer<String> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        Workspace ws = workspace;
+        setLifecycleBusy(true);
+        status("Saving…");
+        try {
+            ws.submitLong(() -> {
+                Workspace.SaveResult result = null;
+                DisplayFormats formats = null;
+                String error = null;
+                try {
+                    result = ws.saveAs(target);
+                    formats = ws.displayFormats();
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                    try {
+                        formats = ws.displayFormats();
+                    } catch (RuntimeException ignored) {
+                        // keep previous formats
+                    }
+                }
+                final Workspace.SaveResult saved = result;
+                final DisplayFormats reloadedFormats = formats;
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    setLifecycleBusy(false);
+                    MainWindow current = window;
+                    if (ws != workspace) {
+                        return;
+                    }
+                    if (failure != null) {
+                        if (reloadedFormats != null) {
+                            displayFormats = reloadedFormats;
+                        }
+                        if (current != null) {
+                            current.onSaveOrLifecycleFinished(false);
+                        }
+                        status(failure);
+                        onError.accept(failure);
+                    } else {
+                        if (reloadedFormats != null) {
+                            displayFormats = reloadedFormats;
+                        }
+                        recentFiles.clear();
+                        recentFiles.addAll(RecentFiles.load(settingsStore));
+                        RecentFiles.add(settingsStore, saved.target(), recentFiles);
+                        recentFiles.clear();
+                        recentFiles.addAll(RecentFiles.load(settingsStore));
+                        if (current != null) {
+                            current.onSaved(saved.target(), displayFormats);
+                        }
+                        status("Saved " + saved.target());
+                        if (onSuccess != null) {
+                            onSuccess.run();
+                        }
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(messageOf(e));
+        }
+    }
+
+    /** Creates a fresh in-memory project and closes/discards the old workspace. */
+    public void newProjectAsync(Runnable onSuccess, Consumer<String> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        Workspace old = workspace;
+        setLifecycleBusy(true);
+        try {
+            old.submitLong(() -> {
+                Workspace created = null;
+                String error = null;
+                try {
+                    created = Workspace.createInMemory(config, settingsStore);
+                    // Release the previous workspace's target lock/workspace before reporting
+                    // success so an immediate Open of the same file cannot race the old lock.
+                    closeOldWorkspace(old);
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                }
+                final Workspace next = created;
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    if (failure != null) {
+                        setLifecycleBusy(false);
+                        if (old == workspace) {
+                            MainWindow current = window;
+                            if (current != null) {
+                                current.onSaveOrLifecycleFinished(false);
+                            }
+                        }
+                        onError.accept(failure);
+                        return;
+                    }
+                    workspace = next;
+                    displayFormats = next.displayFormats();
+                    MainWindow current = window;
+                    if (current != null) {
+                        current.onWorkspaceReplaced();
+                    }
+                    lifecycleBusy.set(false);
+                    if (current != null) {
+                        current.onLifecycleBusyChanged();
+                        current.updateTitle();
+                    }
+                    status("New project");
+                    if (onSuccess != null) {
+                        onSuccess.run();
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(messageOf(e));
+        }
+    }
+
+    /** Opens a project file (copy-on-open) and replaces the current workspace on success. */
+    public void openProjectAsync(Path file, Runnable onSuccess, Consumer<String> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        Workspace old = workspace;
+        setLifecycleBusy(true);
+        status("Opening " + file + "…");
+        try {
+            old.submitLong(() -> {
+                Workspace opened = null;
+                Workspace recovery = null;
+                DisplayFormats formats = null;
+                String error = null;
+                Path physical = ProjectFiles.physicalPath(file);
+                boolean oldClosed = false;
+                try {
+                    // Re-opening the file that is currently open would otherwise collide with
+                    // our own sidecar lock; close the old workspace first and recover with a
+                    // fresh memory project if the reopen fails.
+                    if (old.targetFile().map(p -> p.equals(physical)).orElse(false)) {
+                        closeOldWorkspace(old);
+                        oldClosed = true;
+                    }
+                    opened = Workspace.open(config, settingsStore, file);
+                    formats = opened.displayFormats();
+                    if (!oldClosed) {
+                        closeOldWorkspace(old);
+                    }
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                    if (oldClosed) {
+                        try {
+                            recovery = Workspace.createInMemory(config, settingsStore);
+                            formats = recovery.displayFormats();
+                        } catch (Throwable recoveryFailure) {
+                            error = error + "; could not create recovery workspace: "
+                                    + messageOf(recoveryFailure);
+                        }
+                    }
+                }
+                final Workspace next = opened;
+                final Workspace recoveryWorkspace = recovery;
+                final DisplayFormats nextFormats = formats;
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    if (failure != null) {
+                        if (recoveryWorkspace != null) {
+                            workspace = recoveryWorkspace;
+                            displayFormats = nextFormats;
+                            MainWindow current = window;
+                            if (current != null) {
+                                current.onWorkspaceReplaced();
+                            }
+                        }
+                        setLifecycleBusy(false);
+                        MainWindow current = window;
+                        if (current != null) {
+                            if (recoveryWorkspace == null) {
+                                current.onSaveOrLifecycleFinished(false);
+                            }
+                            current.onLifecycleBusyChanged();
+                        }
+                        status(failure);
+                        onError.accept(failure);
+                        return;
+                    }
+                    workspace = next;
+                    displayFormats = nextFormats;
+                    recentFiles.clear();
+                    recentFiles.addAll(RecentFiles.load(settingsStore));
+                    RecentFiles.add(settingsStore, next.targetFile().orElse(ProjectFiles.physicalPath(file)),
+                            recentFiles);
+                    recentFiles.clear();
+                    recentFiles.addAll(RecentFiles.load(settingsStore));
+                    MainWindow current = window;
+                    if (current != null) {
+                        current.onWorkspaceReplaced();
+                    }
+                    lifecycleBusy.set(false);
+                    if (current != null) {
+                        current.onLifecycleBusyChanged();
+                        current.updateTitle();
+                    }
+                    status("Opened " + next.targetFile().orElse(next.workspaceFile()));
+                    if (onSuccess != null) {
+                        onSuccess.run();
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(messageOf(e));
+        }
+    }
+
+    /** Runs CSV import on the long-op executor with progress/cancel and EDT callbacks. */
+    public void importCsvAsync(CsvImportConfig config, BooleanSupplier cancelled,
+                               LongConsumer progress, Runnable onSuccess, Consumer<String> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        Workspace ws = workspace;
+        setLifecycleBusy(true);
+        status("Importing CSV…");
+        try {
+            ws.submitLong(() -> {
+                CsvImportService.ImportResult result = null;
+                String error = null;
+                try {
+                    result = CsvImportService.importCsv(ws, config, rows ->
+                            SwingUtilities.invokeLater(() -> {
+                                if (ws == workspace) {
+                                    progress.accept(rows);
+                                }
+                            }), cancelled);
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                }
+                final CsvImportService.ImportResult imported = result;
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    setLifecycleBusy(false);
+                    MainWindow current = window;
+                    if (ws != workspace) {
+                        if (failure != null) {
+                            onError.accept(failure);
+                        }
+                        return;
+                    }
+                    if (current != null) {
+                        current.refreshTabsAfterLifecycle();
+                        current.refreshExplorer();
+                        current.updateTitle();
+                    }
+                    if (failure != null) {
+                        status(failure);
+                        onError.accept(failure);
+                    } else {
+                        status("Imported " + imported.rowCount() + " row(s) into \"" + imported.tableName() + "\"");
+                        if (current != null) {
+                            current.updateTitle();
+                        }
+                        if (onSuccess != null) {
+                            onSuccess.run();
+                        }
+                        openTable(new TableRef("PUBLIC", imported.tableName()));
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(messageOf(e));
+        }
+    }
+
+    /** Discards/closes the workspace and exits after persisting UI state. */
+    public void shutdownAndExit() {
+        MainWindow current = window;
+        if (current != null) {
+            current.saveUiState();
+        }
+        Workspace ws = workspace;
+        lifecycleBusy.set(true);
+        Runnable finish = () -> {
+            if (current != null) {
+                current.dispose();
+            }
+            System.exit(0);
+        };
+        try {
+            // Queue close behind any already-submitted long operations (edit writes, save,
+            // import) on the serialized executor instead of racing them from a new thread.
+            ws.submitLong(() -> {
+                try {
+                    ws.close();
+                } catch (RuntimeException e) {
+                    LOG.warn("Workspace close reported: {}", e.getMessage());
+                } finally {
+                    SwingUtilities.invokeLater(finish);
+                }
+                return null;
+            });
+        } catch (RuntimeException e) {
+            Thread closer = new Thread(() -> {
+                try {
+                    ws.close();
+                } catch (RuntimeException closeFailure) {
+                    LOG.warn("Workspace close reported: {}", closeFailure.getMessage());
+                } finally {
+                    SwingUtilities.invokeLater(finish);
+                }
+            }, "jt-shutdown");
+            closer.setDaemon(false);
+            closer.start();
+        }
+    }
+
+    private static void closeOldWorkspace(Workspace workspace) {
+        if (workspace == null) {
+            return;
+        }
+        try {
+            workspace.close();
+        } catch (RuntimeException e) {
+            LOG.debug("Old workspace close reported: {}", e.getMessage());
+        }
+    }
+
+    /** Convenience for opening a file chooser result while preserving the old project on error. */
+    public void openProjectFromUi(Path file) {
+        openProjectAsync(file, null, error -> {
+            MainWindow current = window;
+            if (current != null) {
+                current.showNonModalError("Could not open project", error);
+            }
+        });
+    }
+
+    public static String messageOf(Throwable error) {
+        Throwable current = error;
+        while (current instanceof StorageException && current.getCause() != null
+                && (current.getMessage() == null || current.getMessage().isBlank())) {
+            current = current.getCause();
+        }
+        String message = current.getMessage();
+        return message == null || message.isBlank() ? current.getClass().getSimpleName() : message;
+    }
+}

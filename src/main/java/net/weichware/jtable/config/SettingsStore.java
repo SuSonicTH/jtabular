@@ -1,6 +1,9 @@
 package net.weichware.jtable.config;
 
 import net.weichware.jtable.storage.H2Urls;
+import net.weichware.jtable.storage.MetadataSchema;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,19 +20,26 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Minimal settings store backed by {@code settings.db} (H2 file DB).
+ * Settings store backed by {@code settings.db} (H2 file DB).
  *
  * <p>Every operation opens a short-lived connection and is serialized through a single
  * daemon thread. Lock errors caused by another jtabular process are retried three times
- * with 100-300 ms backoff; if the lock still cannot be obtained a clear error is raised.</p>
+ * with 100-300 ms backoff; if the lock still cannot be obtained a clear error is raised.
+ * UI-state writes can be issued best-effort, and reads can fall back to defaults with a
+ * recorded warning.</p>
  */
 public final class SettingsStore implements AutoCloseable {
+
+    private static final Logger LOG = LoggerFactory.getLogger(SettingsStore.class);
 
     public static final int SCHEMA_VERSION = 1;
     public static final String SCOPE_GLOBAL = "GLOBAL";
     public static final String SCOPE_UI = "UI";
+    public static final String OWNER_DEFAULT = "DEFAULT";
+    public static final String OWNER_MAIN = "main";
 
     private static final int MAX_ATTEMPTS = 3;
     private static final int MIN_BACKOFF_MS = 100;
@@ -40,6 +50,8 @@ public final class SettingsStore implements AutoCloseable {
     private final ExecutorService executor;
     private final Path dbBasePath;
     private final Path dbFile;
+    private final AtomicReference<String> lastReadWarning = new AtomicReference<>();
+    private volatile String degradedReason;
 
     public SettingsStore(ConfigLocator config) {
         this.config = config;
@@ -97,33 +109,70 @@ public final class SettingsStore implements AutoCloseable {
         return dbFile;
     }
 
+    /** Marks the store as permanently degraded for this session (built-in defaults only). */
+    public void markDegraded(String reason) {
+        this.degradedReason = reason == null ? "settings database unavailable" : reason;
+    }
+
+    public boolean isDegraded() {
+        return degradedReason != null;
+    }
+
+    public String degradedReason() {
+        return degradedReason;
+    }
+
     public Optional<String> get(String scope, String owner, String name) {
-        return runWithRetry(connection -> {
-            try (PreparedStatement ps = connection.prepareStatement(
-                    "SELECT \"value\" FROM _jtabular_setting_ WHERE scope = ? AND owner = ? AND name = ?")) {
-                ps.setString(1, scope);
-                ps.setString(2, owner);
-                ps.setString(3, name);
-                try (ResultSet rs = ps.executeQuery()) {
-                    return rs.next() ? Optional.ofNullable(rs.getString(1)) : Optional.empty();
-                }
+        return runWithRetry(connection -> readSetting(connection, scope, owner, name));
+    }
+
+    /**
+     * Reads a setting; if the settings database cannot be read (for example because another
+     * process is writing it), returns the supplied fallback and records a user-visible warning.
+     */
+    public Optional<String> getWithFallback(String scope, String owner, String name, String fallback) {
+        try {
+            Optional<String> value = get(scope, owner, name);
+            if (value.isPresent()) {
+                return value;
             }
-        });
+            return Optional.ofNullable(fallback);
+        } catch (SettingsException e) {
+            String warning = "Settings database could not be read; using built-in defaults ("
+                    + e.getMessage() + ")";
+            String previous = lastReadWarning.getAndSet(warning);
+            if (previous == null || !previous.equals(warning)) {
+                LOG.warn(warning);
+            }
+            return Optional.ofNullable(fallback);
+        }
     }
 
     public void put(String scope, String owner, String name, String value) {
         runWithRetry(connection -> {
-            try (PreparedStatement ps = connection.prepareStatement(
-                    "MERGE INTO _jtabular_setting_ (scope, owner, name, \"value\") KEY (scope, owner, name) "
-                            + "VALUES (?, ?, ?, ?)")) {
-                ps.setString(1, scope);
-                ps.setString(2, owner);
-                ps.setString(3, name);
-                ps.setString(4, value);
-                ps.executeUpdate();
-            }
+            writeSetting(connection, scope, owner, name, value);
             return null;
         });
+    }
+
+    /** Best-effort UI-state write; failures are logged and never abort the UI action. */
+    public boolean putUiBestEffort(String name, String value) {
+        try {
+            put(SCOPE_UI, OWNER_MAIN, name, value);
+            return true;
+        } catch (SettingsException e) {
+            LOG.warn("Could not persist UI state '{}': {}", name, e.getMessage());
+            return false;
+        }
+    }
+
+    public Optional<String> getUiWithFallback(String name, String fallback) {
+        return getWithFallback(SCOPE_UI, OWNER_MAIN, name, fallback);
+    }
+
+    /** Returns and clears the most recent read-fallback warning, if any. */
+    public Optional<String> drainReadWarning() {
+        return Optional.ofNullable(lastReadWarning.getAndSet(null));
     }
 
     public Optional<String> getMeta(String key) {
@@ -142,9 +191,49 @@ public final class SettingsStore implements AutoCloseable {
         return runWithRetry(operation);
     }
 
+    /** Deletes a setting row (used by tests/future settings UI). */
+    public void delete(String scope, String owner, String name) {
+        runWithRetry(connection -> {
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "DELETE FROM _jtabular_setting_ WHERE scope = ? AND owner = ? AND name = ?")) {
+                ps.setString(1, scope);
+                ps.setString(2, owner);
+                ps.setString(3, name);
+                ps.executeUpdate();
+            }
+            return null;
+        });
+    }
+
     @FunctionalInterface
     public interface SqlOperation<T> {
         T apply(Connection connection) throws SQLException;
+    }
+
+    static Optional<String> readSetting(Connection connection, String scope, String owner, String name)
+            throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(
+                "SELECT \"value\" FROM _jtabular_setting_ WHERE scope = ? AND owner = ? AND name = ?")) {
+            ps.setString(1, scope);
+            ps.setString(2, owner);
+            ps.setString(3, name);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.ofNullable(rs.getString(1)) : Optional.empty();
+            }
+        }
+    }
+
+    static void writeSetting(Connection connection, String scope, String owner, String name, String value)
+            throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(
+                "MERGE INTO _jtabular_setting_ (scope, owner, name, \"value\") KEY (scope, owner, name) "
+                        + "VALUES (?, ?, ?, ?)")) {
+            ps.setString(1, scope);
+            ps.setString(2, owner);
+            ps.setString(3, name);
+            ps.setString(4, value);
+            ps.executeUpdate();
+        }
     }
 
     private static String getMeta(Connection connection, String key) throws SQLException {
@@ -167,6 +256,10 @@ public final class SettingsStore implements AutoCloseable {
     }
 
     private <T> T runWithRetry(SqlOperation<T> operation) {
+        String degraded = degradedReason;
+        if (degraded != null) {
+            throw new SettingsException("Settings database is unavailable: " + degraded);
+        }
         try {
             return executor.submit(() -> {
                 SQLException last = null;
