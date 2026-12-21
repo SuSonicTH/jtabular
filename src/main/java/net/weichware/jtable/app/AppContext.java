@@ -25,8 +25,11 @@ import net.weichware.jtable.foreign.ForeignImportService;
 import net.weichware.jtable.security.DriverDownloadManager;
 import net.weichware.jtable.security.JdbcConnectionFactory;
 import net.weichware.jtable.security.SecretStore;
+import net.weichware.jtable.model.IndexService;
 import net.weichware.jtable.model.StyleRule;
 import net.weichware.jtable.model.StyleRuleValidator;
+import net.weichware.jtable.model.TableAdminService;
+import net.weichware.jtable.model.TableAlterService;
 import net.weichware.jtable.model.TableDdl;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.query.SqlExecutionService;
@@ -1023,6 +1026,101 @@ public final class AppContext {
             setLifecycleBusy(false);
             onError.accept(messageOf(e));
         }
+    }
+
+    @FunctionalInterface
+    public interface WorkspaceTask<T> {
+        T run(Workspace workspace) throws Exception;
+    }
+
+    /** Failure delivered to schema-task callers with partial-workspace information. */
+    public record SchemaTaskFailure(String message, boolean partialState) {
+    }
+
+    /**
+     * Runs a schema-management task (table alter/rename/delete or index create/drop) on the
+     * serialized long-op executor with EDT callbacks and lifecycle-busy guards.
+     */
+    public <T> void runSchemaTaskAsync(String busyMessage, WorkspaceTask<T> task,
+                                       java.util.function.Consumer<T> onSuccess,
+                                       Consumer<SchemaTaskFailure> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            onError.accept(new SchemaTaskFailure("Another project operation is in progress", false));
+            return;
+        }
+        Workspace ws = workspace;
+        setLifecycleBusy(true);
+        status(busyMessage == null ? "Working…" : busyMessage);
+        try {
+            ws.submitLong(() -> {
+                T result = null;
+                String error = null;
+                boolean[] partialFailure = {false};
+                try {
+                    ws.cancelFetchesAndAwait();
+                    result = task.run(ws);
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                    partialFailure[0] = schemaPartialState(e);
+                }
+                final T value = result;
+                final String failure = error;
+                final boolean partial = partialFailure[0];
+                SwingUtilities.invokeLater(() -> {
+                    setLifecycleBusy(false);
+                    MainWindow current = window;
+                    if (ws != workspace) {
+                        if (failure != null) {
+                            onError.accept(new SchemaTaskFailure(failure, partial));
+                        }
+                        return;
+                    }
+                    if (failure != null) {
+                        if (current != null) {
+                            current.onSchemaTaskFailed(partial);
+                        }
+                        status(failure);
+                        onError.accept(new SchemaTaskFailure(failure, partial));
+                        return;
+                    }
+                    if (current != null) {
+                        current.refreshExplorer();
+                        current.updateTitle();
+                        current.updateProperties();
+                        current.updateActions();
+                    }
+                    String done = busyMessage == null ? "Done" : busyMessage;
+                    if (done.endsWith("…")) {
+                        done = done.substring(0, done.length() - 1).trim() + " completed";
+                    }
+                    status(done);
+                    if (onSuccess != null) {
+                        onSuccess.accept(value);
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(new SchemaTaskFailure(messageOf(e), false));
+        }
+    }
+
+    private static boolean schemaPartialState(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof TableAlterService.AlterException ae) {
+                return ae.partialState();
+            }
+            if (current instanceof TableAdminService.TableAdminException tae) {
+                return tae.partialState();
+            }
+            if (current instanceof IndexService.IndexException ie) {
+                return ie.partialState();
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     /** Runs a foreign-database import on the long-op executor with progress/cancel and EDT callbacks. */

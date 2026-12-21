@@ -182,6 +182,27 @@ Status 2026-12-20: implementation complete; `./mvnw test` is green headless and 
 
 ## M6 — Table/index management and polish
 
-- [ ] Modify table dialog add/rename/drop columns, nullable/type/length changes, PK changes; copy/swap business-copy flow and mid-failure guidance.
-- [ ] Index manager list/create/drop (unique/column order); rename/delete table updates/removes view metadata with warnings.
-- [ ] Final UX/perf polish, README/docs, full cross-platform release checklist.
+Status 2026-12-20: implementation complete; `./mvnw test` is green headless and `./mvnw package` builds the runnable jar. Automated tests/launch verification completed; interactive desktop smoke items below remain for a human on a display.
+
+### Automated tests and launch verification (completed)
+
+- [x] Index manager (`TableManagementTest`): create unique/non-unique indexes with ordered columns and ASC/DESC, list indexes including primary-key/system flags, validation for duplicate name/unknown/duplicate/empty columns/reserved names, drop user indexes, protect primary-key/system indexes, dirty/generation updates.
+- [x] Modify table business-copy (`TableManagementTest`): native pure rename and rename-path/in-place modifications add/rename/drop/type-change columns, preserve exact types (`VARCHAR_IGNORECASE`, `REAL`, fixed `BINARY`, etc.), identity generation mode (`ALWAYS`/`BY DEFAULT`) and restart, defaults on unchanged types (dropped with warning on type change), generated columns and composite primary-key order, UNIQUE/CHECK/outgoing and self-referencing foreign-key constraints, reject incoming foreign-key modifications with guidance, validate generated-expression column references, handle all-column replacement (nullable/identity/reject NOT NULL), validate row counts, recreate indexes with renamed-column mapping and drop indexes on dropped columns, update table/column/view display settings and TABLE/VIEW style-rule owners/columns, warn about affected views/dropped metadata, clean temp tables, restore original intact on copy/conversion failure, and reject invalid specs (duplicates, reserved/existing names, PK/identity constraints, unknown source, invalid type parameters, generated-column edits, empty columns).
+- [x] Rename/delete table (`TableManagementTest`): rename updates view definitions/display/style metadata and preserves data/indexes with warnings; delete removes table, views and related metadata while keeping other tables' metadata and returning removed-view warnings.
+- [x] AppContext schema task (`TableManagementTest`): runs off-EDT, lifecycle busy restored, workspace dirty/index persisted, failures propagate partial-state flags.
+- [x] Final full suite/package: `./mvnw test` green headless (all M0–M6 tests; 1 skipped M0 benchmark) and `./mvnw package` produces `target/jtabular.jar`; Linux display launch (`DISPLAY=:0`, explicit config/workspace dirs) starts the FlatLaf shell and logs `Main window shown`. Docs/README/NOTICE/decisions/manual smoke updated through M6.
+
+### Interactive desktop smoke (manual — not yet performed in this automated session)
+
+- [ ] Modify Table dialog: add/remove/reorder columns, rename table/columns, type/length/nullability/PK/identity edits, generated-column protection, validation dialogs, successful apply reloads tab/explorer/properties, warnings shown for views/dropped metadata/indexes, conversion failure leaves original table intact and reports errors.
+- [ ] Rename Table / Delete Table flows: input/confirmation dialogs, tab closing/reopening/focusing, explorer refresh, view metadata warnings, other tables/metadata untouched, discard/reopen guidance if partial failure.
+- [ ] Index Manager: list indexes, create unique/non-unique with ordered columns and ASC/DESC checkboxes, validation errors, drop user index, primary/system index protection, refresh after changes.
+- [ ] Full regression smoke of prior milestones on a real display (M1 CSV/New Table/grid editing/filter/sort/Save/Open, M2 SQL console/settings/result tabs, M3 view builder/manager/styles, M4 exports/imports/SQL partial state/CSV append, M5 connections/drivers/master password/foreign import).
+
+### Final cross-platform release checklist (requires target OS/display/network; not available on Linux dev host)
+
+- [ ] Linux real display HiDPI/XWayland at 100%/200%: header/dialog/font/icon alignment, FlatLaf light/dark across all new dialogs, keyboard focus/tab order, status/progress rendering.
+- [ ] Windows: `%APPDATA%\jtabular` / `%LOCALAPPDATA%\jtabular\cache` paths, read-only install portable mode, native sidecar lock/cleanup after kill, atomic-replace fallback with target open/locked, downloaded driver jar removal after clearing classloader cache.
+- [ ] macOS: Application Support/Caches paths, Command-key menu accelerators/masks, native chooser/dialog appearance, driver jar loading/removal.
+- [ ] Real remote databases/downloads: Maven Central driver downloads with license confirmation/proxy/offline/SHA mismatch, bundled and downloaded drivers connecting to PostgreSQL/SQLite/MariaDB/MySQL/SQL Server/DuckDB as available, foreign import wizard multi-schema/table/LOB behavior.
+- [ ] Large-file performance checks for export/import/foreign import/copy-swap alter on target filesystem; >2B-row count error behavior; cancellation responsiveness.

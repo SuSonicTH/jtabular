@@ -10,7 +10,7 @@ everything since the last successful Save while the original file remains untouc
 
 ## Status
 
-**M5 — Foreign databases, drivers, credentials** is implemented (on top of M4):
+**M6 — Table/index management and polish** is implemented (on top of M5):
 
 - Working-copy project lifecycle: new in-memory project, promotion to a file workspace, Open
   (copy-on-open), Save / Save As with free-space checks, fsync and atomic replace (with portable
@@ -95,8 +95,9 @@ everything since the last successful Save while the original file remains untouc
 - **File export (M4)**: streaming export to CSV, TSV, JSON array, NDJSON, XLSX (`SXSSFWorkbook`)
   and H2 SQL scripts from the active base table, view or result tab. The dialog selects the
   current view/filter/sort state or raw data, header/delimiter/quote/encoding/null text, raw
-  canonical values vs effective formatted values, and XLSX sheet name; progress/cancel is
-  cooperative and cancel/errors delete the partial output file.
+  canonical values vs effective formatted values, and XLSX sheet name; export writes a temp
+  file and atomically replaces the target on success (cancel/errors preserve any existing
+  target and delete only the temp file).
 - **File import (M4)**: shared tabular wizard pieces for JSON arrays/NDJSON (union keys in stable
   order, missing keys NULL, nested values as JSON text) and XLSX (streaming event-model reader,
   sheet picker, header detection, shared preview/type inference/editing), plus SQL script import
@@ -124,10 +125,21 @@ everything since the last successful Save while the original file remains untouc
   import streaming snapshots in 5,000-row batches per table transaction with progress/cancel, typed
   conversion errors, rollback/drop of failed/current tables, and memory-workspace promotion.
 
-The automated headless suite is green (M0–M5). Visual/interactive desktop smoke items and real
-cross-platform checks are tracked separately in [`docs/manual-smoke.md`](docs/manual-smoke.md).
+- **Table management (M6)**: Table → Modify Table… edits table name, columns (add/remove/reorder,
+  rename, SQL type/length, nullable, primary key, identity; generated columns protected) and applies
+  changes through a business-copy create/copy/validate/swap or native rename flow that preserves
+  exact types, defaults (or drops incompatible ones with a warning), identity mode/restart, generated
+  columns, PK order, UNIQUE/CHECK/foreign-key constraints, indexes (with renamed-column mapping) and
+  display/style/view metadata warnings; incoming foreign-key references block non-pure modify with
+  guidance; failures restore the original table and clean temp tables with partial-state guidance if
+  unrecoverable. Table → Rename Table… / Delete Table… update view definitions and metadata, removing
+  view/display/style metadata with warnings while preserving other tables.
+- **Index manager (M6)**: Table → Index Manager… lists indexes (primary-key/system flags, unique,
+  ordered ASC/DESC columns), creates unique or non-unique indexes with ordered column selection,
+  per-column ASC/DESC and validation, protects primary/system indexes, and drops user indexes.
 
-Planned later milestone: M6 table/index management.
+The automated headless suite is green (M0–M6). Visual/interactive desktop smoke items and real
+cross-platform checks are tracked separately in [`docs/manual-smoke.md`](docs/manual-smoke.md).
 
 ## Requirements
 

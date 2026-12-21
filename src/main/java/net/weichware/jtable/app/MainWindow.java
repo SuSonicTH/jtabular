@@ -7,6 +7,8 @@ import net.weichware.jtable.config.DisplayFormats;
 import net.weichware.jtable.grid.ResultSource;
 import net.weichware.jtable.grid.TableSource;
 import net.weichware.jtable.grid.TableTab;
+import net.weichware.jtable.model.TableAlterService;
+import net.weichware.jtable.model.TableAdminService;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.query.SqlConsolePanel;
 import net.weichware.jtable.query.SqlExecutionService;
@@ -15,6 +17,8 @@ import net.weichware.jtable.ui.ColumnDisplaySettingsDialog;
 import net.weichware.jtable.ui.CsvWizardDialog;
 import net.weichware.jtable.ui.ExportDialog;
 import net.weichware.jtable.ui.ForeignImportWizardDialog;
+import net.weichware.jtable.ui.IndexManagerDialog;
+import net.weichware.jtable.ui.TableModificationDialog;
 import net.weichware.jtable.ui.NewTableDialog;
 import net.weichware.jtable.ui.SettingsDialog;
 import net.weichware.jtable.ui.SqlImportDialog;
@@ -133,6 +137,10 @@ public final class MainWindow extends JFrame {
     private JMenuItem closeProjectItem;
     private JMenuItem exitItem;
     private JMenuItem newTableItem;
+    private JMenuItem modifyTableItem;
+    private JMenuItem renameTableItem;
+    private JMenuItem deleteTableItem;
+    private JMenuItem indexManagerItem;
     private JMenuItem addRowItem;
     private JMenuItem deleteRowsItem;
     private JMenuItem clearFiltersItem;
@@ -290,6 +298,18 @@ public final class MainWindow extends JFrame {
             }
         });
         tableMenu.add(newTableItem);
+        modifyTableItem = new JMenuItem("Modify Table…");
+        modifyTableItem.addActionListener(e -> requestModifyTable());
+        tableMenu.add(modifyTableItem);
+        renameTableItem = new JMenuItem("Rename Table…");
+        renameTableItem.addActionListener(e -> requestRenameTable());
+        tableMenu.add(renameTableItem);
+        deleteTableItem = new JMenuItem("Delete Table…");
+        deleteTableItem.addActionListener(e -> requestDeleteTable());
+        tableMenu.add(deleteTableItem);
+        indexManagerItem = new JMenuItem("Index Manager…");
+        indexManagerItem.addActionListener(e -> requestIndexManager());
+        tableMenu.add(indexManagerItem);
         tableMenu.addSeparator();
         addRowItem = new JMenuItem("Add Row");
         addRowItem.addActionListener(e -> triggerActive(tab -> tab.addButton().doClick()));
@@ -366,7 +386,7 @@ public final class MainWindow extends JFrame {
         JMenu helpMenu = new JMenu("Help");
         JMenuItem aboutItem = new JMenuItem("About jtabular");
         aboutItem.addActionListener(e -> JOptionPane.showMessageDialog(this,
-                "jtabular " + versionString() + "\nNative tabular data tool (M5)",
+                "jtabular " + versionString() + "\nNative tabular data tool (M6)",
                 "About jtabular", JOptionPane.INFORMATION_MESSAGE));
         helpMenu.add(aboutItem);
         menuBar.add(helpMenu);
@@ -1346,6 +1366,12 @@ public final class MainWindow extends JFrame {
             closeProjectItem.setEnabled(!blocked);
             exitItem.setEnabled(!blocked);
             newTableItem.setEnabled(!blocked);
+            boolean editableBase = !blocked && active != null && active.isEditableSource()
+                    && active.currentView() == null && !active.isResultTab();
+            modifyTableItem.setEnabled(editableBase);
+            renameTableItem.setEnabled(editableBase);
+            deleteTableItem.setEnabled(editableBase);
+            indexManagerItem.setEnabled(editableBase);
             addRowItem.setEnabled(!blocked && active != null && active.addButton().isEnabled() && active.canAddRow());
             deleteRowsItem.setEnabled(!blocked && active != null && active.canDeleteRows());
             clearFiltersItem.setEnabled(!blocked && active != null && active.clearFiltersButton().isEnabled());
@@ -1790,6 +1816,159 @@ public final class MainWindow extends JFrame {
             }
             SqlImportDialog.show(this, context, chooser.getSelectedFile().toPath());
         });
+    }
+
+    private boolean activeEditableBaseTable() {
+        TableTab active = activeTab();
+        return active != null && active.isEditableSource() && active.currentView() == null
+                && !active.isResultTab();
+    }
+
+    private void requestModifyTable() {
+        if (context.isLifecycleBusy() || pendingWaiterActive || !activeEditableBaseTable()) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            TableTab active = activeTab();
+            if (!context.isLifecycleBusy() && active != null && activeEditableBaseTable()) {
+                TableModificationDialog.show(this, context, active);
+            }
+        });
+    }
+
+    private void requestRenameTable() {
+        if (context.isLifecycleBusy() || pendingWaiterActive || !activeEditableBaseTable()) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            TableTab active = activeTab();
+            if (context.isLifecycleBusy() || active == null || !activeEditableBaseTable()) {
+                return;
+            }
+            TableRef ref = active.ref();
+            String input = JOptionPane.showInputDialog(this, "New table name:", ref.name());
+            if (input == null) {
+                return;
+            }
+            String newName = input.trim();
+            if (newName.isBlank() || newName.equals(ref.name())) {
+                if (!newName.isBlank()) {
+                    setStatusMessage("New table name must differ from \"" + ref.name() + "\"");
+                }
+                return;
+            }
+            context.runSchemaTaskAsync("Renaming table…", ws ->
+                    TableAdminService.renameTable(ws, ref, newName), result -> {
+                onTableAltered(result);
+                setStatusMessage("Renamed table to \"" + result.newRef().name() + "\""
+                        + (result.warnings().isEmpty() ? "" : " (" + result.warnings().size() + " warning(s))"));
+            }, failure -> {
+                setStatusMessage(failure.message());
+                showNonModalError("Could not rename table", failure.message());
+            });
+        });
+    }
+
+    private void requestDeleteTable() {
+        if (context.isLifecycleBusy() || pendingWaiterActive || !activeEditableBaseTable()) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            TableTab active = activeTab();
+            if (context.isLifecycleBusy() || active == null || !activeEditableBaseTable()) {
+                return;
+            }
+            TableRef ref = active.ref();
+            int confirm = JOptionPane.showConfirmDialog(this,
+                    "Delete table \"" + ref.displayName() + "\" and its views/metadata?\n"
+                            + "The original project file is unchanged until Save.",
+                    "Delete table", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+            if (confirm != JOptionPane.YES_OPTION) {
+                return;
+            }
+            context.runSchemaTaskAsync("Deleting table…", ws ->
+                    TableAdminService.deleteTable(ws, ref), result -> {
+                onTableDeleted(ref);
+                setStatusMessage("Deleted table \"" + ref.displayName() + "\"");
+                if (!result.warnings().isEmpty()) {
+                    showNonModalError("Table deleted", String.join("\n", result.warnings()));
+                }
+            }, failure -> {
+                if (failure.partialState()) {
+                    onTableDeleted(ref);
+                }
+                setStatusMessage(failure.message());
+                showNonModalError("Could not delete table", failure.message());
+            });
+        });
+    }
+
+    private void requestIndexManager() {
+        if (context.isLifecycleBusy() || pendingWaiterActive || !activeEditableBaseTable()) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            TableTab active = activeTab();
+            if (!context.isLifecycleBusy() && active != null && activeEditableBaseTable()) {
+                IndexManagerDialog.show(this, context, active);
+            }
+        });
+    }
+
+    /** Refreshes explorer/tabs after a schema task failure (reloading tabs on partial state). */
+    public void onSchemaTaskFailed(boolean partialState) {
+        if (partialState) {
+            reloadBaseTabsAfterSql();
+        }
+        refreshExplorer();
+        updateTitle();
+        updateProperties();
+        updateActions();
+    }
+
+    /** Updates tabs and explorer after a modify/rename operation (called on the EDT). */
+    public void onTableAltered(TableAlterService.AlterResult result) {
+        boolean renamed = !result.oldRef().equals(result.newRef());
+        if (renamed) {
+            removeTabForRef(result.oldRef());
+        }
+        reloadBaseTabsAfterSql();
+        refreshExplorer();
+        updateTitle();
+        updateProperties();
+        updateActions();
+        if (renamed) {
+            context.openTable(result.newRef());
+        }
+        setStatusMessage("Table \"" + result.newRef().name() + "\" updated");
+        if (!result.warnings().isEmpty()) {
+            showNonModalError("Table updated", String.join("\n", result.warnings()));
+        }
+    }
+
+    /** Closes a table tab after its table was deleted (called on the EDT). */
+    public void onTableDeleted(TableRef ref) {
+        removeTabForRef(ref);
+        reloadBaseTabsAfterSql();
+        refreshExplorer();
+        updateTitle();
+        updateProperties();
+        updateActions();
+    }
+
+    private void removeTabForRef(TableRef ref) {
+        TableTab tab = tabsByRef.remove(ref);
+        if (tab == null) {
+            return;
+        }
+        int index = tabs.indexOfComponent(tab.component());
+        tab.dispose();
+        tableTabs.remove(tab);
+        resultTabs.remove(tab);
+        tableStates.remove(tab);
+        if (index >= 0) {
+            tabs.removeTabAt(index);
+        }
     }
 
     private void requestImportForeign() {
