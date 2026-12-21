@@ -14,6 +14,7 @@ import net.weichware.jtable.storage.ProjectFiles;
 import net.weichware.jtable.ui.ColumnDisplaySettingsDialog;
 import net.weichware.jtable.ui.CsvWizardDialog;
 import net.weichware.jtable.ui.ExportDialog;
+import net.weichware.jtable.ui.ForeignImportWizardDialog;
 import net.weichware.jtable.ui.NewTableDialog;
 import net.weichware.jtable.ui.SettingsDialog;
 import net.weichware.jtable.ui.SqlImportDialog;
@@ -126,6 +127,7 @@ public final class MainWindow extends JFrame {
     private JMenuItem importJsonItem;
     private JMenuItem importXlsxItem;
     private JMenuItem importSqlItem;
+    private JMenuItem importForeignItem;
     private JMenuItem exportItem;
     private JMenuItem resolveSqlImportItem;
     private JMenuItem closeProjectItem;
@@ -250,6 +252,9 @@ public final class MainWindow extends JFrame {
         importSqlItem = new JMenuItem("Import SQL Script…");
         importSqlItem.addActionListener(e -> requestImportSql());
         fileMenu.add(importSqlItem);
+        importForeignItem = new JMenuItem("Import from Database…");
+        importForeignItem.addActionListener(e -> requestImportForeign());
+        fileMenu.add(importForeignItem);
         exportItem = new JMenuItem("Export…");
         exportItem.addActionListener(e -> requestExport());
         fileMenu.add(exportItem);
@@ -361,7 +366,7 @@ public final class MainWindow extends JFrame {
         JMenu helpMenu = new JMenu("Help");
         JMenuItem aboutItem = new JMenuItem("About jtabular");
         aboutItem.addActionListener(e -> JOptionPane.showMessageDialog(this,
-                "jtabular " + versionString() + "\nNative tabular data tool (M4)",
+                "jtabular " + versionString() + "\nNative tabular data tool (M5)",
                 "About jtabular", JOptionPane.INFORMATION_MESSAGE));
         helpMenu.add(aboutItem);
         menuBar.add(helpMenu);
@@ -1335,6 +1340,7 @@ public final class MainWindow extends JFrame {
             importJsonItem.setEnabled(!blocked && !partialBlocking);
             importXlsxItem.setEnabled(!blocked && !partialBlocking);
             importSqlItem.setEnabled(!blocked && !partialBlocking);
+            importForeignItem.setEnabled(!blocked && !partialBlocking);
             exportItem.setEnabled(!blocked && active != null && active.canExport());
             resolveSqlImportItem.setEnabled(!blocked && partialBlocking);
             closeProjectItem.setEnabled(!blocked);
@@ -1783,6 +1789,18 @@ public final class MainWindow extends JFrame {
                 return;
             }
             SqlImportDialog.show(this, context, chooser.getSelectedFile().toPath());
+        });
+    }
+
+    private void requestImportForeign() {
+        if (context.isLifecycleBusy() || pendingWaiterActive
+                || context.isSqlImportPartialStateBlocking()) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            if (!context.isLifecycleBusy()) {
+                ForeignImportWizardDialog.show(this, context);
+            }
         });
     }
 

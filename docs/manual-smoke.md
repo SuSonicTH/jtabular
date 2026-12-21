@@ -163,9 +163,22 @@ Status 2026-12-20: implementation complete; `./mvnw test` is green headless and 
 
 ## M5 — Foreign databases, drivers, credentials
 
-- [ ] Connection profile manager (add/edit/delete/test), driver list with bundled/downloaded/available, download with license confirmation/proxy/offline errors and SHA-256 verification, remove downloaded.
-- [ ] Master password create/unlock/lock/forget/change flows; remember password; wrong password retries; never displays/logs password; clear-secret reset.
-- [ ] Foreign import wizard: browse schemas/tables, select tables/columns, review target names/type mapping, progress/cancel/error rollback.
+Status 2026-12-20: implementation complete; `./mvnw test` is green headless and `./mvnw package` builds the runnable jar. Automated tests/launch verification completed; interactive desktop smoke items below remain for a human on a display (real remote servers/downloads require network availability).
+
+### Automated tests and launch verification (completed)
+
+- [x] Secret store (`SecretStoreTest`): master-password min length/metadata (PBKDF2-HMAC-SHA256, 16-byte salt, stored iterations including 600,000 default), verifier encryption/wrong-password failure/retry, char[] clearing, lock/unlock, unique IV/ciphertext for identical plaintexts, AAD mismatch failure, wrong-old-password change leaves store intact, change re-encrypts secrets/verifier with new salt/key, reset deletes secrets/metadata and clears profile remember flags.
+- [x] Driver catalog/download (`DriverAndConnectionTest`): bundled/downloadable catalog pins, coordinates/license/URL building for all database types, license acceptance required, download + SHA-256 verification + metadata recording, tamper/missing jar mismatch errors, wrong-hash download discarded with no temp leftovers, offline/proxy error wording, bundled remove refusal, downloaded remove; fixture driver jar loaded through child `URLClassLoader`/direct `Driver.connect` with password clearing and cache invalidation/hash re-verification; bundled H2 connect and daemon-worker test path; schema v2→v3 in-place migration and newer-schema refusal without modifying a newer database.
+- [x] Connection profiles (`DriverAndConnectionTest`): CRUD, case-insensitive unique names, driver/port/host/database validation, remember-password secret reference, secret deletion on profile delete, persistence.
+- [x] Foreign metadata/type mapping (`ForeignImportTest`): JDBC type mapping matrix/loss warnings/override parsing, schema/table/column browsing excluding system schemas, preview including LOB summaries and nulls, config validation (duplicates/reserved/invalid/unknown tables, invalid types/lengths), H2 foreign import of typed rows/LOBs/nulls, 6,000-row batch streaming, progress totals, rollback/drop on conversion failure and cancellation, multiple-table partial failure state, early validation failure password clearing, memory-workspace promotion, existing-target validation, AppContext async lifecycle/dirty restoration and progress callback on EDT.
+- [x] Runnable jar launch on Linux display (`DISPLAY=:0`) with explicit config/workspace dirs: FlatLaf shell starts, log records `Main window shown`, clean exit.
+
+### Interactive desktop smoke (manual — not yet performed in this automated session)
+
+- [ ] Settings → Connections: add/edit/delete/test profile, remember password, blank edit keeps existing secret, wrong master password retries, direct database password fallback when unlock cancelled, master password create/unlock/lock/change/delete-all-reset, passwords never shown/logged.
+- [ ] Settings → Drivers: list bundled/downloaded/available, license view, download with license confirmation and progress/cancel, SHA mismatch/offline/proxy errors, remove downloaded, bundled non-removable.
+- [ ] Real remote databases where available (PostgreSQL/SQLite/MariaDB; downloaded MySQL/SQL Server/DuckDB): connection test and foreign import wizard multi-table/schema browsing, column review/type override, preview dialog, progress/cancel, retry after failure. (Network/server absence does not block unit tests; mark as release check.)
+- [ ] File → Import from Database…: profile/schema/table selection, checkboxes/target names, columns review edits/warnings, import success opens first table, failure/partial-state details remain visible.
 
 ## M6 — Table/index management and polish
 

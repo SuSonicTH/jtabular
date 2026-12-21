@@ -2,6 +2,8 @@ package net.weichware.jtable.app;
 
 import net.weichware.jtable.config.ColumnDisplayLayout;
 import net.weichware.jtable.config.ConfigLocator;
+import net.weichware.jtable.config.ConnectionProfile;
+import net.weichware.jtable.config.ConnectionProfileRepository;
 import net.weichware.jtable.config.DisplayDefaults;
 import net.weichware.jtable.config.DisplayFormats;
 import net.weichware.jtable.config.DisplaySettingsValidator;
@@ -18,6 +20,11 @@ import net.weichware.jtable.io.ExportService;
 import net.weichware.jtable.io.SqlImportService;
 import net.weichware.jtable.io.TabularImportConfig;
 import net.weichware.jtable.io.TabularImportService;
+import net.weichware.jtable.foreign.ForeignImportConfig;
+import net.weichware.jtable.foreign.ForeignImportService;
+import net.weichware.jtable.security.DriverDownloadManager;
+import net.weichware.jtable.security.JdbcConnectionFactory;
+import net.weichware.jtable.security.SecretStore;
 import net.weichware.jtable.model.StyleRule;
 import net.weichware.jtable.model.StyleRuleValidator;
 import net.weichware.jtable.model.TableDdl;
@@ -63,6 +70,10 @@ public final class AppContext {
     private final List<Path> recentFiles = new ArrayList<>();
     private String startupWarning;
     private volatile boolean sqlImportPartialStateBlocking;
+    private final SecretStore secretStore;
+    private final ConnectionProfileRepository connectionProfiles;
+    private final DriverDownloadManager driverDownloads;
+    private final JdbcConnectionFactory jdbcConnections;
 
     private AppContext(ConfigLocator config, SettingsStore settingsStore, GlobalSettings globalSettings,
                        Workspace workspace, String initialWarning) {
@@ -74,6 +85,10 @@ public final class AppContext {
         this.globalDefaultRules = List.copyOf(GlobalSettings.loadDefaultRules(settingsStore));
         this.displayFormats = workspace.displayFormats();
         this.recentFiles.addAll(RecentFiles.load(settingsStore));
+        this.secretStore = new SecretStore(settingsStore);
+        this.connectionProfiles = new ConnectionProfileRepository(settingsStore);
+        this.driverDownloads = new DriverDownloadManager(settingsStore, config);
+        this.jdbcConnections = new JdbcConnectionFactory(settingsStore, driverDownloads);
         String readWarning = settingsStore.drainReadWarning().orElse(null);
         this.startupWarning = initialWarning != null ? initialWarning : readWarning;
     }
@@ -116,6 +131,22 @@ public final class AppContext {
 
     public DisplayFormats displayFormats() {
         return displayFormats;
+    }
+
+    public SecretStore secretStore() {
+        return secretStore;
+    }
+
+    public ConnectionProfileRepository connectionProfiles() {
+        return connectionProfiles;
+    }
+
+    public DriverDownloadManager driverDownloads() {
+        return driverDownloads;
+    }
+
+    public JdbcConnectionFactory jdbcConnections() {
+        return jdbcConnections;
     }
 
     public MainWindow window() {
@@ -989,6 +1020,83 @@ public final class AppContext {
                 return null;
             });
         } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(messageOf(e));
+        }
+    }
+
+    /** Runs a foreign-database import on the long-op executor with progress/cancel and EDT callbacks. */
+    public void importForeignAsync(ConnectionProfile profile, char[] password, ForeignImportConfig config,
+                                   BooleanSupplier cancelled, LongConsumer progress,
+                                   Consumer<ForeignImportService.ImportResult> onResult,
+                                   Consumer<String> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            SecretStore.clear(password);
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        closeResultTabsBeforeLifecycle();
+        Workspace ws = workspace;
+        setLifecycleBusy(true);
+        status("Importing from " + profile.name() + "…");
+        try {
+            ws.submitLong(() -> {
+                ForeignImportService.ImportResult result = null;
+                String error = null;
+                try {
+                    result = ForeignImportService.importTables(ws, jdbcConnections, profile, password, config,
+                            (total, target) -> {
+                                if (progress != null) {
+                                    SwingUtilities.invokeLater(() -> {
+                                        if (ws == workspace) {
+                                            progress.accept(total);
+                                        }
+                                    });
+                                }
+                            }, cancelled);
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                }
+                final ForeignImportService.ImportResult imported = result;
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    setLifecycleBusy(false);
+                    MainWindow current = window;
+                    if (ws != workspace) {
+                        if (failure != null) {
+                            onError.accept(failure);
+                        }
+                        return;
+                    }
+                    if (current != null) {
+                        current.refreshTabsAfterLifecycle();
+                        current.refreshExplorer();
+                        current.updateTitle();
+                        current.updateActions();
+                    }
+                    if (failure != null) {
+                        status(failure);
+                        onError.accept(failure);
+                        return;
+                    }
+                    if (imported.success()) {
+                        status("Imported " + imported.totalRows() + " row(s) from " + profile.name());
+                    } else if (imported.cancelled()) {
+                        status("Import cancelled");
+                    } else {
+                        status(imported.errorMessage() == null ? "Foreign import failed" : imported.errorMessage());
+                    }
+                    if (current != null) {
+                        current.updateTitle();
+                    }
+                    if (onResult != null) {
+                        onResult.accept(imported);
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            SecretStore.clear(password);
             setLifecycleBusy(false);
             onError.accept(messageOf(e));
         }

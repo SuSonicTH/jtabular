@@ -33,6 +33,16 @@ public final class MetadataSchema {
             + "sql_text VARCHAR NOT NULL, source_mode VARCHAR NOT NULL, builder_json VARCHAR, "
             + "is_default BOOLEAN NOT NULL DEFAULT FALSE, "
             + "PRIMARY KEY (schema_name, table_name, view_name))";
+    public static final String CREATE_CONNECTION = "CREATE TABLE IF NOT EXISTS _jtabular_connection_ ("
+            + "id VARCHAR PRIMARY KEY, name VARCHAR NOT NULL, driver_id VARCHAR NOT NULL, host VARCHAR, "
+            + "port VARCHAR, database_name VARCHAR, url VARCHAR, user_name VARCHAR, "
+            + "remember_password BOOLEAN NOT NULL DEFAULT FALSE, secret_ref VARCHAR)";
+    public static final String CREATE_SECRET = "CREATE TABLE IF NOT EXISTS _jtabular_secret_ ("
+            + "profile_id VARCHAR NOT NULL, field_name VARCHAR NOT NULL, format_version INT NOT NULL, "
+            + "iv VARCHAR NOT NULL, ciphertext VARCHAR NOT NULL, PRIMARY KEY (profile_id, field_name))";
+    public static final String CREATE_DRIVER = "CREATE TABLE IF NOT EXISTS _jtabular_driver_ ("
+            + "driver_id VARCHAR PRIMARY KEY, coordinates VARCHAR, version VARCHAR, file_name VARCHAR, "
+            + "sha256 VARCHAR, license_name VARCHAR, license_url VARCHAR, installed_at VARCHAR)";
     public static final String CREATE_STYLE_RULE = "CREATE TABLE IF NOT EXISTS _jtabular_style_rule_ ("
             + "owner_scope VARCHAR NOT NULL, owner_id VARCHAR NOT NULL, ordinal INT NOT NULL, "
             + "column_name VARCHAR NOT NULL, operator VARCHAR NOT NULL, literal1 VARCHAR, literal2 VARCHAR, "

@@ -35,7 +35,7 @@ public final class SettingsStore implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(SettingsStore.class);
 
-    public static final int SCHEMA_VERSION = 2;
+    public static final int SCHEMA_VERSION = 3;
     public static final String SCOPE_GLOBAL = "GLOBAL";
     public static final String SCOPE_UI = "UI";
     public static final String OWNER_DEFAULT = "DEFAULT";
@@ -73,6 +73,33 @@ public final class SettingsStore implements AutoCloseable {
                     + ": " + e.getMessage(), e);
         }
         runWithRetry(connection -> {
+            // Check the existing schema version before any DDL so a settings database from a
+            // newer app version is never modified before being rejected.
+            String existing = null;
+            boolean metaTableExists;
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES "
+                            + "WHERE TABLE_SCHEMA = 'PUBLIC' AND TABLE_NAME = '_JTABULAR_META_'")) {
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    metaTableExists = rs.getInt(1) > 0;
+                }
+            }
+            if (metaTableExists) {
+                existing = getMeta(connection, "schema_version");
+            }
+            if (existing != null) {
+                int version;
+                try {
+                    version = Integer.parseInt(existing.trim());
+                } catch (NumberFormatException e) {
+                    throw new SettingsException("Invalid settings schema version: " + existing, e);
+                }
+                if (version > SCHEMA_VERSION) {
+                    throw new SettingsException("Settings database was created by a newer jtabular "
+                            + "(schema version " + version + ", supported " + SCHEMA_VERSION + ")");
+                }
+            }
             try (Statement st = connection.createStatement()) {
                 st.executeUpdate("CREATE TABLE IF NOT EXISTS _jtabular_meta_ ("
                         + "meta_key VARCHAR PRIMARY KEY, meta_value VARCHAR)");
@@ -81,24 +108,22 @@ public final class SettingsStore implements AutoCloseable {
                         + "\"value\" VARCHAR, PRIMARY KEY (scope, owner, name))");
                 // Schema version 2 (M3): global DEFAULT conditional style rules source table.
                 st.executeUpdate(MetadataSchema.CREATE_STYLE_RULE);
+                // Schema version 3 (M5): connection profiles, encrypted secrets and driver metadata.
+                st.executeUpdate(MetadataSchema.CREATE_CONNECTION);
+                st.executeUpdate(MetadataSchema.CREATE_SECRET);
+                st.executeUpdate(MetadataSchema.CREATE_DRIVER);
             }
-            String existing = getMeta(connection, "schema_version");
             if (existing == null) {
                 putMeta(connection, "schema_version", Integer.toString(SCHEMA_VERSION));
                 putMeta(connection, "app_version", appVersion());
             } else {
                 int version;
                 try {
-                    version = Integer.parseInt(existing);
+                    version = Integer.parseInt(existing.trim());
                 } catch (NumberFormatException e) {
                     throw new SettingsException("Invalid settings schema version: " + existing, e);
                 }
-                if (version > SCHEMA_VERSION) {
-                    throw new SettingsException("Settings database was created by a newer jtabular "
-                            + "(schema version " + version + ", supported " + SCHEMA_VERSION + ")");
-                }
                 if (version < SCHEMA_VERSION) {
-                    // Migration hook for future settings schema revisions.
                     putMeta(connection, "schema_version", Integer.toString(SCHEMA_VERSION));
                     putMeta(connection, "app_version", appVersion());
                 }

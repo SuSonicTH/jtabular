@@ -10,7 +10,7 @@ everything since the last successful Save while the original file remains untouc
 
 ## Status
 
-**M4 — File formats** is implemented (on top of M3):
+**M5 — Foreign databases, drivers, credentials** is implemented (on top of M4):
 
 - Working-copy project lifecycle: new in-memory project, promotion to a file workspace, Open
   (copy-on-open), Save / Save As with free-space checks, fsync and atomic replace (with portable
@@ -107,10 +107,27 @@ everything since the last successful Save while the original file remains untouc
   (including skip), target-type/length/precision validation, quoted/unquoted empty semantics and
   all-or-nothing rollback without dropping the existing table.
 
-The automated headless suite is green (M0–M4). Visual/interactive desktop smoke items and real
+- **Foreign databases (M5)**: Settings → Connections manages connection profiles (name, driver,
+  host/port/database or JDBC URL override, user, optional remembered password) with add/edit/delete/test;
+  Settings → Drivers lists bundled/downloaded/available drivers with licenses, pinned-version downloads
+  from Maven Central (license confirmation, proxy/offline handling, progress/cancel, SHA-256 verification,
+  atomic install, remove downloaded) and child-classloader loading. Bundled drivers: H2, PostgreSQL,
+  SQLite, MariaDB (MySQL-compatible); downloadable: MySQL Connector/J, SQL Server JDBC, DuckDB.
+- **Credentials (M5)**: master-password secret store (`settings.db` schema v3) using PBKDF2-HMAC-SHA256
+  (600,000 initial iterations, stored KDF metadata, 16-byte salt), AES-256-GCM verifier with AAD
+  `verifier` and per-secret AAD binding profile/field, fresh 12-byte IVs, session-cached key, explicit
+  lock/unlock, wrong-password retries, atomic change-master-password re-encryption, and
+  delete-all-remembered-passwords reset; passwords use clearable `char[]` prompts and are never logged
+  or stored in `.jtab`.
+- **Foreign import wizard (M5)**: browse non-system schemas/tables and columns via JDBC metadata,
+  select one or multiple tables, review/edit target names and H2 type mappings with loss warnings,
+  import streaming snapshots in 5,000-row batches per table transaction with progress/cancel, typed
+  conversion errors, rollback/drop of failed/current tables, and memory-workspace promotion.
+
+The automated headless suite is green (M0–M5). Visual/interactive desktop smoke items and real
 cross-platform checks are tracked separately in [`docs/manual-smoke.md`](docs/manual-smoke.md).
 
-Planned later milestones: M5 foreign databases/drivers/credentials, M6 table/index management.
+Planned later milestone: M6 table/index management.
 
 ## Requirements
 

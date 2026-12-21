@@ -166,6 +166,8 @@ public final class SettingsDialog {
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("Global defaults (new files)", globalPanel);
         tabs.addTab("This file", filePanel);
+        tabs.addTab("Connections", new ConnectionsPanel(context));
+        tabs.addTab("Drivers", new DriversPanel(context));
 
         JComboBox<String> themeCombo = new JComboBox<>(new String[]{"Light", "Dark"});
         boolean dark = "dark".equalsIgnoreCase(context.uiState("ui.theme", "light"));

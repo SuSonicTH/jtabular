@@ -177,7 +177,8 @@ class SettingsStoreProbeTest {
                 while (rs.next()) {
                     names.add(rs.getString(1));
                 }
-                assertThat(names).containsExactly("_JTABULAR_META_", "_JTABULAR_SETTING_",
+                assertThat(names).containsExactly("_JTABULAR_CONNECTION_", "_JTABULAR_DRIVER_",
+                        "_JTABULAR_META_", "_JTABULAR_SECRET_", "_JTABULAR_SETTING_",
                         "_JTABULAR_STYLE_RULE_");
             }
         }
