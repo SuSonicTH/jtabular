@@ -24,7 +24,7 @@ class H2NamingProbeTest {
     void baseUrlCreatesExpectedJtabPhysicalFile(@TempDir Path tempDir) throws Exception {
         Path physical = tempDir.resolve("foo.jtab.mv.db");
         String url = H2Urls.fileUrl(physical, false);
-        assertThat(url).endsWith("/foo.jtab;DB_CLOSE_ON_EXIT=FALSE");
+        assertThat(url).endsWith("/foo.jtab;DB_CLOSE_ON_EXIT=FALSE;CASE_INSENSITIVE_IDENTIFIERS=TRUE");
         assertThat(url).doesNotContain(".mv.db");
 
         try (Connection c = DriverManager.getConnection(url, "sa", "");
@@ -54,7 +54,7 @@ class H2NamingProbeTest {
     void ifExistsFailsCleanlyOnMissingFile(@TempDir Path tempDir) {
         Path physical = tempDir.resolve("missing.jtab.mv.db");
         String url = H2Urls.fileUrl(physical, true);
-        assertThat(url).endsWith(";DB_CLOSE_ON_EXIT=FALSE;IFEXISTS=TRUE");
+        assertThat(url).endsWith(";DB_CLOSE_ON_EXIT=FALSE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;IFEXISTS=TRUE");
         assertThatThrownBy(() -> DriverManager.getConnection(url, "sa", ""))
                 .isInstanceOf(SQLException.class)
                 .hasMessageContaining("not found");
