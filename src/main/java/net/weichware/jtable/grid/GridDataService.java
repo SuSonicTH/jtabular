@@ -13,6 +13,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 
 /** Synchronous JDBC execution helpers for grid count/page/materialization queries. */
 public final class GridDataService {
@@ -116,25 +117,65 @@ public final class GridDataService {
     /** Creates and fills the session-local ordered identity key table. */
     public static void materializeKeys(Workspace.Session session, TableMeta meta, FilterSet filters,
                                        List<SortKey> sorts, String tempName) {
+        materializeKeys(session, meta, filters, sorts, tempName, new QueryCancel());
+    }
+
+    /** Creates and fills the session-local ordered identity key table with cooperative cancel. */
+    public static void materializeKeys(Workspace.Session session, TableMeta meta, FilterSet filters,
+                                       List<SortKey> sorts, String tempName, QueryCancel cancel) {
+        QueryCancel effectiveCancel = cancel == null ? new QueryCancel() : cancel;
         String createSql = SqlQueryBuilder.createEmptyKeysTableSql(meta, sorts, tempName);
         QuerySql insert = SqlQueryBuilder.insertKeysSql(meta, filters, sorts, tempName);
         String indexSql = SqlQueryBuilder.createKeysIndexSql(tempName);
         session.execute(connection -> {
+            if (effectiveCancel.isCancelled()) {
+                throw new CancellationException("Materialization cancelled");
+            }
             try (Statement statement = connection.createStatement()) {
-                statement.execute(createSql);
-            } catch (SQLException e) {
-                throw new StorageException("Could not create materialized key table: " + e.getMessage(), e);
+                effectiveCancel.register(statement);
+                try {
+                    statement.execute(createSql);
+                } catch (SQLException e) {
+                    if (effectiveCancel.isCancelled()) {
+                        throw new CancellationException("Materialization cancelled");
+                    }
+                    throw new StorageException("Could not create materialized key table: " + e.getMessage(), e);
+                } finally {
+                    effectiveCancel.clear(statement);
+                }
+            }
+            if (effectiveCancel.isCancelled()) {
+                throw new CancellationException("Materialization cancelled");
             }
             try (PreparedStatement ps = connection.prepareStatement(insert.sql())) {
                 bind(ps, insert.params());
-                ps.executeUpdate();
-            } catch (SQLException e) {
-                throw new StorageException("Could not materialize ordered row keys: " + e.getMessage(), e);
+                effectiveCancel.register(ps);
+                try {
+                    ps.executeUpdate();
+                } catch (SQLException e) {
+                    if (effectiveCancel.isCancelled()) {
+                        throw new CancellationException("Materialization cancelled");
+                    }
+                    throw new StorageException("Could not materialize ordered row keys: " + e.getMessage(), e);
+                } finally {
+                    effectiveCancel.clear(ps);
+                }
+            }
+            if (effectiveCancel.isCancelled()) {
+                throw new CancellationException("Materialization cancelled");
             }
             try (Statement statement = connection.createStatement()) {
-                statement.execute(indexSql);
-            } catch (SQLException e) {
-                throw new StorageException("Could not index materialized row keys: " + e.getMessage(), e);
+                effectiveCancel.register(statement);
+                try {
+                    statement.execute(indexSql);
+                } catch (SQLException e) {
+                    if (effectiveCancel.isCancelled()) {
+                        throw new CancellationException("Materialization cancelled");
+                    }
+                    throw new StorageException("Could not index materialized row keys: " + e.getMessage(), e);
+                } finally {
+                    effectiveCancel.clear(statement);
+                }
             }
             return null;
         });

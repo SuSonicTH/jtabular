@@ -321,6 +321,7 @@ public final class StructuredImportWizardDialog {
                 final TabularAnalysis result = updated;
                 final Throwable failure = error;
                 SwingUtilities.invokeLater(() -> {
+                    WaitCursor.pop();
                     if (requestId != analysisRequestId || !dialog.isDisplayable()) {
                         return;
                     }
@@ -336,6 +337,7 @@ public final class StructuredImportWizardDialog {
                 });
             }, "jt-import-reanalyze");
             worker.setDaemon(true);
+            WaitCursor.push();
             worker.start();
         }
 

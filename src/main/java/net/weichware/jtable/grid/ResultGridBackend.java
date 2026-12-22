@@ -34,7 +34,7 @@ public final class ResultGridBackend implements GridBackend {
     }
 
     @Override
-    public Materialization materialize(FilterSet filters, List<SortKey> sorts) {
+    public Materialization materialize(FilterSet filters, List<SortKey> sorts, QueryCancel cancel) {
         return null;
     }
 

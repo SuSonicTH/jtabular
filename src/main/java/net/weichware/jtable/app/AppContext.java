@@ -37,6 +37,7 @@ import net.weichware.jtable.query.SqlHistory;
 import net.weichware.jtable.storage.ProjectFiles;
 import net.weichware.jtable.storage.StorageException;
 import net.weichware.jtable.storage.Workspace;
+import net.weichware.jtable.ui.WaitCursor;
 import net.weichware.jtable.views.ViewDefinition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -68,6 +69,7 @@ public final class AppContext {
     private volatile GlobalSettings globalSettings;
     private volatile List<StyleRule> globalDefaultRules = List.of();
     private final AtomicBoolean lifecycleBusy = new AtomicBoolean();
+    private final AtomicBoolean lifecycleWaitCursor = new AtomicBoolean();
     private volatile Workspace workspace;
     private volatile DisplayFormats displayFormats;
     private volatile MainWindow window;
@@ -169,6 +171,16 @@ public final class AppContext {
 
     public boolean isLifecycleBusy() {
         return lifecycleBusy.get();
+    }
+
+    /** Shows the process-wide wait cursor for a background operation. */
+    public void pushWaitCursor() {
+        WaitCursor.push();
+    }
+
+    /** Releases a wait cursor request made with {@link #pushWaitCursor()}. */
+    public void popWaitCursor() {
+        WaitCursor.pop();
     }
 
     public String startupWarning() {
@@ -393,6 +405,13 @@ public final class AppContext {
 
     private void setLifecycleBusy(boolean busy) {
         lifecycleBusy.set(busy);
+        if (busy) {
+            if (lifecycleWaitCursor.compareAndSet(false, true)) {
+                WaitCursor.push();
+            }
+        } else if (lifecycleWaitCursor.compareAndSet(true, false)) {
+            WaitCursor.pop();
+        }
         MainWindow current = window;
         if (current != null) {
             if (SwingUtilities.isEventDispatchThread()) {
@@ -472,7 +491,7 @@ public final class AppContext {
                 final String failure = error;
                 SwingUtilities.invokeLater(() -> {
                     if (ws != workspace) {
-                        lifecycleBusy.set(false);
+                        setLifecycleBusy(false);
                         return;
                     }
                     setLifecycleBusy(false);
@@ -612,7 +631,7 @@ public final class AppContext {
                     if (current != null) {
                         current.onWorkspaceReplaced();
                     }
-                    lifecycleBusy.set(false);
+                    setLifecycleBusy(false);
                     if (current != null) {
                         current.onLifecycleBusyChanged();
                         current.updateTitle();
@@ -712,7 +731,7 @@ public final class AppContext {
                     if (current != null) {
                         current.onWorkspaceReplaced();
                     }
-                    lifecycleBusy.set(false);
+                    setLifecycleBusy(false);
                     if (current != null) {
                         current.onLifecycleBusyChanged();
                         current.updateTitle();
@@ -838,7 +857,7 @@ public final class AppContext {
                 final ExportService.ExportResult exported = result;
                 final String failure = error;
                 SwingUtilities.invokeLater(() -> {
-                    lifecycleBusy.set(false);
+                    setLifecycleBusy(false);
                     MainWindow current = window;
                     if (current != null) {
                         current.onLifecycleBusyChanged();

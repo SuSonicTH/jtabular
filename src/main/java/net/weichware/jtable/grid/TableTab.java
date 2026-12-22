@@ -147,6 +147,8 @@ public final class TableTab {
     private Future<?> viewLoadFuture;
     private Timer viewRetryTimer;
     private String pendingColumnViewName;
+    private boolean refreshWaitCursorActive;
+    private boolean viewLoadWaitCursorActive;
 
     private final Timer columnPersistTimer;
     private final Map<String, Map<String, String>> pendingColumnSettings = new LinkedHashMap<>();
@@ -786,6 +788,7 @@ public final class TableTab {
         currentView = null;
         loadedViewName = null;
         viewLoading = false;
+        endViewLoadWaitCursor();
         viewBroken = false;
         viewBrokenMessage = "";
         viewBrokenDefinition = null;
@@ -793,6 +796,7 @@ public final class TableTab {
         meta = source.meta();
         layout = workspace.loadColumnLayout(ref, meta);
         styleRules = loadEffectiveRules(StyleRuleValidator.SCOPE_TABLE, FileSettings.tableOwner(ref));
+        endRefreshWaitCursor();
         if (model != null) {
             model.close();
         }
@@ -822,10 +826,12 @@ public final class TableTab {
         currentView = def;
         selectPickerValue(def);
         viewLoading = true;
+        beginViewLoadWaitCursor();
         viewBroken = false;
         viewBrokenMessage = "";
         viewBrokenDefinition = null;
         closeViewSource();
+        endRefreshWaitCursor();
         if (model != null) {
             model.close();
         }
@@ -1103,6 +1109,28 @@ public final class TableTab {
         } else {
             context.actionsChanged();
         }
+        endViewLoadWaitCursor();
+    }
+
+    private void endRefreshWaitCursor() {
+        if (refreshWaitCursorActive) {
+            refreshWaitCursorActive = false;
+            context.popWaitCursor();
+        }
+    }
+
+    private void beginViewLoadWaitCursor() {
+        if (!viewLoadWaitCursorActive && !disposed) {
+            viewLoadWaitCursorActive = true;
+            context.pushWaitCursor();
+        }
+    }
+
+    private void endViewLoadWaitCursor() {
+        if (viewLoadWaitCursorActive) {
+            viewLoadWaitCursorActive = false;
+            context.popWaitCursor();
+        }
     }
 
     private void showLoadingPanel(String message) {
@@ -1120,6 +1148,7 @@ public final class TableTab {
         viewBrokenMessage = message == null ? "" : message;
         viewBrokenDefinition = def;
         viewLoading = false;
+        endViewLoadWaitCursor();
         viewSource = null;
         editCoordinator = null;
         if (def != null) {
@@ -1320,6 +1349,7 @@ public final class TableTab {
         }
         cancelPendingViewLoad();
         closeViewSource();
+        endRefreshWaitCursor();
         if (model != null) {
             model.close();
         }
@@ -2433,11 +2463,16 @@ public final class TableTab {
     private final class ModelListener implements VirtualTableModel.Listener {
         @Override
         public void onRefreshStarted() {
+            if (!disposed && !refreshWaitCursorActive) {
+                refreshWaitCursorActive = true;
+                context.pushWaitCursor();
+            }
             context.tableStateChanged(TableTab.this, true, 0, null);
         }
 
         @Override
         public void onRefreshComplete(int rowCount, String error) {
+            endRefreshWaitCursor();
             if (error != null) {
                 context.tableStateChanged(TableTab.this, false, rowCount, error);
                 context.status(error);
@@ -2729,6 +2764,7 @@ public final class TableTab {
             if (currentView != null) {
                 cancelPendingViewLoad();
                 closeViewSource();
+                endRefreshWaitCursor();
                 if (model != null) {
                     model.close();
                 }
@@ -2813,6 +2849,7 @@ public final class TableTab {
         filters = preservedFilters;
         sortState = new SortState(preservedSorts);
 
+        endRefreshWaitCursor();
         oldModel.close();
         model = createModel();
         editCoordinator = createCoordinator();
@@ -2849,6 +2886,7 @@ public final class TableTab {
         brokenMessage = message == null ? "" : message;
         viewBroken = false;
         viewLoading = false;
+        endViewLoadWaitCursor();
         loadedViewName = null;
         cancelPendingViewLoad();
         closeViewSource();
@@ -2857,6 +2895,7 @@ public final class TableTab {
         }
         pendingColumnSettings.clear();
         pendingColumnViewName = null;
+        endRefreshWaitCursor();
         model.close();
         brokenLabel.setText("<html><b>" + escapeHtml(displayTitle()) + "</b><br>Unavailable: "
                 + escapeHtml(brokenMessage) + "</html>");
@@ -2898,6 +2937,8 @@ public final class TableTab {
         stopViewRetryTimer();
         cancelPendingViewLoad();
         closeViewSource();
+        endViewLoadWaitCursor();
+        endRefreshWaitCursor();
         if (resultSource != null) {
             resultSource.close();
         }

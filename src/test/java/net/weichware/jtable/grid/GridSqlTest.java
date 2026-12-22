@@ -30,12 +30,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class GridSqlTest {
 
@@ -393,6 +395,13 @@ class GridSqlTest {
                 assertThat(rowidPage[0][3]).isNotNull(); // hidden rowid
                 RowIdentity identity = RowIdentity.fromRow(r, rowidPage[0]);
                 assertThat(identity.keyColumns()).containsExactly("_ROWID_");
+            }
+            QueryCancel cancelled = new QueryCancel();
+            cancelled.cancel();
+            try (Workspace.Session session = ws.openSession()) {
+                assertThatThrownBy(() -> GridDataService.materializeKeys(session, r, FilterSet.empty(),
+                        List.of(new SortKey("CODE", SortDirection.DESC)), "jmat_cancelled", cancelled))
+                        .isInstanceOf(CancellationException.class);
             }
             // METHODS check selection threshold semantics.
             assertThat(SqlQueryBuilder.shouldMaterialize(300_000, FilterSet.empty(), List.of())).isFalse();

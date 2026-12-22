@@ -60,8 +60,20 @@ public final class GridDataController implements AutoCloseable {
     private volatile long workspaceGeneration;
 
     private Future<?> refreshFuture;
-    private GridBackend.Materialization materialization;
+    private QueryCancel refreshCancel;
+    private MaterializationState materializationState;
     private boolean closed;
+
+    private static final class MaterializationState {
+        final GridBackend.Materialization materialization;
+        int activeFetches;
+        boolean retired;
+        boolean closed;
+
+        MaterializationState(GridBackend.Materialization materialization) {
+            this.materialization = materialization;
+        }
+    }
 
     public GridDataController(Workspace workspace, TableMeta meta, Listener listener,
                               Consumer<Runnable> dispatcher) {
@@ -109,9 +121,11 @@ public final class GridDataController implements AutoCloseable {
         FilterSet effectiveFilters = newFilters == null ? FilterSet.empty() : newFilters;
         List<SortKey> effectiveSorts = newSorts == null ? List.of() : List.copyOf(newSorts);
         long token = tokenSequence.incrementAndGet();
+        QueryCancel newCancel = new QueryCancel();
         Future<?> oldRefresh;
         List<Future<?>> oldChunks;
-        GridBackend.Materialization oldMaterialization;
+        MaterializationState oldState;
+        QueryCancel oldCancel;
         synchronized (lock) {
             if (closed) {
                 return;
@@ -121,8 +135,10 @@ public final class GridDataController implements AutoCloseable {
             chunkFutures.clear();
             inFlight.clear();
             chunks.clear();
-            oldMaterialization = materialization;
-            materialization = null;
+            oldState = materializationState;
+            materializationState = null;
+            oldCancel = refreshCancel;
+            refreshCancel = newCancel;
             materialized = false;
             this.token = token;
             this.filters = effectiveFilters;
@@ -133,23 +149,26 @@ public final class GridDataController implements AutoCloseable {
             this.rowCount = 0;
             this.workspaceGeneration = workspace.generation();
         }
+        if (oldCancel != null) {
+            oldCancel.cancel();
+        }
         if (oldRefresh != null) {
-            oldRefresh.cancel(true);
+            oldRefresh.cancel(false);
         }
         for (Future<?> future : oldChunks) {
-            future.cancel(true);
+            future.cancel(false);
         }
-        backend.closeMaterialization(oldMaterialization);
+        retireMaterialization(oldState);
         dispatch(listener::onRefreshStarted);
         try {
             long currentToken = token;
             Future<?> future = workspace.submitFetch(
-                    () -> prepare(currentToken, effectiveFilters, effectiveSorts));
+                    () -> prepare(currentToken, effectiveFilters, effectiveSorts, newCancel));
             synchronized (lock) {
                 if (token == this.token) {
                     refreshFuture = future;
                 } else {
-                    future.cancel(true);
+                    future.cancel(false);
                 }
             }
         } catch (RuntimeException e) {
@@ -157,11 +176,11 @@ public final class GridDataController implements AutoCloseable {
         }
     }
 
-    private Void prepare(long token, FilterSet filters, List<SortKey> sorts) {
+    private Void prepare(long token, FilterSet filters, List<SortKey> sorts, QueryCancel cancel) {
         GridBackend.Materialization newMaterialization = null;
         try {
             long count = backend.count(filters);
-            if (!isCurrent(token)) {
+            if (cancel.isCancelled() || !isCurrent(token)) {
                 return null;
             }
             if (count > Integer.MAX_VALUE) {
@@ -171,8 +190,8 @@ public final class GridDataController implements AutoCloseable {
             }
             boolean useMaterialized = count > 0 && backend.shouldMaterialize(count, filters, sorts);
             if (useMaterialized) {
-                newMaterialization = backend.materialize(filters, sorts);
-                if (!isCurrent(token)) {
+                newMaterialization = backend.materialize(filters, sorts, cancel);
+                if (cancel.isCancelled() || !isCurrent(token)) {
                     return null;
                 }
             }
@@ -180,7 +199,8 @@ public final class GridDataController implements AutoCloseable {
                 if (closed || token != this.token) {
                     return null;
                 }
-                materialization = newMaterialization;
+                materializationState = newMaterialization == null ? null
+                        : new MaterializationState(newMaterialization);
                 newMaterialization = null; // ownership transferred to the controller
                 materialized = useMaterialized;
                 rowCount = (int) count;
@@ -311,7 +331,7 @@ public final class GridDataController implements AutoCloseable {
         }
         long capturedToken;
         boolean useMaterialized;
-        GridBackend.Materialization capturedMaterialization;
+        MaterializationState capturedState;
         FilterSet capturedFilters;
         List<SortKey> capturedSorts;
         int capturedRowCount;
@@ -329,7 +349,7 @@ public final class GridDataController implements AutoCloseable {
             inFlight.put(chunkIndex, token);
             capturedToken = token;
             useMaterialized = materialized;
-            capturedMaterialization = materialization;
+            capturedState = materializationState;
             capturedFilters = filters;
             capturedSorts = sorts;
             capturedRowCount = rowCount;
@@ -338,16 +358,27 @@ public final class GridDataController implements AutoCloseable {
             Future<?> future = workspace.submitFetch(() -> {
                 Object[][] page = null;
                 Throwable failure = null;
+                MaterializationState acquired = null;
                 try {
                     long offset = (long) chunkIndex * GridTuning.CHUNK_SIZE;
                     int limit = Math.min(GridTuning.CHUNK_SIZE, capturedRowCount - (int) offset);
                     if (limit <= 0) {
                         page = new Object[0][];
                     } else if (useMaterialized) {
-                        if (capturedMaterialization == null) {
+                        if (capturedState == null) {
                             throw new StorageException("Materialized data is no longer available");
                         }
-                        page = backend.fetchMaterialized(capturedMaterialization, offset, limit);
+                        acquired = acquireMaterialization(capturedState, capturedToken);
+                        if (acquired == null) {
+                            synchronized (lock) {
+                                Long marker = inFlight.get(chunkIndex);
+                                if (marker != null && marker == capturedToken) {
+                                    inFlight.remove(chunkIndex);
+                                }
+                            }
+                            return null;
+                        }
+                        page = backend.fetchMaterialized(acquired.materialization, offset, limit);
                     } else {
                         page = backend.fetchDirect(capturedFilters, capturedSorts, offset, limit);
                     }
@@ -355,6 +386,8 @@ public final class GridDataController implements AutoCloseable {
                     failure = e;
                 } catch (Throwable e) {
                     failure = e;
+                } finally {
+                    releaseMaterialization(acquired);
                 }
                 boolean current;
                 synchronized (lock) {
@@ -405,6 +438,52 @@ public final class GridDataController implements AutoCloseable {
         return (rows + GridTuning.CHUNK_SIZE - 1) / GridTuning.CHUNK_SIZE;
     }
 
+    private MaterializationState acquireMaterialization(MaterializationState state, long capturedToken) {
+        synchronized (lock) {
+            if (state == null || state.retired || closed || capturedToken != token) {
+                return null;
+            }
+            state.activeFetches++;
+            return state;
+        }
+    }
+
+    private void retireMaterialization(MaterializationState state) {
+        if (state == null) {
+            return;
+        }
+        boolean close;
+        synchronized (lock) {
+            state.retired = true;
+            close = !state.closed && state.activeFetches == 0;
+            if (close) {
+                state.closed = true;
+            }
+        }
+        if (close) {
+            backend.closeMaterialization(state.materialization);
+        }
+    }
+
+    private void releaseMaterialization(MaterializationState state) {
+        if (state == null) {
+            return;
+        }
+        boolean close;
+        synchronized (lock) {
+            if (state.activeFetches > 0) {
+                state.activeFetches--;
+            }
+            close = !state.closed && state.retired && state.activeFetches == 0;
+            if (close) {
+                state.closed = true;
+            }
+        }
+        if (close) {
+            backend.closeMaterialization(state.materialization);
+        }
+    }
+
     /** Test helper: refresh and wait until the async count/materialization finishes. */
     public void refreshAndAwait(FilterSet newFilters, List<SortKey> newSorts) {
         refresh(newFilters, newSorts);
@@ -425,7 +504,8 @@ public final class GridDataController implements AutoCloseable {
     public void close() {
         Future<?> oldRefresh;
         List<Future<?>> oldChunks;
-        GridBackend.Materialization oldMaterialization;
+        MaterializationState oldState;
+        QueryCancel oldCancel;
         synchronized (lock) {
             if (closed) {
                 return;
@@ -434,20 +514,25 @@ public final class GridDataController implements AutoCloseable {
             tokenSequence.incrementAndGet();
             oldRefresh = refreshFuture;
             refreshFuture = null;
+            oldCancel = refreshCancel;
+            refreshCancel = null;
             oldChunks = new ArrayList<>(chunkFutures);
             chunkFutures.clear();
             inFlight.clear();
             chunks.clear();
-            oldMaterialization = materialization;
-            materialization = null;
+            oldState = materializationState;
+            materializationState = null;
+        }
+        if (oldCancel != null) {
+            oldCancel.cancel();
         }
         if (oldRefresh != null) {
-            oldRefresh.cancel(true);
+            oldRefresh.cancel(false);
         }
         for (Future<?> future : oldChunks) {
-            future.cancel(true);
+            future.cancel(false);
         }
-        backend.closeMaterialization(oldMaterialization);
+        retireMaterialization(oldState);
     }
 
     public boolean isClosed() {

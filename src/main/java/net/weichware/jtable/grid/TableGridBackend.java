@@ -40,11 +40,11 @@ public final class TableGridBackend implements GridBackend {
     }
 
     @Override
-    public Materialization materialize(FilterSet filters, List<SortKey> sorts) {
+    public Materialization materialize(FilterSet filters, List<SortKey> sorts, QueryCancel cancel) {
         Workspace.Session session = workspace.openSession();
         try {
             String temp = "jmat_" + TEMP_SEQ.incrementAndGet();
-            GridDataService.materializeKeys(session, meta, filters, sorts, temp);
+            GridDataService.materializeKeys(session, meta, filters, sorts, temp, cancel);
             return new Materialization(session, temp);
         } catch (RuntimeException e) {
             session.close();

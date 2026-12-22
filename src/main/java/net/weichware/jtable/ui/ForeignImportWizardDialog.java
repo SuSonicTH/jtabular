@@ -330,58 +330,63 @@ public final class ForeignImportWizardDialog {
 
                 @Override
                 protected void done() {
-                    if (disposed || requestId != connectRequestId) {
-                        try {
-                            ConnectResult stale = get();
-                            if (stale.connection() != null) {
-                                stale.connection().close();
-                            }
-                        } catch (Exception ignored) {
-                            // stale result
-                        }
-                        return;
-                    }
-                    connectButton.setEnabled(true);
                     try {
-                        ConnectResult result = get();
-                        connection = result.connection();
-                        connectedProfile = profile;
-                        profileCombo.setEnabled(true);
-                        updatingSchemas = true;
-                        try {
-                            schemaCombo.removeAllItems();
-                            for (String schema : result.schemas()) {
-                                schemaCombo.addItem(schema);
+                        if (disposed || requestId != connectRequestId) {
+                            try {
+                                ConnectResult stale = get();
+                                if (stale.connection() != null) {
+                                    stale.connection().close();
+                                }
+                            } catch (Exception ignored) {
+                                // stale result
                             }
-                        } finally {
-                            updatingSchemas = false;
+                            return;
                         }
-                        schemaCombo.setEnabled(true);
-                        hintLabel.setText("Connected to " + profile.name() + ". Choose a schema/table.");
-                        if (schemaCombo.getItemCount() > 0) {
-                            loadTables();
+                        connectButton.setEnabled(true);
+                        try {
+                            ConnectResult result = get();
+                            connection = result.connection();
+                            connectedProfile = profile;
+                            profileCombo.setEnabled(true);
+                            updatingSchemas = true;
+                            try {
+                                schemaCombo.removeAllItems();
+                                for (String schema : result.schemas()) {
+                                    schemaCombo.addItem(schema);
+                                }
+                            } finally {
+                                updatingSchemas = false;
+                            }
+                            schemaCombo.setEnabled(true);
+                            hintLabel.setText("Connected to " + profile.name() + ". Choose a schema/table.");
+                            if (schemaCombo.getItemCount() > 0) {
+                                loadTables();
+                            }
+                            updateImportEnabled();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        } catch (ExecutionException e) {
+                            connection = null;
+                            connectedProfile = null;
+                            if (profilePassword != null) {
+                                SecretStore.clear(profilePassword);
+                                profilePassword = null;
+                            }
+                            profileCombo.setEnabled(true);
+                            schemaCombo.setEnabled(false);
+                            Throwable cause = e.getCause() == null ? e : e.getCause();
+                            hintLabel.setText("Connection failed: "
+                                    + (cause.getMessage() == null ? cause.toString() : cause.getMessage()));
+                            updateImportEnabled();
+                            JOptionPane.showMessageDialog(dialog, hintLabel.getText(), "Connection failed",
+                                    JOptionPane.ERROR_MESSAGE);
                         }
-                        updateImportEnabled();
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                    } catch (ExecutionException e) {
-                        connection = null;
-                        connectedProfile = null;
-                        if (profilePassword != null) {
-                            SecretStore.clear(profilePassword);
-                            profilePassword = null;
-                        }
-                        profileCombo.setEnabled(true);
-                        schemaCombo.setEnabled(false);
-                        Throwable cause = e.getCause() == null ? e : e.getCause();
-                        hintLabel.setText("Connection failed: "
-                                + (cause.getMessage() == null ? cause.toString() : cause.getMessage()));
-                        updateImportEnabled();
-                        JOptionPane.showMessageDialog(dialog, hintLabel.getText(), "Connection failed",
-                                JOptionPane.ERROR_MESSAGE);
+                    } finally {
+                        WaitCursor.pop();
                     }
                 }
             };
+            WaitCursor.push();
             worker.execute();
         }
 

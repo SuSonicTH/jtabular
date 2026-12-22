@@ -149,6 +149,7 @@ public final class IndexManagerDialog {
                                     boolean[] disposed) {
         long token = refreshToken.incrementAndGet();
         statusLabel.setText("Loading indexes…");
+        WaitCursor.push();
         new SwingWorker<List<IndexInfo>, Void>() {
             @Override
             protected List<IndexInfo> doInBackground() {
@@ -157,21 +158,25 @@ public final class IndexManagerDialog {
 
             @Override
             protected void done() {
-                if (disposed[0] || token != refreshToken.get() || !dialog.isDisplayable()) {
-                    return;
-                }
                 try {
-                    List<IndexInfo> indexes = get();
-                    model.setIndexes(indexes);
-                    statusLabel.setText(message != null ? message : indexes.size() + " index(es)");
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                } catch (java.util.concurrent.ExecutionException e) {
-                    model.setIndexes(List.of());
-                    Throwable cause = e.getCause() == null ? e : e.getCause();
-                    statusLabel.setText("Could not load indexes: " + cause.getMessage());
+                    if (disposed[0] || token != refreshToken.get() || !dialog.isDisplayable()) {
+                        return;
+                    }
+                    try {
+                        List<IndexInfo> indexes = get();
+                        model.setIndexes(indexes);
+                        statusLabel.setText(message != null ? message : indexes.size() + " index(es)");
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } catch (java.util.concurrent.ExecutionException e) {
+                        model.setIndexes(List.of());
+                        Throwable cause = e.getCause() == null ? e : e.getCause();
+                        statusLabel.setText("Could not load indexes: " + cause.getMessage());
+                    }
+                    updateButtons(model, table, dropButton);
+                } finally {
+                    WaitCursor.pop();
                 }
-                updateButtons(model, table, dropButton);
             }
         }.execute();
     }

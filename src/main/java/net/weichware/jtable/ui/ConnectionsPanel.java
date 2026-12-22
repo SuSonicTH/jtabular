@@ -264,26 +264,31 @@ public final class ConnectionsPanel extends JPanel {
 
             @Override
             protected void done() {
-                testButton.setEnabled(selectedProfile() != null);
                 try {
-                    JdbcConnectionFactory.ConnectionInfo info = get();
-                    statusLabel.setText("Connection OK: " + info.productName() + " " + info.productVersion());
-                    JOptionPane.showMessageDialog(ConnectionsPanel.this,
-                            "Connected successfully.\nServer: " + info.productName() + " "
-                                    + info.productVersion() + "\nDriver: " + info.driverName() + " "
-                                    + info.driverVersion(),
-                            "Connection test", JOptionPane.INFORMATION_MESSAGE);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                } catch (ExecutionException e) {
-                    Throwable cause = e.getCause() == null ? e : e.getCause();
-                    String message = cause.getMessage() == null ? cause.toString() : cause.getMessage();
-                    statusLabel.setText("Connection failed: " + message);
-                    JOptionPane.showMessageDialog(ConnectionsPanel.this, message, "Connection test failed",
-                            JOptionPane.ERROR_MESSAGE);
+                    testButton.setEnabled(selectedProfile() != null);
+                    try {
+                        JdbcConnectionFactory.ConnectionInfo info = get();
+                        statusLabel.setText("Connection OK: " + info.productName() + " " + info.productVersion());
+                        JOptionPane.showMessageDialog(ConnectionsPanel.this,
+                                "Connected successfully.\nServer: " + info.productName() + " "
+                                        + info.productVersion() + "\nDriver: " + info.driverName() + " "
+                                        + info.driverVersion(),
+                                "Connection test", JOptionPane.INFORMATION_MESSAGE);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } catch (ExecutionException e) {
+                        Throwable cause = e.getCause() == null ? e : e.getCause();
+                        String message = cause.getMessage() == null ? cause.toString() : cause.getMessage();
+                        statusLabel.setText("Connection failed: " + message);
+                        JOptionPane.showMessageDialog(ConnectionsPanel.this, message, "Connection test failed",
+                                JOptionPane.ERROR_MESSAGE);
+                    }
+                } finally {
+                    WaitCursor.pop();
                 }
             }
         };
+        WaitCursor.push();
         worker.execute();
     }
 

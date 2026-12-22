@@ -24,7 +24,7 @@ public interface GridBackend {
 
     Object[][] fetchDirect(FilterSet filters, List<SortKey> sorts, long offset, int limit);
 
-    Materialization materialize(FilterSet filters, List<SortKey> sorts);
+    Materialization materialize(FilterSet filters, List<SortKey> sorts, QueryCancel cancel);
 
     Object[][] fetchMaterialized(Materialization materialization, long offset, int limit);
 

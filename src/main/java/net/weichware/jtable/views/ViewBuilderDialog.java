@@ -9,6 +9,7 @@ import net.weichware.jtable.model.StyleOperator;
 import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.model.TypeConverter;
+import net.weichware.jtable.ui.WaitCursor;
 
 import javax.swing.BorderFactory;
 import javax.swing.DefaultCellEditor;
@@ -708,6 +709,7 @@ public final class ViewBuilderDialog {
         saveButton.setEnabled(false);
         cancelButton.setEnabled(false);
         statusLabel.setText("Running preview…");
+        WaitCursor.push();
         new SwingWorker<ViewValidator.PreviewResult, Void>() {
             @Override
             protected ViewValidator.PreviewResult doInBackground() {
@@ -716,26 +718,30 @@ public final class ViewBuilderDialog {
 
             @Override
             protected void done() {
-                if (disposed) {
-                    return;
-                }
-                previewButton.setEnabled(true);
-                saveButton.setEnabled(true);
-                cancelButton.setEnabled(true);
                 try {
-                    ViewValidator.PreviewResult result = get();
-                    if (!result.valid()) {
-                        statusLabel.setText("Preview failed");
-                        JOptionPane.showMessageDialog(dialog, result.errorMessage(), "Invalid view SQL",
-                                JOptionPane.WARNING_MESSAGE);
+                    if (disposed) {
                         return;
                     }
-                    previewModel.setResult(result);
-                    statusLabel.setText("Preview: " + result.rows().length + " row(s)");
-                } catch (Exception e) {
-                    statusLabel.setText("Preview failed");
-                    JOptionPane.showMessageDialog(dialog, e.getMessage(), "Preview failed",
-                            JOptionPane.WARNING_MESSAGE);
+                    previewButton.setEnabled(true);
+                    saveButton.setEnabled(true);
+                    cancelButton.setEnabled(true);
+                    try {
+                        ViewValidator.PreviewResult result = get();
+                        if (!result.valid()) {
+                            statusLabel.setText("Preview failed");
+                            JOptionPane.showMessageDialog(dialog, result.errorMessage(), "Invalid view SQL",
+                                    JOptionPane.WARNING_MESSAGE);
+                            return;
+                        }
+                        previewModel.setResult(result);
+                        statusLabel.setText("Preview: " + result.rows().length + " row(s)");
+                    } catch (Exception e) {
+                        statusLabel.setText("Preview failed");
+                        JOptionPane.showMessageDialog(dialog, e.getMessage(), "Preview failed",
+                                JOptionPane.WARNING_MESSAGE);
+                    }
+                } finally {
+                    WaitCursor.pop();
                 }
             }
         }.execute();
@@ -794,6 +800,7 @@ public final class ViewBuilderDialog {
         cancelButton.setEnabled(false);
         statusLabel.setText("Validating…");
         String finalSql = sql;
+        WaitCursor.push();
         new SwingWorker<ViewValidator.PreviewResult, Void>() {
             @Override
             protected ViewValidator.PreviewResult doInBackground() {
@@ -802,48 +809,52 @@ public final class ViewBuilderDialog {
 
             @Override
             protected void done() {
-                if (disposed) {
-                    return;
-                }
                 try {
-                    ViewValidator.PreviewResult preview = get();
-                    if (!preview.valid()) {
+                    if (disposed) {
+                        return;
+                    }
+                    try {
+                        ViewValidator.PreviewResult preview = get();
+                        if (!preview.valid()) {
+                            saveButton.setEnabled(true);
+                            previewButton.setEnabled(true);
+                            cancelButton.setEnabled(true);
+                            statusLabel.setText("Validation failed");
+                            JOptionPane.showMessageDialog(dialog, preview.errorMessage(), "Invalid view SQL",
+                                    JOptionPane.WARNING_MESSAGE);
+                            return;
+                        }
+                        previewModel.setResult(preview);
+                        ViewService.SaveResult saved = original == null
+                                ? ViewService.createView(context.workspace(), candidate)
+                                : ViewService.updateView(context.workspace(), candidate, null);
+                        context.status("View \"" + name + "\" saved");
+                        if (context.window() != null) {
+                            context.window().refreshExplorer();
+                        }
+                        if (saved.reconciliation() != null && saved.reconciliation().changed()) {
+                            String warning = saved.reconciliation().warningMessage();
+                            if (!warning.isBlank()) {
+                                JOptionPane.showMessageDialog(dialog, warning, "View metadata updated",
+                                        JOptionPane.WARNING_MESSAGE);
+                            }
+                        }
+                        dialog.dispose();
+                        if (onSaved != null) {
+                            onSaved.run();
+                        }
+                    } catch (Exception e) {
                         saveButton.setEnabled(true);
                         previewButton.setEnabled(true);
                         cancelButton.setEnabled(true);
-                        statusLabel.setText("Validation failed");
-                        JOptionPane.showMessageDialog(dialog, preview.errorMessage(), "Invalid view SQL",
+                        statusLabel.setText("Save failed");
+                        String message = e.getCause() instanceof RuntimeException re
+                                ? ViewService.messageOf(re) : (e.getMessage() == null ? e.toString() : e.getMessage());
+                        JOptionPane.showMessageDialog(dialog, message, "Could not save view",
                                 JOptionPane.WARNING_MESSAGE);
-                        return;
                     }
-                    previewModel.setResult(preview);
-                    ViewService.SaveResult saved = original == null
-                            ? ViewService.createView(context.workspace(), candidate)
-                            : ViewService.updateView(context.workspace(), candidate, null);
-                    context.status("View \"" + name + "\" saved");
-                    if (context.window() != null) {
-                        context.window().refreshExplorer();
-                    }
-                    if (saved.reconciliation() != null && saved.reconciliation().changed()) {
-                        String warning = saved.reconciliation().warningMessage();
-                        if (!warning.isBlank()) {
-                            JOptionPane.showMessageDialog(dialog, warning, "View metadata updated",
-                                    JOptionPane.WARNING_MESSAGE);
-                        }
-                    }
-                    dialog.dispose();
-                    if (onSaved != null) {
-                        onSaved.run();
-                    }
-                } catch (Exception e) {
-                    saveButton.setEnabled(true);
-                    previewButton.setEnabled(true);
-                    cancelButton.setEnabled(true);
-                    statusLabel.setText("Save failed");
-                    String message = e.getCause() instanceof RuntimeException re
-                            ? ViewService.messageOf(re) : (e.getMessage() == null ? e.toString() : e.getMessage());
-                    JOptionPane.showMessageDialog(dialog, message, "Could not save view",
-                            JOptionPane.WARNING_MESSAGE);
+                } finally {
+                    WaitCursor.pop();
                 }
             }
         }.execute();
