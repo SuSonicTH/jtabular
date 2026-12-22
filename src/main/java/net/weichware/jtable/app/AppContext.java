@@ -379,6 +379,110 @@ public final class AppContext {
         }
     }
 
+    /** Notifies open pivot tabs that source rows may have changed (inline edits, row add/delete). */
+    public void dataChanged() {
+        MainWindow current = window;
+        if (current == null) {
+            return;
+        }
+        if (SwingUtilities.isEventDispatchThread()) {
+            current.refreshPivotTabs();
+        } else {
+            SwingUtilities.invokeLater(current::refreshPivotTabs);
+        }
+    }
+
+    /** Opens a new unsaved pivot tab for the given base table/view source (background metadata load). */
+    public void openNewPivot(TableRef table, String sourceView) {
+        if (lifecycleBusy.get()) {
+            return;
+        }
+        MainWindow current = window;
+        if (current != null && current.focusNewPivotTab(table, sourceView)) {
+            return;
+        }
+        Workspace ws = workspace;
+        try {
+            ws.submitFetch(() -> {
+                try {
+                    net.weichware.jtable.pivot.ResolvedSource source =
+                            net.weichware.jtable.pivot.ResolvedSource.resolve(ws, table, sourceView);
+                    SwingUtilities.invokeLater(() -> {
+                        if (ws != workspace) {
+                            return;
+                        }
+                        MainWindow w = window;
+                        if (w != null) {
+                            w.showPivotTab(source, null);
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (ws == workspace) {
+                            showNonModalError("Could not start pivot",
+                                    "Could not start pivot on " + table.displayName() + ": " + messageOf(e));
+                        }
+                    });
+                }
+                return null;
+            });
+        } catch (RuntimeException e) {
+            showNonModalError("Could not start pivot", messageOf(e));
+        }
+    }
+
+    /** Opens a saved pivot tab, focusing an existing open tab for the same definition. */
+    public void openPivot(TableRef table, String pivotName) {
+        if (lifecycleBusy.get()) {
+            return;
+        }
+        MainWindow current = window;
+        if (current != null && current.focusPivotTab(table, pivotName)) {
+            return;
+        }
+        Workspace ws = workspace;
+        try {
+            ws.submitFetch(() -> {
+                try {
+                    net.weichware.jtable.pivot.PivotDefinition definition = ws.withConnection(c ->
+                            net.weichware.jtable.pivot.PivotRepository.find(c, table, pivotName));
+                    if (definition == null) {
+                        SwingUtilities.invokeLater(() -> {
+                            if (ws == workspace) {
+                                showNonModalError("Pivot not found",
+                                        "Pivot \"" + pivotName + "\" no longer exists for " + table.displayName());
+                            }
+                        });
+                        return null;
+                    }
+                    net.weichware.jtable.pivot.ResolvedSource source =
+                            net.weichware.jtable.pivot.ResolvedSource.resolve(ws, table,
+                                    definition.sourceView());
+                    SwingUtilities.invokeLater(() -> {
+                        if (ws != workspace) {
+                            return;
+                        }
+                        MainWindow w = window;
+                        if (w != null) {
+                            w.showPivotTab(source, definition);
+                        }
+                    });
+                } catch (RuntimeException e) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (ws == workspace) {
+                            showNonModalError("Could not open pivot",
+                                    "Could not open pivot \"" + pivotName + "\" on " + table.displayName()
+                                            + ": " + messageOf(e));
+                        }
+                    });
+                }
+                return null;
+            });
+        } catch (RuntimeException e) {
+            showNonModalError("Could not open pivot", messageOf(e));
+        }
+    }
+
     public void tableStateChanged(TableTab tab, boolean loading, int rowCount, String error) {
         MainWindow current = window;
         if (current == null) {

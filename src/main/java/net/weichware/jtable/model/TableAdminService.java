@@ -153,9 +153,26 @@ public final class TableAdminService {
                     false, e);
         }
         List<String> removedViews = views.stream().map(ViewRow::name).toList();
+        List<String> removedPivots = new ArrayList<>();
+        try (PreparedStatement ps = connection.prepareStatement(
+                "SELECT pivot_name FROM _jtabular_pivot_ WHERE schema_name = ? AND table_name = ? "
+                        + "ORDER BY pivot_name")) {
+            ps.setString(1, table.schema());
+            ps.setString(2, table.name());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    removedPivots.add(rs.getString(1));
+                }
+            }
+        } catch (SQLException ignored) {
+            // Older workspaces may not have the pivot table yet.
+        }
         List<String> warnings = new ArrayList<>();
         for (String view : removedViews) {
             warnings.add("Removed view \"" + view + "\" belonging to deleted table " + table.displayName());
+        }
+        for (String pivot : removedPivots) {
+            warnings.add("Removed pivot \"" + pivot + "\" belonging to deleted table " + table.displayName());
         }
         String tableOwner = table.schema() + "." + table.name();
         boolean autoCommit = connection.getAutoCommit();
@@ -166,6 +183,14 @@ public final class TableAdminService {
                 ps.setString(1, table.schema());
                 ps.setString(2, table.name());
                 ps.executeUpdate();
+            }
+            try (PreparedStatement ps = connection.prepareStatement(
+                    "DELETE FROM _jtabular_pivot_ WHERE schema_name = ? AND table_name = ?")) {
+                ps.setString(1, table.schema());
+                ps.setString(2, table.name());
+                ps.executeUpdate();
+            } catch (SQLException ignored) {
+                // Older workspaces may not have the pivot table yet.
             }
             List<SettingRow> settings = new ArrayList<>();
             try (Statement st = connection.createStatement();
@@ -180,7 +205,8 @@ public final class TableAdminService {
             int removedSettings = 0;
             for (SettingRow row : settings) {
                 boolean remove = false;
-                if ("TABLE".equals(row.scope()) || "VIEW".equals(row.scope())) {
+                if ("TABLE".equals(row.scope()) || "VIEW".equals(row.scope())
+                        || "PIVOT".equals(row.scope())) {
                     remove = row.owner().equals(tableOwner) || row.owner().startsWith(tableOwner + "#");
                 } else if ("COLUMN".equals(row.scope())) {
                     remove = row.owner().startsWith(tableOwner + ":")
@@ -225,7 +251,8 @@ public final class TableAdminService {
             int removedRules = 0;
             for (StyleRow row : styles) {
                 boolean belongs = ("TABLE".equals(row.scope()) && row.owner().equals(tableOwner))
-                        || ("VIEW".equals(row.scope()) && row.owner().startsWith(tableOwner + "#"));
+                        || (("VIEW".equals(row.scope()) || "PIVOT".equals(row.scope()))
+                        && row.owner().startsWith(tableOwner + "#"));
                 if (belongs) {
                     removedRules++;
                 } else {

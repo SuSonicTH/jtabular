@@ -19,6 +19,7 @@ public final class StyleRuleValidator {
 
     public static final String SCOPE_TABLE = "TABLE";
     public static final String SCOPE_VIEW = "VIEW";
+    public static final String SCOPE_PIVOT = "PIVOT";
     public static final String SCOPE_DEFAULT = "DEFAULT";
     public static final String DEFAULT_OWNER_ID = "DEFAULT";
 

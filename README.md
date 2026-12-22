@@ -79,6 +79,7 @@ The config directory holds `settings.db` and `logs/jtabular.log` (rolling 10 MB 
 | Sort header | Click header (Shift-click for multi-sort priority) |
 | Column filter | Click funnel icon in the rightmost 22 px of a header |
 | Manage views | Table → Manage Views… (or toolbar Views… on a table tab) |
+| New / manage pivots | Pivot menu or toolbar Pivot… on a table/view tab |
 | View picker | Toolbar View combo: Table or any saved view for that table |
 
 ## How-to guides
@@ -86,6 +87,7 @@ The config directory holds `settings.db` and `logs/jtabular.log` (rolling 10 MB 
 - [`docs/projects-and-grid.md`](docs/projects-and-grid.md) — create and open projects, edit rows, sort/filter, save, and configure display settings.
 - [`docs/import-and-export.md`](docs/import-and-export.md) — import CSV/TSV, JSON/NDJSON, XLSX and SQL scripts, and export grid data.
 - [`docs/views-and-styles.md`](docs/views-and-styles.md) — create SQL or visual-builder views, set default views, and add conditional styles.
+- [`docs/pivot-tables.md`](docs/pivot-tables.md) — create saved pivots, configure fields, filters, aggregations, totals, drill-down, display settings and export.
 - [`docs/sql-console.md`](docs/sql-console.md) — run SQL statements, work with result tabs, and recover from destructive SQL.
 - [`docs/foreign-databases.md`](docs/foreign-databases.md) — manage drivers and connections, store credentials, and import remote tables.
 - [`docs/table-management.md`](docs/table-management.md) — modify, rename, and delete tables, and create or drop indexes.

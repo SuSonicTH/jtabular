@@ -1241,6 +1241,15 @@ public final class TableAlterService {
                     ps.setString(3, plan.oldRef().name());
                     ps.executeUpdate();
                 }
+                try (PreparedStatement ps = connection.prepareStatement(
+                        "UPDATE _jtabular_pivot_ SET table_name = ? WHERE schema_name = ? AND table_name = ?")) {
+                    ps.setString(1, plan.newRef().name());
+                    ps.setString(2, schema);
+                    ps.setString(3, plan.oldRef().name());
+                    ps.executeUpdate();
+                } catch (SQLException ignored) {
+                    // Older workspaces may not have the pivot table yet.
+                }
             }
             List<SettingRow> settings = new ArrayList<>();
             try (Statement st = connection.createStatement();
@@ -1275,7 +1284,8 @@ public final class TableAlterService {
                             owner = prefix + ":" + newCol;
                         }
                     }
-                } else if (("TABLE".equals(row.scope()) || "VIEW".equals(row.scope()))) {
+                } else if (("TABLE".equals(row.scope()) || "VIEW".equals(row.scope())
+                        || "PIVOT".equals(row.scope()))) {
                     if (owner.equals(oldTable)) {
                         owner = newTable;
                     } else if (owner.startsWith(oldTable + "#")) {
@@ -1327,7 +1337,8 @@ public final class TableAlterService {
             int removedRules = 0;
             for (StyleRow row : styles) {
                 String owner = row.owner();
-                if (!("TABLE".equals(row.scope()) || "VIEW".equals(row.scope()))) {
+                if (!("TABLE".equals(row.scope()) || "VIEW".equals(row.scope())
+                        || "PIVOT".equals(row.scope()))) {
                     newStyles.add(row);
                     continue;
                 }

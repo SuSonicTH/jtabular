@@ -121,6 +121,7 @@ public final class TableTab {
     private final JButton clearSortButton = new JButton("Clear Sort");
     private final JButton displaySettingsButton = new JButton("Display settings…");
     private final JButton viewsButton = new JButton("Views…");
+    private final JButton pivotButton = new JButton("Pivot…");
     private final JButton saveAsViewButton = new JButton("Save as View…");
     private final JLabel infoLabel = new JLabel(" ");
     private final JLabel readOnlyLabel = new JLabel("Read-only");
@@ -306,6 +307,7 @@ public final class TableTab {
             viewPicker.setMaximumRowCount(16);
             left.add(viewPicker);
             left.add(viewsButton);
+            left.add(pivotButton);
         }
         left.add(addButton);
         left.add(deleteButton);
@@ -338,6 +340,12 @@ public final class TableTab {
         viewsButton.addActionListener(e -> {
             if (!disposed && !context.isLifecycleBusy()) {
                 ViewManagerDialog.show(panel, context, TableTab.this);
+            }
+        });
+        pivotButton.setToolTipText("Create or open a pivot on this table/view");
+        pivotButton.addActionListener(e -> {
+            if (!disposed && !context.isLifecycleBusy()) {
+                showPivotMenu();
             }
         });
         saveAsViewButton.addActionListener(e -> {
@@ -2626,6 +2634,7 @@ public final class TableTab {
                 return;
             }
             context.workspaceStateChanged();
+            context.dataChanged();
             if (!scrollToTopOnRefresh) {
                 captureScrollRow();
             }
@@ -2640,6 +2649,9 @@ public final class TableTab {
                 return;
             }
             context.workspaceStateChanged();
+            if (updated || rowMissing) {
+                context.dataChanged();
+            }
             if (updated && !rowMissing && rowVisible && !editAffectsSortOrder(columnName)) {
                 model.applyCommittedEdit(identity, columnName, value);
                 updateToolbar();
@@ -2668,6 +2680,45 @@ public final class TableTab {
         return false;
     }
 
+    private void showPivotMenu() {
+        JPopupMenu popup = new JPopupMenu();
+        TableRef currentRef = ref();
+        String sourceView = currentView == null ? null : currentView.name();
+        JMenuItem newItem = new JMenuItem("New Pivot…");
+        newItem.addActionListener(e -> context.openNewPivot(currentRef, sourceView));
+        popup.add(newItem);
+        JMenuItem manageItem = new JMenuItem("Manage Pivots…");
+        manageItem.addActionListener(e -> net.weichware.jtable.pivot.PivotManagerDialog.show(panel, context,
+                currentRef, sourceView));
+        popup.add(manageItem);
+        popup.addSeparator();
+        try {
+            java.util.List<net.weichware.jtable.pivot.PivotDefinition> pivots =
+                    net.weichware.jtable.pivot.PivotService.list(workspace, currentRef);
+            boolean any = false;
+            for (net.weichware.jtable.pivot.PivotDefinition pivot : pivots) {
+                if (!java.util.Objects.equals(pivot.sourceView(), sourceView)) {
+                    continue;
+                }
+                any = true;
+                JMenuItem item = new JMenuItem(pivot.name());
+                item.addActionListener(e -> context.openPivot(currentRef, pivot.name()));
+                popup.add(item);
+            }
+            if (!any) {
+                JMenuItem empty = new JMenuItem(sourceView == null ? "No saved pivots for this table"
+                        : "No saved pivots for this view");
+                empty.setEnabled(false);
+                popup.add(empty);
+            }
+        } catch (RuntimeException ex) {
+            JMenuItem error = new JMenuItem("Could not list pivots: " + ex.getMessage());
+            error.setEnabled(false);
+            popup.add(error);
+        }
+        popup.show(pivotButton, 0, pivotButton.getHeight());
+    }
+
     private void updateToolbar() {
         if (disposed) {
             return;
@@ -2692,8 +2743,11 @@ public final class TableTab {
             viewLabel.setVisible(baseTab);
             viewPicker.setVisible(baseTab);
             viewsButton.setVisible(baseTab);
+            pivotButton.setVisible(baseTab);
             viewPicker.setEnabled(baseTab && !context.isLifecycleBusy());
             viewsButton.setEnabled(baseTab && !context.isLifecycleBusy() && !broken);
+            pivotButton.setEnabled(baseTab && !context.isLifecycleBusy() && !broken && !viewBroken
+                    && !viewLoading);
         }
         StringBuilder info = new StringBuilder();
         if (resultSource != null) {

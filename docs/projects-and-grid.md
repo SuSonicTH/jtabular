@@ -65,3 +65,5 @@ the project metadata after a short delay and mark the project as modified.
   rules.
 - Use **Copy global defaults into this file** in Settings to apply the Global defaults tab values
   to the current project.
+
+See [pivot tables](pivot-tables.md) for summarizing table data into saved pivots.

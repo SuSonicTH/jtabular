@@ -81,3 +81,5 @@ warning, and new output labels are added at the end of the current order.
 Default style rules for new files and the current file are edited from **File → Settings…** using
 **Default style rules…**. A table or view with its own non-empty rule list replaces the default
 rules rather than combining with them.
+
+Saved views can also be used as inputs to [pivot tables](pivot-tables.md).

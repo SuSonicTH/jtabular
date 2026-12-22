@@ -29,6 +29,7 @@ import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 
 /**
@@ -65,6 +66,7 @@ public final class StyleRuleEditorPanel extends JPanel {
 
     private final List<Draft> drafts = new ArrayList<>();
     private final List<String> columnNames;
+    private final java.util.Map<String, String> columnLabels;
     private final boolean freeColumnText;
     private final Function<List<StyleRule>, List<String>> validator;
     private final String ownerScope;
@@ -93,14 +95,33 @@ public final class StyleRuleEditorPanel extends JPanel {
                                 boolean freeColumnText,
                                 Function<List<StyleRule>, List<String>> validator,
                                 String ownerScope, String ownerId) {
+        this(initialRules, columnNames, freeColumnText, validator, ownerScope, ownerId, Map.of());
+    }
+
+    public StyleRuleEditorPanel(List<StyleRule> initialRules, List<String> columnNames,
+                                boolean freeColumnText,
+                                Function<List<StyleRule>, List<String>> validator,
+                                String ownerScope, String ownerId,
+                                Map<String, String> columnLabels) {
         super(new BorderLayout(6, 6));
         this.columnNames = columnNames == null ? List.of() : List.copyOf(columnNames);
+        this.columnLabels = columnLabels == null ? Map.of() : Map.copyOf(columnLabels);
         this.freeColumnText = freeColumnText;
         this.validator = validator == null ? rules -> List.of() : validator;
         this.ownerScope = ownerScope;
         this.ownerId = ownerId;
         for (String name : this.columnNames) {
             columnCombo.addItem(name);
+        }
+        if (!this.columnLabels.isEmpty()) {
+            columnCombo.setRenderer(new DefaultListCellRenderer() {
+                @Override
+                public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                              boolean isSelected, boolean cellHasFocus) {
+                    return super.getListCellRendererComponent(list,
+                            labelFor(value == null ? null : value.toString()), index, isSelected, cellHasFocus);
+                }
+            });
         }
         if (initialRules != null) {
             for (StyleRule rule : initialRules) {
@@ -489,6 +510,13 @@ public final class StyleRuleEditorPanel extends JPanel {
         return validator.apply(getRules());
     }
 
+    private String labelFor(String columnName) {
+        if (columnName == null) {
+            return "";
+        }
+        return columnLabels.getOrDefault(columnName, columnName);
+    }
+
     private final class RuleTableModel extends AbstractTableModel {
         private final String[] headers = {"#", "Column", "Operator", "Value 1", "Value 2",
                 "Foreground", "Background", "Bold", "Italic"};
@@ -513,7 +541,7 @@ public final class StyleRuleEditorPanel extends JPanel {
             Draft draft = drafts.get(rowIndex);
             return switch (columnIndex) {
                 case 0 -> rowIndex + 1;
-                case 1 -> draft.column;
+                case 1 -> labelFor(draft.column);
                 case 2 -> draft.operator;
                 case 3 -> draft.literal1;
                 case 4 -> draft.literal2;

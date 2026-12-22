@@ -96,6 +96,7 @@ public final class ViewManagerDialog {
             reload[0].run();
             tab.refreshViewsAfterMetadataChange();
             if (context.window() != null) {
+                context.window().refreshPivotTabsForTable(table);
                 context.window().refreshExplorer();
             }
         };

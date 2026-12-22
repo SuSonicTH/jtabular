@@ -830,6 +830,7 @@ public final class ViewBuilderDialog {
                                 : ViewService.updateView(context.workspace(), candidate, null);
                         context.status("View \"" + name + "\" saved");
                         if (context.window() != null) {
+                            context.window().refreshPivotTabsForTable(candidate.table());
                             context.window().refreshExplorer();
                         }
                         if (saved.reconciliation() != null && saved.reconciliation().changed()) {

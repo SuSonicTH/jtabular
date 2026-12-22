@@ -27,6 +27,7 @@ public final class FileSettings {
     public static final String SCOPE_COLUMN = "COLUMN";
     public static final String SCOPE_TABLE = "TABLE";
     public static final String SCOPE_VIEW = "VIEW";
+    public static final String SCOPE_PIVOT = "PIVOT";
 
     public static final String KEY_LABEL = "display.label";
     public static final String KEY_VISIBLE = "display.visible";
@@ -54,6 +55,28 @@ public final class FileSettings {
     /** Column-level metadata owner for a view output label/name. */
     public static String viewColumnOwner(TableRef ref, String viewName, String columnName) {
         return viewOwner(ref, viewName) + ":" + columnName;
+    }
+
+    /**
+     * Pivot-level metadata owner: table identity plus an unambiguous encoded pivot name.
+     * Encoding is terminated by '|' so no pivot owner can be a prefix of another pivot's
+     * column owner (names containing ':' or being prefixes of sibling names stay isolated).
+     */
+    public static String pivotOwner(TableRef ref, String pivotName) {
+        String encoded = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString((pivotName == null ? "" : pivotName)
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return tableOwner(ref) + "#" + pivotOwnerPrefix(encoded) + "|";
+    }
+
+    /** Column-level metadata owner for a generated pivot column key. */
+    public static String pivotColumnOwner(TableRef ref, String pivotName, String columnKey) {
+        return pivotOwner(ref, pivotName) + ":" + columnKey;
+    }
+
+    /** Prefix that separates pivot names from column keys while avoiding collisions. */
+    public static String pivotOwnerPrefix(String encodedPivotName) {
+        return "!pivot:" + encodedPivotName;
     }
 
     public static Map<String, String> snapshot(Connection connection) throws SQLException {
@@ -147,6 +170,44 @@ public final class FileSettings {
                                                            String viewName, TableMeta meta) throws SQLException {
         String owner = viewOwner(ref, viewName);
         return loadLayout(connection, SCOPE_VIEW, owner, owner + ":", meta);
+    }
+
+    /** Resolves effective column display settings for a saved pivot's generated columns. */
+    public static ColumnDisplayLayout loadPivotColumnLayout(Connection connection, TableRef ref,
+                                                            String pivotName, TableMeta meta)
+            throws SQLException {
+        String owner = pivotOwner(ref, pivotName);
+        // Pivot columns intentionally inherit only explicit pivot overrides, not file-level
+        // format/label defaults (measure formats come from the pivot value definitions).
+        Map<String, String> fileSettings = Map.of();
+        Map<String, String> scopeSettings = loadScopeSettings(connection, SCOPE_PIVOT, owner);
+        Map<String, Map<String, String>> columnSettings = loadColumnSettings(connection, owner + ":");
+        int defaultWidth = parseWidth(MetadataSchema.readFileSettings(connection)
+                .get(DisplayDefaults.KEY_DEFAULT_WIDTH));
+        if (defaultWidth < ColumnDisplay.MIN_WIDTH || defaultWidth > ColumnDisplay.MAX_WIDTH) {
+            defaultWidth = ColumnDisplay.DEFAULT_WIDTH;
+        }
+        List<ColumnDisplay> displays = new ArrayList<>();
+        for (int i = 0; i < meta.columns().size(); i++) {
+            ColumnMeta column = meta.columns().get(i);
+            Map<String, String> perColumn = columnSettings.getOrDefault(column.name(), Map.of());
+            String label = firstNonBlank(resolve(perColumn, scopeSettings, fileSettings, KEY_LABEL), column.name());
+            boolean visible = parseBoolean(resolve(perColumn, scopeSettings, fileSettings, KEY_VISIBLE), true);
+            int order = parseInt(resolve(perColumn, scopeSettings, fileSettings, KEY_ORDER), i);
+            if (order < 0) {
+                order = i;
+            }
+            int width = parseInt(resolve(perColumn, scopeSettings, fileSettings, KEY_WIDTH), defaultWidth);
+            if (width < ColumnDisplay.MIN_WIDTH || width > ColumnDisplay.MAX_WIDTH) {
+                width = defaultWidth;
+            }
+            ColumnDisplay.Alignment alignment = ColumnDisplay.Alignment.parse(
+                    resolve(perColumn, scopeSettings, fileSettings, KEY_ALIGNMENT));
+            String format = resolve(perColumn, scopeSettings, fileSettings, KEY_FORMAT);
+            displays.add(new ColumnDisplay(column.name(), label, visible, order, width, alignment,
+                    format == null ? "" : format));
+        }
+        return new ColumnDisplayLayout(meta, displays);
     }
 
     private static ColumnDisplayLayout loadLayout(Connection connection, String scope, String scopeOwner,

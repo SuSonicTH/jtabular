@@ -48,6 +48,10 @@ public final class MetadataSchema {
             + "column_name VARCHAR NOT NULL, operator VARCHAR NOT NULL, literal1 VARCHAR, literal2 VARCHAR, "
             + "fg_argb INTEGER, bg_argb INTEGER, bold BOOLEAN, italic BOOLEAN, "
             + "PRIMARY KEY (owner_scope, owner_id, ordinal))";
+    public static final String CREATE_PIVOT = "CREATE TABLE IF NOT EXISTS _jtabular_pivot_ ("
+            + "schema_name VARCHAR NOT NULL, table_name VARCHAR NOT NULL, pivot_name VARCHAR NOT NULL, "
+            + "source_view VARCHAR, spec_json VARCHAR NOT NULL, "
+            + "PRIMARY KEY (schema_name, table_name, pivot_name))";
 
     public record InitResult(boolean newlyInitialized, boolean migrated, int formatVersion) {
     }
@@ -62,6 +66,7 @@ public final class MetadataSchema {
             st.executeUpdate(CREATE_SETTING);
             st.executeUpdate(CREATE_VIEW);
             st.executeUpdate(CREATE_STYLE_RULE);
+            st.executeUpdate(CREATE_PIVOT);
         }
     }
 
@@ -155,9 +160,9 @@ public final class MetadataSchema {
         try (PreparedStatement ps = connection.prepareStatement(
                 "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'PUBLIC' AND "
                         + "TABLE_NAME IN ('_JTABULAR_META_', '_JTABULAR_SETTING_', '_JTABULAR_VIEW_', "
-                        + "'_JTABULAR_STYLE_RULE_')")) {
+                        + "'_JTABULAR_STYLE_RULE_', '_JTABULAR_PIVOT_')")) {
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() && rs.getInt(1) == 4;
+                return rs.next() && rs.getInt(1) == 5;
             }
         }
     }

@@ -10,6 +10,11 @@ import net.weichware.jtable.grid.TableTab;
 import net.weichware.jtable.model.TableAlterService;
 import net.weichware.jtable.model.TableAdminService;
 import net.weichware.jtable.model.TableRef;
+import net.weichware.jtable.pivot.PivotDefinition;
+import net.weichware.jtable.pivot.PivotManagerDialog;
+import net.weichware.jtable.pivot.PivotService;
+import net.weichware.jtable.pivot.PivotTab;
+import net.weichware.jtable.pivot.ResolvedSource;
 import net.weichware.jtable.query.SqlConsolePanel;
 import net.weichware.jtable.query.SqlExecutionService;
 import net.weichware.jtable.storage.ProjectFiles;
@@ -46,6 +51,8 @@ import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
+import javax.swing.event.MenuEvent;
+import javax.swing.event.MenuListener;
 import javax.swing.JTree;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
@@ -59,6 +66,7 @@ import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -98,6 +106,8 @@ public final class MainWindow extends JFrame {
     private final JTabbedPane tabs = new JTabbedPane();
     private final List<TableTab> tableTabs = new ArrayList<>();
     private final List<TableTab> resultTabs = new ArrayList<>();
+    private final List<PivotTab> pivotTabs = new ArrayList<>();
+    private final Map<PivotTab, JLabel> pivotTitleLabels = new LinkedHashMap<>();
     private final Map<TableRef, TableTab> tabsByRef = new LinkedHashMap<>();
     private int resultTabCounter;
 
@@ -332,6 +342,24 @@ public final class MainWindow extends JFrame {
         }));
         tableMenu.add(manageViewsItem);
         menuBar.add(tableMenu);
+
+        JMenu pivotMenu = new JMenu("Pivot");
+        pivotMenu.setMnemonic(KeyEvent.VK_P);
+        pivotMenu.addMenuListener(new MenuListener() {
+            @Override
+            public void menuSelected(MenuEvent e) {
+                rebuildPivotMenu(pivotMenu);
+            }
+
+            @Override
+            public void menuDeselected(MenuEvent e) {
+            }
+
+            @Override
+            public void menuCanceled(MenuEvent e) {
+            }
+        });
+        menuBar.add(pivotMenu);
 
         JMenu viewMenu = new JMenu("View");
         viewMenu.setMnemonic(KeyEvent.VK_V);
@@ -643,6 +671,9 @@ public final class MainWindow extends JFrame {
             tab.table().getTableHeader().repaint();
             tab.table().repaint();
         }
+        for (PivotTab tab : pivotTabs) {
+            tab.component().repaint();
+        }
         repaint();
     }
 
@@ -682,6 +713,11 @@ public final class MainWindow extends JFrame {
         for (TableTab tab : allTabs()) {
             tab.dispose();
         }
+        for (PivotTab tab : pivotTabs) {
+            tab.dispose();
+        }
+        pivotTabs.clear();
+        pivotTitleLabels.clear();
         tableTabs.clear();
         resultTabs.clear();
         tabsByRef.clear();
@@ -746,6 +782,281 @@ public final class MainWindow extends JFrame {
         addTabComponent(tab, ref.displayName(), ref.displayName());
     }
 
+    // ---- pivot tabs ----
+
+    public void showPivotTab(ResolvedSource source, PivotDefinition definition) {
+        if (source == null) {
+            return;
+        }
+        if (definition != null) {
+            for (PivotTab existing : pivotTabs) {
+                if (existing.tableRef().equals(source.table())
+                        && definition.name().equals(existing.pivotName())) {
+                    int index = tabs.indexOfComponent(existing.component());
+                    if (index >= 0) {
+                        tabs.setSelectedIndex(index);
+                    }
+                    return;
+                }
+            }
+        }
+        PivotTab tab = new PivotTab(context, context.workspace(), source, definition);
+        pivotTabs.add(tab);
+        addPivotTabComponent(tab);
+    }
+
+    private void addPivotTabComponent(PivotTab tab) {
+        JPanel header = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        header.setOpaque(false);
+        JLabel label = new JLabel(tab.title());
+        JButton close = new JButton("×");
+        close.setToolTipText("Close pivot tab");
+        close.setFocusable(false);
+        close.setContentAreaFilled(false);
+        close.setBorderPainted(false);
+        close.setMargin(new java.awt.Insets(0, 2, 0, 2));
+        close.addActionListener(e -> closePivotTab(tab));
+        header.add(label);
+        header.add(close);
+        pivotTitleLabels.put(tab, label);
+        tabs.addTab(tab.title(), tab.component());
+        tabs.setTabComponentAt(tabs.getTabCount() - 1, header);
+        tabs.setToolTipTextAt(tabs.getTabCount() - 1, tab.tooltip());
+        tabs.setSelectedComponent(tab.component());
+        updateActiveStateLabel();
+        updateActions();
+        refreshExplorer();
+    }
+
+    public void closePivotTab(PivotTab tab) {
+        if (tab == null || context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        if (tab.pivotName() == null && tab.spec() != null
+                && (!tab.spec().values().isEmpty() || !tab.spec().rows().isEmpty()
+                || !tab.spec().columns().isEmpty())) {
+            int confirm = JOptionPane.showConfirmDialog(this,
+                    "Discard this unsaved pivot layout?", "Close Pivot",
+                    JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+            if (confirm != JOptionPane.YES_OPTION) {
+                return;
+            }
+        }
+        if (!tab.flushPendingSpecSync()) {
+            int confirm = JOptionPane.showConfirmDialog(this,
+                    "The latest pivot edit could not be applied and cannot be saved.\n"
+                            + "Close the pivot tab and discard that edit?",
+                    "Close Pivot", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+            if (confirm != JOptionPane.YES_OPTION) {
+                return;
+            }
+        }
+        closePivotTabInternal(tab);
+    }
+
+    /** Synchronously flushes all pending valid saved-pivot edits before Save/lifecycle actions. */
+    public boolean flushAllPendingPivotEdits() {
+        for (PivotTab tab : new ArrayList<>(pivotTabs)) {
+            if (!tab.isDisposed() && !tab.flushPendingSpecSync()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Synchronously flushes pending saved-pivot edits for pivots on one table. */
+    public boolean flushPivotEditsForTable(TableRef table) {
+        for (PivotTab tab : new ArrayList<>(pivotTabs)) {
+            if (!tab.isDisposed() && tab.tableRef().equals(table) && !tab.flushPendingSpecSync()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void closePivotTabInternal(PivotTab tab) {
+        int index = tabs.indexOfComponent(tab.component());
+        tab.dispose();
+        pivotTabs.remove(tab);
+        pivotTitleLabels.remove(tab);
+        if (index >= 0) {
+            tabs.removeTabAt(index);
+        }
+        updateActiveStateLabel();
+        updateActions();
+    }
+
+    public boolean focusPivotTab(TableRef table, String pivotName) {
+        if (table == null || pivotName == null) {
+            return false;
+        }
+        for (PivotTab tab : pivotTabs) {
+            if (tab.tableRef().equals(table) && pivotName.equals(tab.pivotName())) {
+                int index = tabs.indexOfComponent(tab.component());
+                if (index >= 0) {
+                    tabs.setSelectedIndex(index);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public boolean focusNewPivotTab(TableRef table, String sourceView) {
+        String normalized = sourceView == null || sourceView.isBlank() ? null : sourceView.trim();
+        for (PivotTab tab : pivotTabs) {
+            if (tab.pivotName() == null && tab.tableRef().equals(table)
+                    && java.util.Objects.equals(tab.source().viewName(), normalized)) {
+                int index = tabs.indexOfComponent(tab.component());
+                if (index >= 0) {
+                    tabs.setSelectedIndex(index);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Updates only the tab header text for a pivot whose source metadata changed. */
+    public void refreshPendingPivotTitle(PivotTab tab) {
+        JLabel label = pivotTitleLabels.get(tab);
+        if (label != null) {
+            label.setText(tab.title());
+        }
+        int index = tabs.indexOfComponent(tab.component());
+        if (index >= 0) {
+            tabs.setTitleAt(index, tab.title());
+            tabs.setToolTipTextAt(index, tab.tooltip());
+        }
+    }
+
+    public void pivotSaved(PivotTab tab) {
+        JLabel label = pivotTitleLabels.get(tab);
+        if (label != null) {
+            label.setText(tab.title());
+        }
+        int index = tabs.indexOfComponent(tab.component());
+        if (index >= 0) {
+            tabs.setTitleAt(index, tab.title());
+            tabs.setToolTipTextAt(index, tab.tooltip());
+        }
+        updateActiveStateLabel();
+        updateActions();
+        refreshExplorer();
+    }
+
+    public void pivotRenamed(TableRef table, String oldName, String newName) {
+        for (PivotTab tab : new ArrayList<>(pivotTabs)) {
+            if (tab.tableRef().equals(table) && oldName.equals(tab.pivotName())) {
+                tab.renamedTo(newName);
+                pivotSaved(tab);
+            }
+        }
+    }
+
+    public void pivotSourceChanged(TableRef table, String name) {
+        for (PivotTab tab : new ArrayList<>(pivotTabs)) {
+            if (tab.tableRef().equals(table) && name.equals(tab.pivotName())) {
+                closePivotTabInternal(tab);
+            }
+        }
+    }
+
+    public void pivotDeleted(TableRef table, String name) {
+        for (PivotTab tab : new ArrayList<>(pivotTabs)) {
+            if (tab.tableRef().equals(table) && name.equals(tab.pivotName())) {
+                closePivotTabInternal(tab);
+            }
+        }
+    }
+
+    public void refreshPivotTabs() {
+        for (PivotTab tab : new ArrayList<>(pivotTabs)) {
+            if (!tab.isDisposed()) {
+                tab.refresh();
+            }
+        }
+    }
+
+    private PivotTab activePivotTab() {
+        int index = tabs.getSelectedIndex();
+        if (index < 0 || index >= tabs.getTabCount()) {
+            return null;
+        }
+        Component component = tabs.getComponentAt(index);
+        for (PivotTab tab : pivotTabs) {
+            if (tab.component() == component) {
+                return tab;
+            }
+        }
+        return null;
+    }
+
+    private void rebuildPivotMenu(JMenu menu) {
+        menu.removeAll();
+        boolean blocked = context.isLifecycleBusy() || pendingWaiterActive;
+        TableRef table = null;
+        String viewName = null;
+        TableTab tableTab = activeTab();
+        PivotTab pivotTab = activePivotTab();
+        if (tableTab != null && !tableTab.isResultTab()) {
+            table = tableTab.ref();
+            viewName = tableTab.currentView() == null ? null : tableTab.currentView().name();
+        } else if (pivotTab != null) {
+            table = pivotTab.tableRef();
+            viewName = pivotTab.source().viewName();
+        }
+        final TableRef contextTable = table;
+        final String contextView = viewName;
+        JMenuItem newItem = new JMenuItem("New Pivot…");
+        newItem.setEnabled(!blocked && contextTable != null);
+        newItem.addActionListener(e -> context.openNewPivot(contextTable, contextView));
+        menu.add(newItem);
+        JMenuItem manageItem = new JMenuItem("Manage Pivots…");
+        manageItem.setEnabled(!blocked && contextTable != null);
+        manageItem.addActionListener(e -> PivotManagerDialog.show(this, context, contextTable, contextView));
+        menu.add(manageItem);
+        if (contextTable == null) {
+            JMenuItem hint = new JMenuItem("Open a table, view or pivot tab to manage pivots");
+            hint.setEnabled(false);
+            menu.add(hint);
+            return;
+        }
+        menu.addSeparator();
+        try {
+            java.util.List<PivotDefinition> pivots = PivotService.list(context.workspace(), contextTable);
+            boolean any = false;
+            for (PivotDefinition pivot : pivots) {
+                if (!java.util.Objects.equals(pivot.sourceView(), contextView)) {
+                    continue;
+                }
+                any = true;
+                JMenuItem item = new JMenuItem(pivot.name());
+                item.addActionListener(e -> context.openPivot(contextTable, pivot.name()));
+                menu.add(item);
+            }
+            if (!any) {
+                JMenuItem empty = new JMenuItem(contextView == null
+                        ? "No saved pivots for this table"
+                        : "No saved pivots for view \"" + contextView + "\"");
+                empty.setEnabled(false);
+                menu.add(empty);
+            }
+        } catch (RuntimeException e) {
+            JMenuItem error = new JMenuItem("Could not list pivots: " + e.getMessage());
+            error.setEnabled(false);
+            menu.add(error);
+        }
+    }
+
+    private void closePivotTabsForTable(TableRef table) {
+        for (PivotTab tab : new ArrayList<>(pivotTabs)) {
+            if (tab.tableRef().equals(table)) {
+                closePivotTabInternal(tab);
+            }
+        }
+    }
+
     public void selectViewForTable(TableRef ref, String viewName) {
         TableTab tab = tabsByRef.get(ref);
         if (tab != null) {
@@ -753,8 +1064,18 @@ public final class MainWindow extends JFrame {
         }
     }
 
+    /** Refreshes open pivot tabs whose source is the given table (including saved views). */
+    public void refreshPivotTabsForTable(TableRef ref) {
+        for (PivotTab tab : new ArrayList<>(pivotTabs)) {
+            if (!tab.isDisposed() && tab.tableRef().equals(ref)) {
+                tab.refresh();
+            }
+        }
+    }
+
     /** Refreshes an open base-table tab's view picker after a view was saved for that table. */
     public void refreshViewsForTable(TableRef ref) {
+        refreshPivotTabsForTable(ref);
         TableTab tab = tabsByRef.get(ref);
         if (tab == null) {
             return;
@@ -904,6 +1225,7 @@ public final class MainWindow extends JFrame {
                 tab.onWorkspaceSaved(formats, null);
             }
         }
+        refreshPivotTabs();
     }
 
     /** Reloads formats/layouts after the this-file display snapshot changed. */
@@ -916,6 +1238,9 @@ public final class MainWindow extends JFrame {
             if ((!tab.isResultTab() || !tab.model().controller().isClosed()) && !tab.isBroken()) {
                 tab.onWorkspaceSaved(formats, null);
             }
+        }
+        for (PivotTab pivot : new ArrayList<>(pivotTabs)) {
+            pivot.onWorkspaceSaved();
         }
         updateTitle();
         updateActions();
@@ -988,6 +1313,7 @@ public final class MainWindow extends JFrame {
         net.weichware.jtable.storage.Workspace ws = context.workspace();
         List<TableTab> tabsToReload = new ArrayList<>(tableTabs);
         if (tabsToReload.isEmpty()) {
+            refreshPivotTabs();
             updateActions();
             return;
         }
@@ -1036,6 +1362,7 @@ public final class MainWindow extends JFrame {
                     }
                     updateTitle();
                     updateActions();
+                    refreshPivotTabs();
                 });
                 return null;
             });
@@ -1257,7 +1584,8 @@ public final class MainWindow extends JFrame {
     private void updateActiveStateLabel() {
         TableTab tab = activeTab();
         if (tab == null) {
-            stateLabel.setText(" ");
+            PivotTab pivot = activePivotTab();
+            stateLabel.setText(pivot == null ? " " : (pivot.isLoading() ? "Loading pivot…" : "Pivot"));
             return;
         }
         TableState state = tableStates.get(tab);
@@ -1299,7 +1627,10 @@ public final class MainWindow extends JFrame {
             importXlsxItem.setEnabled(!blocked && !partialBlocking);
             importSqlItem.setEnabled(!blocked && !partialBlocking);
             importForeignItem.setEnabled(!blocked && !partialBlocking);
-            exportItem.setEnabled(!blocked && active != null && active.canExport());
+            PivotTab activePivot = activePivotTab();
+            exportItem.setEnabled(!blocked && ((active != null && active.canExport())
+                    || (activePivot != null && activePivot.result() != null
+                    && !activePivot.result().isEmpty())));
             resolveSqlImportItem.setEnabled(!blocked && partialBlocking);
             closeProjectItem.setEnabled(!blocked);
             exitItem.setEnabled(!blocked);
@@ -1346,6 +1677,9 @@ public final class MainWindow extends JFrame {
             if (!tab.isResultTab() || !tab.model().controller().isClosed()) {
                 tab.onWorkspaceSaved(formats, null);
             }
+        }
+        for (PivotTab pivot : new ArrayList<>(pivotTabs)) {
+            pivot.onWorkspaceSaved();
         }
         tableStates.clear();
         updateActiveStateLabel();
@@ -1505,6 +1839,13 @@ public final class MainWindow extends JFrame {
     }
 
     private void saveTo(Path target, Runnable onSuccess) {
+        if (!flushAllPendingPivotEdits()) {
+            setStatusMessage("Could not save: fix or discard the invalid pivot edit first");
+            showNonModalError("Could not save pivot edit",
+                    "The latest pivot edit failed validation/execution and was not saved.\n"
+                            + "Fix or discard it in the pivot tab, then save again.");
+            return;
+        }
         context.saveAsync(target, () -> {
             updateRecentMenu();
             if (onSuccess != null) {
@@ -1689,7 +2030,13 @@ public final class MainWindow extends JFrame {
             return;
         }
         runAfterPendingEdits(() -> {
-            if (!context.isLifecycleBusy()) {
+            if (context.isLifecycleBusy()) {
+                return;
+            }
+            PivotTab pivot = activePivotTab();
+            if (activeTab() == null && pivot != null) {
+                net.weichware.jtable.pivot.PivotExportDialog.show(this, context, pivot);
+            } else {
                 ExportDialog.show(this, context, activeTab());
             }
         });
@@ -1766,6 +2113,12 @@ public final class MainWindow extends JFrame {
         runAfterPendingEdits(() -> {
             TableTab active = activeTab();
             if (!context.isLifecycleBusy() && active != null && activeEditableBaseTable()) {
+                if (!flushPivotEditsForTable(active.ref())) {
+                    setStatusMessage("Could not modify table: fix or discard the invalid pivot edit first");
+                    showNonModalError("Could not modify table",
+                            "The latest pivot edit for this table failed validation/execution and was not saved.");
+                    return;
+                }
                 TableModificationDialog.show(this, context, active);
             }
         });
@@ -1790,6 +2143,12 @@ public final class MainWindow extends JFrame {
                 if (!newName.isBlank()) {
                     setStatusMessage("New table name must differ from \"" + ref.name() + "\"");
                 }
+                return;
+            }
+            if (!flushPivotEditsForTable(ref)) {
+                setStatusMessage("Could not rename table: fix or discard the invalid pivot edit first");
+                showNonModalError("Could not rename table",
+                        "The latest pivot edit for this table failed validation/execution and was not saved.");
                 return;
             }
             context.runSchemaTaskAsync("Renaming table…", ws ->
@@ -1865,6 +2224,7 @@ public final class MainWindow extends JFrame {
         boolean renamed = !result.oldRef().equals(result.newRef());
         if (renamed) {
             removeTabForRef(result.oldRef());
+            closePivotTabsForTable(result.oldRef());
         }
         reloadBaseTabsAfterSql();
         refreshExplorer();
@@ -1882,6 +2242,7 @@ public final class MainWindow extends JFrame {
     /** Closes a table tab after its table was deleted (called on the EDT). */
     public void onTableDeleted(TableRef ref) {
         removeTabForRef(ref);
+        closePivotTabsForTable(ref);
         reloadBaseTabsAfterSql();
         refreshExplorer();
         updateTitle();

@@ -6,6 +6,7 @@ import net.weichware.jtable.config.GlobalSettings;
 import net.weichware.jtable.config.SettingsStore;
 import net.weichware.jtable.model.SchemaIntrospector;
 import net.weichware.jtable.model.StyleRule;
+import net.weichware.jtable.model.StyleRuleValidator;
 import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.model.TableRef;
 import org.slf4j.Logger;
@@ -630,6 +631,57 @@ public final class Workspace implements AutoCloseable {
     public net.weichware.jtable.config.ColumnDisplayLayout loadViewColumnLayout(TableRef ref, String viewName,
                                                                                 TableMeta meta) {
         return withConnection(connection -> FileSettings.loadViewColumnLayout(connection, ref, viewName, meta));
+    }
+
+    /** Loads the effective column display layout for a saved pivot's generated columns. */
+    public net.weichware.jtable.config.ColumnDisplayLayout loadPivotColumnLayout(TableRef ref, String pivotName,
+                                                                                 TableMeta meta) {
+        return withConnection(connection -> FileSettings.loadPivotColumnLayout(connection, ref, pivotName, meta));
+    }
+
+    /** Writes pivot column display settings and PIVOT-scope style rules in one transaction. */
+    public void updatePivotColumnSettingsAndStyleRules(TableRef ref, String pivotName,
+                                                       Map<String, Map<String, String>> columnSettings,
+                                                       List<StyleRule> rules) {
+        Map<String, Map<String, String>> settings = columnSettings == null ? Map.of() : columnSettings;
+        List<StyleRule> normalized = net.weichware.jtable.model.StyleRuleValidator.normalize(
+                StyleRuleValidator.SCOPE_PIVOT, FileSettings.pivotOwner(ref, pivotName), rules);
+        withConnection(connection -> {
+            boolean autoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try {
+                for (Map.Entry<String, Map<String, String>> columnEntry : settings.entrySet()) {
+                    String owner = FileSettings.pivotColumnOwner(ref, pivotName, columnEntry.getKey());
+                    for (Map.Entry<String, String> setting : columnEntry.getValue().entrySet()) {
+                        if (setting.getValue() == null) {
+                            FileSettings.deleteSetting(connection, FileSettings.SCOPE_COLUMN, owner,
+                                    setting.getKey());
+                        } else {
+                            FileSettings.putSetting(connection, FileSettings.SCOPE_COLUMN, owner,
+                                    setting.getKey(), setting.getValue());
+                        }
+                    }
+                }
+                MetadataSchema.replaceRules(connection, StyleRuleValidator.SCOPE_PIVOT,
+                        FileSettings.pivotOwner(ref, pivotName), normalized);
+                connection.commit();
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    e.addSuppressed(rollbackFailure);
+                }
+                throw e;
+            } finally {
+                try {
+                    connection.setAutoCommit(autoCommit);
+                } catch (SQLException ignored) {
+                    // best effort
+                }
+            }
+            return null;
+        });
+        markDirty();
     }
 
     /**
