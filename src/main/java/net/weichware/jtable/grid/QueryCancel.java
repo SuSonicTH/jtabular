@@ -2,7 +2,9 @@ package net.weichware.jtable.grid;
 
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Cooperative cancellation handle for a running JDBC statement. H2 does not tolerate
@@ -12,12 +14,11 @@ import java.util.concurrent.CancellationException;
 public final class QueryCancel {
 
     private volatile boolean cancelled;
-    private volatile Statement activeStatement;
+    private final Set<Statement> activeStatements = ConcurrentHashMap.newKeySet();
 
     public void cancel() {
         cancelled = true;
-        Statement statement = activeStatement;
-        if (statement != null) {
+        for (Statement statement : activeStatements) {
             cancelStatement(statement);
         }
     }
@@ -27,16 +28,14 @@ public final class QueryCancel {
     }
 
     public void register(Statement statement) {
-        activeStatement = statement;
+        activeStatements.add(statement);
         if (cancelled) {
             cancelStatement(statement);
         }
     }
 
     public void clear(Statement statement) {
-        if (activeStatement == statement) {
-            activeStatement = null;
-        }
+        activeStatements.remove(statement);
     }
 
     @FunctionalInterface

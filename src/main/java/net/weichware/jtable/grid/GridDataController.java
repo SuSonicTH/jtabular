@@ -179,7 +179,7 @@ public final class GridDataController implements AutoCloseable {
     private Void prepare(long token, FilterSet filters, List<SortKey> sorts, QueryCancel cancel) {
         GridBackend.Materialization newMaterialization = null;
         try {
-            long count = backend.count(filters);
+            long count = backend.count(filters, cancel);
             if (cancel.isCancelled() || !isCurrent(token)) {
                 return null;
             }
@@ -334,6 +334,7 @@ public final class GridDataController implements AutoCloseable {
         MaterializationState capturedState;
         FilterSet capturedFilters;
         List<SortKey> capturedSorts;
+        QueryCancel capturedCancel;
         int capturedRowCount;
         synchronized (lock) {
             if (closed || !ready || loading || chunkIndex >= chunkCount(rowCount)) {
@@ -352,6 +353,7 @@ public final class GridDataController implements AutoCloseable {
             capturedState = materializationState;
             capturedFilters = filters;
             capturedSorts = sorts;
+            capturedCancel = refreshCancel;
             capturedRowCount = rowCount;
         }
         try {
@@ -380,7 +382,8 @@ public final class GridDataController implements AutoCloseable {
                         }
                         page = backend.fetchMaterialized(acquired.materialization, offset, limit);
                     } else {
-                        page = backend.fetchDirect(capturedFilters, capturedSorts, offset, limit);
+                        page = backend.fetchDirect(capturedFilters, capturedSorts, offset, limit,
+                                capturedRowCount, capturedCancel);
                     }
                 } catch (CancellationException e) {
                     failure = e;

@@ -398,6 +398,10 @@ class GridSqlTest {
             }
             QueryCancel cancelled = new QueryCancel();
             cancelled.cancel();
+            assertThatThrownBy(() -> GridDataService.count(ws, r, FilterSet.empty(), cancelled))
+                    .isInstanceOf(CancellationException.class);
+            assertThatThrownBy(() -> GridDataService.fetchDirectPage(ws, r, FilterSet.empty(), List.of(),
+                    0, 10, 600, cancelled)).isInstanceOf(CancellationException.class);
             try (Workspace.Session session = ws.openSession()) {
                 assertThatThrownBy(() -> GridDataService.materializeKeys(session, r, FilterSet.empty(),
                         List.of(new SortKey("CODE", SortDirection.DESC)), "jmat_cancelled", cancelled))

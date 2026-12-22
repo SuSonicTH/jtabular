@@ -18,11 +18,12 @@ public interface GridBackend {
 
     TableMeta meta();
 
-    long count(FilterSet filters);
+    long count(FilterSet filters, QueryCancel cancel);
 
     boolean shouldMaterialize(long postFilterCount, FilterSet filters, List<SortKey> sorts);
 
-    Object[][] fetchDirect(FilterSet filters, List<SortKey> sorts, long offset, int limit);
+    Object[][] fetchDirect(FilterSet filters, List<SortKey> sorts, long offset, int limit,
+                           long expectedRowCount, QueryCancel cancel);
 
     Materialization materialize(FilterSet filters, List<SortKey> sorts, QueryCancel cancel);
 

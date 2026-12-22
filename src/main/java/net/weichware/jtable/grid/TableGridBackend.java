@@ -25,8 +25,8 @@ public final class TableGridBackend implements GridBackend {
     }
 
     @Override
-    public long count(FilterSet filters) {
-        return GridDataService.count(workspace, meta, filters);
+    public long count(FilterSet filters, QueryCancel cancel) {
+        return GridDataService.count(workspace, meta, filters, cancel);
     }
 
     @Override
@@ -35,8 +35,10 @@ public final class TableGridBackend implements GridBackend {
     }
 
     @Override
-    public Object[][] fetchDirect(FilterSet filters, List<SortKey> sorts, long offset, int limit) {
-        return GridDataService.fetchDirectPage(workspace, meta, filters, sorts, offset, limit);
+    public Object[][] fetchDirect(FilterSet filters, List<SortKey> sorts, long offset, int limit,
+                                  long expectedRowCount, QueryCancel cancel) {
+        return GridDataService.fetchDirectPage(workspace, meta, filters, sorts, offset, limit,
+                expectedRowCount, cancel);
     }
 
     @Override

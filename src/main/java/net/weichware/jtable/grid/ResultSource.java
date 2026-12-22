@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 
 /**
  * Read-only SQL console result source backed by a session-local materialized temporary
@@ -103,39 +104,80 @@ public final class ResultSource implements AutoCloseable {
     }
 
     public long count(FilterSet filters) {
+        return count(filters, null);
+    }
+
+    public long count(FilterSet filters, QueryCancel cancel) {
+        QueryCancel effectiveCancel = cancel == null ? new QueryCancel() : cancel;
         return session.execute(connection -> {
+            if (effectiveCancel.isCancelled()) {
+                throw new CancellationException("Result count cancelled");
+            }
             QuerySql query = ResultQueryBuilder.countSql(this, filters);
             try (PreparedStatement ps = connection.prepareStatement(query.sql())) {
                 GridDataService.bind(ps, query.params());
-                try (ResultSet rs = ps.executeQuery()) {
-                    rs.next();
-                    return rs.getLong(1);
+                try {
+                    return effectiveCancel.run(ps, () -> {
+                        try (ResultSet rs = ps.executeQuery()) {
+                            rs.next();
+                            return rs.getLong(1);
+                        }
+                    });
+                } catch (SQLException e) {
+                    if (effectiveCancel.isCancelled()) {
+                        throw new CancellationException("Result count cancelled");
+                    }
+                    throw new StorageException("Could not count result rows: " + e.getMessage(), e);
                 }
             } catch (SQLException e) {
+                if (effectiveCancel.isCancelled()) {
+                    throw new CancellationException("Result count cancelled");
+                }
                 throw new StorageException("Could not count result rows: " + e.getMessage(), e);
             }
         });
     }
 
     public Object[][] fetchPage(FilterSet filters, List<SortKey> sorts, long offset, int limit) {
+        return fetchPage(filters, sorts, offset, limit, null);
+    }
+
+    public Object[][] fetchPage(FilterSet filters, List<SortKey> sorts, long offset, int limit,
+                                QueryCancel cancel) {
+        QueryCancel effectiveCancel = cancel == null ? new QueryCancel() : cancel;
         return session.execute(connection -> {
+            if (effectiveCancel.isCancelled()) {
+                throw new CancellationException("Result page query cancelled");
+            }
             QuerySql query = ResultQueryBuilder.pageSql(this, filters, sorts, offset, limit);
             int columnCount = meta.columns().size();
             try (PreparedStatement ps = connection.prepareStatement(query.sql())) {
                 GridDataService.bind(ps, query.params());
-                try (ResultSet rs = ps.executeQuery()) {
-                    List<Object[]> rows = new ArrayList<>(Math.min(limit, 256));
-                    List<ColumnMeta> columns = meta.columns();
-                    while (rows.size() < limit && rs.next()) {
-                        Object[] row = new Object[columnCount];
-                        for (int i = 0; i < columnCount; i++) {
-                            row[i] = readResultValue(rs, i + 1, columns.get(i));
+                try {
+                    return effectiveCancel.run(ps, () -> {
+                        try (ResultSet rs = ps.executeQuery()) {
+                            List<Object[]> rows = new ArrayList<>(Math.min(limit, 256));
+                            List<ColumnMeta> columns = meta.columns();
+                            while (rows.size() < limit && rs.next()) {
+                                Object[] row = new Object[columnCount];
+                                for (int i = 0; i < columnCount; i++) {
+                                    row[i] = readResultValue(rs, i + 1, columns.get(i));
+                                }
+                                rows.add(row);
+                            }
+                            return rows.toArray(new Object[0][]);
                         }
-                        rows.add(row);
+                    });
+                } catch (SQLException e) {
+                    if (effectiveCancel.isCancelled()) {
+                        throw new CancellationException("Result page query cancelled");
                     }
-                    return rows.toArray(new Object[0][]);
+                    throw new StorageException("Could not load result rows: " + e.getMessage(), e);
                 }
             } catch (SQLException e) {
+                if (effectiveCancel.isCancelled()) {
+                    throw new CancellationException("Result page query cancelled");
+                }
                 throw new StorageException("Could not load result rows: " + e.getMessage(), e);
             }
         });

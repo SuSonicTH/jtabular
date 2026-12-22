@@ -19,8 +19,8 @@ public final class ResultGridBackend implements GridBackend {
     }
 
     @Override
-    public long count(FilterSet filters) {
-        return source.count(filters);
+    public long count(FilterSet filters, QueryCancel cancel) {
+        return source.count(filters, cancel);
     }
 
     @Override
@@ -29,8 +29,9 @@ public final class ResultGridBackend implements GridBackend {
     }
 
     @Override
-    public Object[][] fetchDirect(FilterSet filters, List<SortKey> sorts, long offset, int limit) {
-        return source.fetchPage(filters, sorts, offset, limit);
+    public Object[][] fetchDirect(FilterSet filters, List<SortKey> sorts, long offset, int limit,
+                                  long expectedRowCount, QueryCancel cancel) {
+        return source.fetchPage(filters, sorts, offset, limit, cancel);
     }
 
     @Override

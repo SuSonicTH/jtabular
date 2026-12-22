@@ -107,10 +107,16 @@ public final class SqlQueryBuilder {
         return new QuerySql(sql.toString(), params);
     }
 
-    /** Index on the materialized position column so page fetches do not scan all keys. */
-    public static String createKeysIndexSql(String tempName) {
-        return "CREATE INDEX " + SqlIdentifiers.quote(tempName + "_pos") + " ON "
-                + SqlIdentifiers.quote(tempName) + " (" + SqlIdentifiers.quote(POS_COLUMN) + ")";
+    /**
+     * Makes the materialized position column a non-null primary key on the empty temporary
+     * table before inserting keys, avoiding a costly post-insert index build.
+     */
+    public static List<String> createKeysPrimaryKeySql(String tempName) {
+        String table = SqlIdentifiers.quote(tempName);
+        String pos = SqlIdentifiers.quote(POS_COLUMN);
+        return List.of(
+                "ALTER TABLE " + table + " ALTER COLUMN " + pos + " SET NOT NULL",
+                "ALTER TABLE " + table + " ADD PRIMARY KEY (" + pos + ")");
     }
 
     /** Materialized-path page fetch joined back to the base table by identity keys. */
