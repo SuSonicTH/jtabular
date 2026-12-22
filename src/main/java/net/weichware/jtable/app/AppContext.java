@@ -350,7 +350,7 @@ public final class AppContext {
         }
     }
 
-    /** Refreshes title dirty marker, properties and action enablement after data changes. */
+    /** Refreshes title dirty marker and action enablement after data changes. */
     public void workspaceStateChanged() {
         MainWindow current = window;
         if (current == null) {
@@ -358,7 +358,6 @@ public final class AppContext {
         }
         Runnable update = () -> {
             current.updateTitle();
-            current.updateProperties();
             current.updateActions();
         };
         if (SwingUtilities.isEventDispatchThread()) {
@@ -1099,7 +1098,6 @@ public final class AppContext {
                     if (current != null) {
                         current.refreshExplorer();
                         current.updateTitle();
-                        current.updateProperties();
                         current.updateActions();
                     }
                     String done = busyMessage == null ? "Done" : busyMessage;

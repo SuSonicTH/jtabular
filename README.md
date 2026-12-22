@@ -38,7 +38,7 @@ everything since the last successful Save while the original file remains untouc
   options, read-only preview of the first 100 rows, editable column names/types/date-time
   patterns, type inference over 1,000 rows, target-name validation, progress/cancel and
   all-or-nothing rollback that drops the created table on any error.
-- Explorer tree, tabbed table area with closable tabs, properties panel, status bar
+- Explorer tree, tabbed table area with closable tabs, status bar
   (messages/loading/row count/busy) and FlatLaf light/dark theme.
 - **SQL console dock** (View → SQL Console, toggle `Ctrl+Backquote` / `Cmd+Backquote`): monospace editor,
   Run / Run Selection (`Ctrl+Enter` / `Ctrl+Shift+Enter`), Cancel, Clear, history dropdown with
@@ -56,12 +56,12 @@ everything since the last successful Save while the original file remains untouc
 - **Settings dialog** (File → Settings…): separate "Global defaults (new files)" and
   "This file" scopes, explicit Copy global defaults into this file, pattern validation with
   sample formatting/parsing, null display, default column width/alignment, and Light/Dark theme.
-- **Column display settings** (Table → Column Display Settings… or the Properties panel button):
+- **Column display settings** (Table → Column Display Settings… or the grid toolbar button):
   label, visibility, order, width, alignment and format override for base tables, persisted in
   project metadata; interactive column resize/reorder is persisted after a short debounce and
   marks the project dirty.
 - **Grid copy & shortcuts**: Ctrl/Cmd+C copies selected cells as TSV (embedded tabs/newlines/
-  quotes are quoted), standard cell selection, properties panel edits.
+  quotes are quoted), standard cell selection.
 - **Views (M3)**: app-only saved views per base table (`_jtabular_view_`, not H2 objects) with
   SQL or builder mode, unique non-reserved names and at most one default view; explorer shows views
   nested under their table; table tab view picker ("Table" + views) selects the default view on open,

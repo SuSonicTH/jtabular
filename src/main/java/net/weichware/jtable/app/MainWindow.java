@@ -52,7 +52,6 @@ import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.WindowConstants;
-import javax.swing.event.TreeSelectionEvent;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeCellRenderer;
@@ -85,14 +84,13 @@ import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 
 /**
- * Main application window: menu bar, toolbar-backed table tabs, explorer/properties side
- * panels, status bar, lifecycle prompts and persisted UI state.
+ * Main application window: menu bar, toolbar-backed table tabs, explorer side panel,
+ * status bar, lifecycle prompts and persisted UI state.
  */
 public final class MainWindow extends JFrame {
 
     private static final String UI_THEME = "ui.theme";
     private static final String UI_LEFT = "ui.leftPanel";
-    private static final String UI_RIGHT = "ui.rightPanel";
     private static final String UI_SQL_DOCK = "ui.sqlDock";
     private static final String UI_BOUNDS = "ui.windowBounds";
 
@@ -104,7 +102,6 @@ public final class MainWindow extends JFrame {
     private int resultTabCounter;
 
     private final JPanel leftPanelContainer;
-    private final JPanel rightPanelContainer;
     private final JPanel statusBar;
     private final JLabel statusLabel = new JLabel("Ready");
     private final JLabel stateLabel = new JLabel(" ");
@@ -118,11 +115,8 @@ public final class MainWindow extends JFrame {
     private final JTree explorerTree = new JTree(treeModel);
     private final JLabel emptyHint = new JLabel("<html><center>No tables yet.<br>Use <b>Table → New Table…</b><br>"
             + "or <b>File → Import CSV/TSV…</b></center></html>");
-    private final JLabel propertiesLabel = new JLabel("No table open");
-    private final JButton displaySettingsButton = new JButton("Display settings…");
 
     private JCheckBoxMenuItem leftPanelItem;
-    private JCheckBoxMenuItem rightPanelItem;
     private JCheckBoxMenuItem darkThemeItem;
     private JMenuItem newProjectItem;
     private JMenuItem openItem;
@@ -173,7 +167,6 @@ public final class MainWindow extends JFrame {
         setJMenuBar(createMenuBar());
         setLayout(new BorderLayout());
         leftPanelContainer = createSidePanel("Explorer", createExplorerContent());
-        rightPanelContainer = createSidePanel("Properties", createPropertiesContent());
         add(createMainContent(), BorderLayout.CENTER);
         add(statusBar = createStatusBar(), BorderLayout.SOUTH);
         applyPanelVisibility();
@@ -187,7 +180,6 @@ public final class MainWindow extends JFrame {
         });
         tabs.addChangeListener(e -> {
             if (!updatingUi) {
-                updateProperties();
                 updateActiveStateLabel();
                 updateActions();
             }
@@ -195,7 +187,6 @@ public final class MainWindow extends JFrame {
         configLabel.setText("Config: " + context.config().configDir());
         refreshExplorer();
         updateTitle();
-        updateProperties();
         updateActions();
         updateRecentMenu();
         applyThemeBorders();
@@ -353,17 +344,7 @@ public final class MainWindow extends JFrame {
             context.saveUiState(UI_LEFT, Boolean.toString(leftPanelItem.isSelected()));
             revalidate();
         });
-        rightPanelItem = new JCheckBoxMenuItem("Right Panel", true);
-        rightPanelItem.addActionListener(e -> {
-            if (updatingUi) {
-                return;
-            }
-            rightPanelContainer.setVisible(rightPanelItem.isSelected());
-            context.saveUiState(UI_RIGHT, Boolean.toString(rightPanelItem.isSelected()));
-            revalidate();
-        });
         viewMenu.add(leftPanelItem);
-        viewMenu.add(rightPanelItem);
         sqlDockItem = new JCheckBoxMenuItem("SQL Console",
                 "true".equalsIgnoreCase(context.uiState(UI_SQL_DOCK, "false")));
         sqlDockItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_QUOTE, mask));
@@ -449,11 +430,9 @@ public final class MainWindow extends JFrame {
 
     private JPanel createCenter() {
         leftPanelContainer.setPreferredSize(new Dimension(220, 0));
-        rightPanelContainer.setPreferredSize(new Dimension(250, 0));
         JPanel center = new JPanel(new BorderLayout());
         center.add(leftPanelContainer, BorderLayout.WEST);
         center.add(tabs, BorderLayout.CENTER);
-        center.add(rightPanelContainer, BorderLayout.EAST);
         return center;
     }
 
@@ -524,7 +503,6 @@ public final class MainWindow extends JFrame {
                 maybeExplorerPopup(e);
             }
         });
-        explorerTree.addTreeSelectionListener((TreeSelectionEvent e) -> updateProperties());
         emptyHint.setHorizontalAlignment(JLabel.CENTER);
         emptyHint.setBorder(BorderFactory.createEmptyBorder(16, 8, 16, 8));
         emptyHint.setForeground(UIManager.getColor("Label.disabledForeground"));
@@ -573,21 +551,6 @@ public final class MainWindow extends JFrame {
         menu.show(explorerTree, e.getX(), e.getY());
     }
 
-    private JPanel createPropertiesContent() {
-        JPanel panel = new JPanel(new BorderLayout(0, 6));
-        panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        propertiesLabel.setVerticalAlignment(JLabel.TOP);
-        propertiesLabel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
-        panel.add(propertiesLabel, BorderLayout.NORTH);
-        displaySettingsButton.setEnabled(false);
-        displaySettingsButton.setToolTipText("Select a table or view to edit display settings and styles");
-        displaySettingsButton.addActionListener(e -> requestDisplaySettings());
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        buttonPanel.add(displaySettingsButton);
-        panel.add(buttonPanel, BorderLayout.SOUTH);
-        return panel;
-    }
-
     private JPanel createStatusBar() {
         JPanel bar = new JPanel(new BorderLayout(12, 0));
         bar.add(statusLabel, BorderLayout.WEST);
@@ -601,11 +564,8 @@ public final class MainWindow extends JFrame {
         updatingUi = true;
         try {
             boolean left = !"false".equalsIgnoreCase(context.uiState(UI_LEFT, "true"));
-            boolean right = !"false".equalsIgnoreCase(context.uiState(UI_RIGHT, "true"));
             leftPanelContainer.setVisible(left);
             leftPanelItem.setSelected(left);
-            rightPanelContainer.setVisible(right);
-            rightPanelItem.setSelected(right);
             if (darkThemeItem != null) {
                 darkThemeItem.setSelected(darkTheme);
             }
@@ -645,7 +605,6 @@ public final class MainWindow extends JFrame {
 
     private void applyThemeBorders() {
         leftPanelContainer.setBorder(sidePanelBorder(true));
-        rightPanelContainer.setBorder(sidePanelBorder(false));
         Color border = UIManager.getColor("Component.borderColor");
         if (border == null) {
             border = Color.GRAY;
@@ -692,7 +651,6 @@ public final class MainWindow extends JFrame {
         Rectangle bounds = getBounds();
         context.saveUiState(UI_BOUNDS, bounds.x + "," + bounds.y + "," + bounds.width + "," + bounds.height);
         context.saveUiState(UI_LEFT, Boolean.toString(leftPanelContainer.isVisible()));
-        context.saveUiState(UI_RIGHT, Boolean.toString(rightPanelContainer.isVisible()));
         context.saveUiState(UI_THEME, darkTheme ? "dark" : "light");
         context.saveUiState(UI_SQL_DOCK, Boolean.toString(sqlConsolePanel != null
                 && sqlConsolePanel.isVisible()));
@@ -713,7 +671,6 @@ public final class MainWindow extends JFrame {
         stateLabel.setText(" ");
         refreshExplorer();
         updateTitle();
-        updateProperties();
         updateRecentMenu();
         updateActions();
     }
@@ -748,7 +705,6 @@ public final class MainWindow extends JFrame {
             tableStates.remove(tab);
         }
         resultTabs.clear();
-        updateProperties();
         updateActions();
     }
 
@@ -778,7 +734,6 @@ public final class MainWindow extends JFrame {
             if (initialViewName != null) {
                 existing.selectView(initialViewName);
             }
-            updateProperties();
             updateActions();
             return;
         }
@@ -810,7 +765,6 @@ public final class MainWindow extends JFrame {
         tabs.setToolTipTextAt(tabs.getTabCount() - 1, tooltip);
         attachTabListeners(tab);
         tabs.setSelectedComponent(tab.component());
-        updateProperties();
         updateActions();
         refreshExplorer();
     }
@@ -818,20 +772,17 @@ public final class MainWindow extends JFrame {
     private void attachTabListeners(TableTab tab) {
         tab.table().getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting() && tabs.getSelectedComponent() == tab.component()) {
-                updateProperties();
                 updateActions();
             }
         });
         tab.table().getColumnModel().getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting() && tabs.getSelectedComponent() == tab.component()) {
-                updateProperties();
             }
         });
         tab.table().addMouseListener(new MouseAdapter() {
             @Override
             public void mouseReleased(MouseEvent e) {
                 if (tabs.getSelectedComponent() == tab.component()) {
-                    updateProperties();
                 }
             }
         });
@@ -848,7 +799,6 @@ public final class MainWindow extends JFrame {
             public void columnMoved(javax.swing.event.TableColumnModelEvent e) {
                 if (tabs.getSelectedComponent() == tab.component()) {
                     SwingUtilities.invokeLater(() -> {
-                        updateProperties();
                         updateActions();
                     });
                 }
@@ -908,7 +858,6 @@ public final class MainWindow extends JFrame {
         if (index >= 0) {
             tabs.removeTabAt(index);
         }
-        updateProperties();
         updateActions();
     }
 
@@ -935,7 +884,6 @@ public final class MainWindow extends JFrame {
                 tab.onWorkspaceSaved(formats, null);
             }
         }
-        updateProperties();
     }
 
     /** Reloads formats/layouts after the this-file display snapshot changed. */
@@ -950,7 +898,6 @@ public final class MainWindow extends JFrame {
             }
         }
         updateTitle();
-        updateProperties();
         updateActions();
     }
 
@@ -1021,7 +968,6 @@ public final class MainWindow extends JFrame {
         net.weichware.jtable.storage.Workspace ws = context.workspace();
         List<TableTab> tabsToReload = new ArrayList<>(tableTabs);
         if (tabsToReload.isEmpty()) {
-            updateProperties();
             updateActions();
             return;
         }
@@ -1069,13 +1015,11 @@ public final class MainWindow extends JFrame {
                         }
                     }
                     updateTitle();
-                    updateProperties();
                     updateActions();
                 });
                 return null;
             });
         } catch (RuntimeException e) {
-            updateProperties();
             updateActions();
         }
     }
@@ -1100,7 +1044,6 @@ public final class MainWindow extends JFrame {
             }
             setStatusMessage(message);
             updateTitle();
-            updateProperties();
             updateActions();
             offerRecoveryFailureActions(message);
             return;
@@ -1167,7 +1110,6 @@ public final class MainWindow extends JFrame {
             }
         }
         updateTitle();
-        updateProperties();
         updateActions();
     }
 
@@ -1316,31 +1258,6 @@ public final class MainWindow extends JFrame {
         }
     }
 
-    public void updateProperties() {
-        TableTab active = activeTab();
-        displaySettingsButton.setEnabled(active != null && active.isDisplaySettingsEditable()
-                && !context.isLifecycleBusy() && !pendingWaiterActive);
-        if (active != null) {
-            propertiesLabel.setText(active.selectedColumnInfo());
-            displaySettingsButton.setToolTipText(active.isDisplaySettingsEditable()
-                    ? "Edit label, visibility, order, width, alignment, format override and conditional styles"
-                    : "Display settings apply to tables and views only");
-            return;
-        }
-        displaySettingsButton.setToolTipText("Select a table or view to edit display settings and styles");
-        net.weichware.jtable.storage.Workspace ws = context.workspace();
-        StringBuilder sb = new StringBuilder("<html><b>Project</b><br>");
-        sb.append("Name: ").append(escapeHtml(ws.displayName())).append("<br>");
-        sb.append("State: ").append(ws.isDirty() ? "modified" : "clean").append("<br>");
-        sb.append(ws.targetFile().map(p -> "File: " + escapeHtml(p.toString())).orElse("File: not saved yet"));
-        sb.append("</html>");
-        propertiesLabel.setText(sb.toString());
-    }
-
-    private static String escapeHtml(String text) {
-        return text == null ? "" : text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-    }
-
     public void updateTitle() {
         net.weichware.jtable.storage.Workspace ws = context.workspace();
         String label = ws.targetFile().map(Path::toString).orElse(ws.displayName());
@@ -1401,7 +1318,6 @@ public final class MainWindow extends JFrame {
         } else {
             updateActiveStateLabel();
         }
-        updateProperties();
         updateActions();
     }
 
@@ -1414,7 +1330,6 @@ public final class MainWindow extends JFrame {
         tableStates.clear();
         updateActiveStateLabel();
         updateTitle();
-        updateProperties();
         updateRecentMenu();
         updateActions();
     }
@@ -1422,7 +1337,6 @@ public final class MainWindow extends JFrame {
     public void onSaveOrLifecycleFinished(boolean success) {
         refreshTabsAfterLifecycle();
         updateTitle();
-        updateProperties();
         updateActions();
     }
 
@@ -1923,7 +1837,6 @@ public final class MainWindow extends JFrame {
         }
         refreshExplorer();
         updateTitle();
-        updateProperties();
         updateActions();
     }
 
@@ -1936,7 +1849,6 @@ public final class MainWindow extends JFrame {
         reloadBaseTabsAfterSql();
         refreshExplorer();
         updateTitle();
-        updateProperties();
         updateActions();
         if (renamed) {
             context.openTable(result.newRef());
@@ -1953,7 +1865,6 @@ public final class MainWindow extends JFrame {
         reloadBaseTabsAfterSql();
         refreshExplorer();
         updateTitle();
-        updateProperties();
         updateActions();
     }
 

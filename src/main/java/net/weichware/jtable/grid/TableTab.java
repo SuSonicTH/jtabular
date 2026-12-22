@@ -19,6 +19,7 @@ import net.weichware.jtable.query.ResultMaterializer;
 import net.weichware.jtable.storage.FileSettings;
 import net.weichware.jtable.storage.Workspace;
 import net.weichware.jtable.io.ExportSource;
+import net.weichware.jtable.ui.ColumnDisplaySettingsDialog;
 import net.weichware.jtable.ui.RequiredValuesDialog;
 import net.weichware.jtable.views.ViewBuilderDialog;
 import net.weichware.jtable.views.ViewDefinition;
@@ -76,7 +77,7 @@ import java.util.concurrent.Future;
  * One tab: virtual grid over an editable base table or a read-only materialized SQL
  * result, vector header sorting/filtering, inline async editing (base tables only),
  * display layout (label/visibility/order/width/alignment/format) with debounced
- * interactive persistence, add/delete rows, TSV copy and status/properties reporting.
+ * interactive persistence, add/delete rows, TSV copy and status reporting.
  */
 public final class TableTab {
 
@@ -112,6 +113,7 @@ public final class TableTab {
     private final JButton deleteButton = new JButton("Delete Rows");
     private final JButton clearFiltersButton = new JButton("Clear Filters");
     private final JButton clearSortButton = new JButton("Clear Sort");
+    private final JButton displaySettingsButton = new JButton("Display settings…");
     private final JButton viewsButton = new JButton("Views…");
     private final JLabel infoLabel = new JLabel(" ");
     private final JLabel readOnlyLabel = new JLabel("Read-only");
@@ -300,6 +302,7 @@ public final class TableTab {
         left.add(deleteButton);
         left.add(clearFiltersButton);
         left.add(clearSortButton);
+        left.add(displaySettingsButton);
         readOnlyLabel.setVisible(resultSource != null);
         left.add(readOnlyLabel);
         left.add(infoLabel);
@@ -308,6 +311,13 @@ public final class TableTab {
         deleteButton.addActionListener(e -> deleteSelectedRows());
         clearFiltersButton.addActionListener(e -> clearFilters());
         clearSortButton.addActionListener(e -> clearSort());
+        displaySettingsButton.setEnabled(false);
+        displaySettingsButton.setToolTipText("Edit label, visibility, order, width, alignment, format override and conditional styles");
+        displaySettingsButton.addActionListener(e -> {
+            if (!disposed && !context.isLifecycleBusy() && isDisplaySettingsEditable()) {
+                ColumnDisplaySettingsDialog.show(panel, context, TableTab.this, selectedColumnName());
+            }
+        });
         viewPicker.addActionListener(e -> {
             if (!updatingViewPicker && !disposed) {
                 handleViewPickerChanged();
@@ -498,6 +508,10 @@ public final class TableTab {
 
     public JButton clearSortButton() {
         return clearSortButton;
+    }
+
+    public JButton displaySettingsButton() {
+        return displaySettingsButton;
     }
 
     public JButton viewsButton() {
@@ -2504,6 +2518,10 @@ public final class TableTab {
                 && model.controller().isReady());
         clearFiltersButton.setEnabled(!blocked && !filters.isEmpty());
         clearSortButton.setEnabled(!blocked && !sortState.isEmpty());
+        displaySettingsButton.setEnabled(!context.isLifecycleBusy() && isDisplaySettingsEditable());
+        displaySettingsButton.setToolTipText(isDisplaySettingsEditable()
+                ? "Edit label, visibility, order, width, alignment, format override and conditional styles"
+                : "Display settings apply to tables and views only");
         readOnlyLabel.setVisible(resultSource != null || currentView != null);
         if (viewPicker != null) {
             boolean baseTab = resultSource == null;
