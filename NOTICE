@@ -6,7 +6,7 @@ This product is licensed under the MIT License (see LICENSE).
 jtabular includes or bundles the following third-party components in the shaded
 application jar. Test-only dependencies (JUnit, AssertJ) are not bundled.
 
-Bundled runtime dependencies (pinned in pom.xml at M0):
+Bundled runtime dependencies (pinned in pom.xml):
 
 - H2 Database Engine 2.6.260 — MPL 2.0 or EPL 1.0 (dual)
   https://h2database.com/html/license.html

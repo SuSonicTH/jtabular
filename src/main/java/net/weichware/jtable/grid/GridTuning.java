@@ -1,8 +1,7 @@
 package net.weichware.jtable.grid;
 
 /**
- * Grid/filter/import tuning constants chosen from M0 measurements
- * (see {@code docs/m0-findings.md}).
+ * Grid/filter/import tuning constants chosen from M0 measurements.
  */
 public final class GridTuning {
 

@@ -103,8 +103,8 @@ public final class FileSettings {
 
     /**
      * Resolves a setting with column &gt; table &gt; file snapshot precedence. View/table
-     * overrides share the TABLE/VIEW owner convention defined in PLAN.md; M1 exposes file
-     * snapshot plus table/column lookups for M2/M3.
+     * overrides share the TABLE/VIEW owner convention; M1 exposes file snapshot plus
+     * table/column lookups for M2/M3.
      */
     public static String resolve(Connection connection, TableRef table, String columnName, String name)
             throws SQLException {

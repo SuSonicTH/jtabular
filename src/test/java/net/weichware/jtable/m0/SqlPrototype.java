@@ -14,7 +14,8 @@ import java.util.regex.Pattern;
 
 /**
  * M0 prototype of SQL statement splitting and view-SQL validation. The production splitter
- * arrives in M2 and validator in M3; this prototype verifies the rules in PLAN.md §9/§11.
+ * arrives in M2 and validator in M3; this prototype verifies the SQL splitting and view
+ * validation rules.
  */
 public final class SqlPrototype {
 
