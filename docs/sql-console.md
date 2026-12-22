@@ -32,6 +32,8 @@ special tokens.
 
 - Each `SELECT` result opens in a new read-only **Result N** tab.
 - Result tabs support sorting, header filtering, distinct-value search, and TSV copy.
+- Click **Save as View…** on a result tab to save that `SELECT` as a named read-only view on a
+  chosen base table. Enter a view name, choose the base table, and click **Save**.
 - Result tabs disable row editing, Add Row, Delete Rows, and Display settings.
 - Close a result tab with its **×** tab button.
 

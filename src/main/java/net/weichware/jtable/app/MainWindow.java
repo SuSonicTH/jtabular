@@ -753,6 +753,23 @@ public final class MainWindow extends JFrame {
         }
     }
 
+    /** Refreshes an open base-table tab's view picker after a view was saved for that table. */
+    public void refreshViewsForTable(TableRef ref) {
+        TableTab tab = tabsByRef.get(ref);
+        if (tab == null) {
+            return;
+        }
+        if (SwingUtilities.isEventDispatchThread()) {
+            tab.refreshViewsAfterMetadataChange();
+        } else {
+            SwingUtilities.invokeLater(() -> {
+                if (tabsByRef.get(ref) == tab) {
+                    tab.refreshViewsAfterMetadataChange();
+                }
+            });
+        }
+    }
+
     public void showResultTab(ResultSource source, DisplayFormats formats) {
         TableTab tab = new TableTab(context, source, formats);
         resultTabs.add(tab);

@@ -21,11 +21,13 @@ import net.weichware.jtable.storage.Workspace;
 import net.weichware.jtable.io.ExportSource;
 import net.weichware.jtable.ui.ColumnDisplaySettingsDialog;
 import net.weichware.jtable.ui.RequiredValuesDialog;
+import net.weichware.jtable.views.SaveResultAsViewDialog;
 import net.weichware.jtable.views.ViewBuilderDialog;
 import net.weichware.jtable.views.ViewDefinition;
 import net.weichware.jtable.views.ViewManagerDialog;
 import net.weichware.jtable.views.ViewMaterializer;
 import net.weichware.jtable.views.ViewMetadata;
+import net.weichware.jtable.views.ViewService;
 import net.weichware.jtable.views.ViewSource;
 
 import javax.swing.AbstractAction;
@@ -119,6 +121,7 @@ public final class TableTab {
     private final JButton clearSortButton = new JButton("Clear Sort");
     private final JButton displaySettingsButton = new JButton("Display settings…");
     private final JButton viewsButton = new JButton("Views…");
+    private final JButton saveAsViewButton = new JButton("Save as View…");
     private final JLabel infoLabel = new JLabel(" ");
     private final JLabel readOnlyLabel = new JLabel("Read-only");
     private final JLabel viewLabel = new JLabel("View:");
@@ -309,6 +312,9 @@ public final class TableTab {
         left.add(clearFiltersButton);
         left.add(clearSortButton);
         left.add(displaySettingsButton);
+        saveAsViewButton.setVisible(!baseTab);
+        saveAsViewButton.setToolTipText("Save the SELECT statement of this result as a named read-only view");
+        left.add(saveAsViewButton);
         readOnlyLabel.setVisible(resultSource != null);
         left.add(readOnlyLabel);
         left.add(infoLabel);
@@ -332,6 +338,11 @@ public final class TableTab {
         viewsButton.addActionListener(e -> {
             if (!disposed && !context.isLifecycleBusy()) {
                 ViewManagerDialog.show(panel, context, TableTab.this);
+            }
+        });
+        saveAsViewButton.addActionListener(e -> {
+            if (!disposed && !context.isLifecycleBusy() && resultSource != null && !resultSource.isClosed()) {
+                SaveResultAsViewDialog.show(panel, context, TableTab.this);
             }
         });
 
@@ -524,6 +535,10 @@ public final class TableTab {
         return viewsButton;
     }
 
+    public JButton saveAsViewButton() {
+        return saveAsViewButton;
+    }
+
     public JComboBox<?> viewPicker() {
         return viewPicker;
     }
@@ -563,6 +578,41 @@ public final class TableTab {
 
     public List<StyleRule> styleRules() {
         return styleRules;
+    }
+
+    /**
+     * Saves the SQL statement of this read-only result tab as a named saved view attached to
+     * the given base table, refreshing explorer/tab metadata.
+     */
+    public ViewService.SaveResult saveResultAsView(TableRef baseTable, String viewName) {
+        if (disposed || resultSource == null) {
+            throw new IllegalStateException("Save as View is available only for SQL result tabs");
+        }
+        if (context.isLifecycleBusy()) {
+            throw new ViewService.ViewException("Another project operation is in progress");
+        }
+        String sql = resultSource.sqlText();
+        if (sql == null || sql.isBlank()) {
+            throw new ViewService.ViewException("This result does not retain its SELECT statement");
+        }
+        String name = viewName == null ? "" : viewName.trim();
+        String nameError = ViewDefinition.validateName(name);
+        if (nameError != null) {
+            throw new ViewService.ViewException(nameError);
+        }
+        if (baseTable == null) {
+            throw new ViewService.ViewException("Choose a base table for the view");
+        }
+        ViewDefinition definition = new ViewDefinition(baseTable, name, sql,
+                ViewDefinition.MODE_SQL, null, false);
+        ViewService.SaveResult saved = ViewService.createView(workspace, definition);
+        context.status("Saved view \"" + name + "\" on " + baseTable.displayName());
+        if (context.window() != null) {
+            context.window().refreshViewsForTable(baseTable);
+            context.window().refreshExplorer();
+        }
+        context.workspaceStateChanged();
+        return saved;
     }
 
     public boolean isResultTab() {
@@ -2633,6 +2683,9 @@ public final class TableTab {
         displaySettingsButton.setToolTipText(isDisplaySettingsEditable()
                 ? "Edit label, visibility, order, width, alignment, format override and conditional styles"
                 : "Display settings apply to tables and views only");
+        saveAsViewButton.setVisible(resultSource != null);
+        saveAsViewButton.setEnabled(!blocked && resultSource != null && !resultSource.isClosed()
+                && resultSource.sqlText() != null && !resultSource.sqlText().isBlank());
         readOnlyLabel.setVisible(resultSource != null || currentView != null);
         if (viewPicker != null) {
             boolean baseTab = resultSource == null;

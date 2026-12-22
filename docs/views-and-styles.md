@@ -22,6 +22,14 @@ delete, and set a default view.
 
 If the query returns duplicate output labels or fails validation, fix the SQL and preview again.
 
+### Save a SQL result as a view
+
+Run a `SELECT` in the SQL console, then click **Save as View…** on its result tab. Enter a unique
+view name, choose the base table the view should be listed under, and click **Save**. The view
+saves the exact `SELECT` statement and opens read-only from that table's **View** picker. SQL that
+is not a single `SELECT`/`WITH` query, or that fails view validation (for example duplicate output
+labels), is rejected with an error.
+
 ## Build a view visually
 
 1. In the view manager, click **New…**.

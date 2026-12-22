@@ -34,11 +34,12 @@ public final class ResultSource implements AutoCloseable {
     private final long rowCount;
     private final long fetchMillis;
     private final String title;
+    private final String sourceSql;
     private final long workspaceGeneration;
 
     public ResultSource(Workspace.Session session, String tempTableName, TableMeta meta,
                         List<String> originalLabels, long rowCount, long fetchMillis, String title,
-                        long workspaceGeneration) {
+                        String sourceSql, long workspaceGeneration) {
         this.session = session;
         this.tempTableName = tempTableName;
         this.meta = meta;
@@ -46,6 +47,7 @@ public final class ResultSource implements AutoCloseable {
         this.rowCount = rowCount;
         this.fetchMillis = fetchMillis;
         this.title = title;
+        this.sourceSql = sourceSql;
         this.workspaceGeneration = workspaceGeneration;
     }
 
@@ -59,6 +61,11 @@ public final class ResultSource implements AutoCloseable {
 
     public String title() {
         return title;
+    }
+
+    /** SQL statement that produced this result, when materialized from a query. */
+    public String sqlText() {
+        return sourceSql;
     }
 
     public long rowCount() {

@@ -265,8 +265,8 @@ public final class SqlExecutionService {
             boolean hasResult = jdbc.execute(statement.sql());
             if (hasResult) {
                 try (ResultSet rs = jdbc.getResultSet()) {
-                    ResultSource source = ResultMaterializer.materialize(workspace, rs, title, cancelled,
-                            rowsProgress);
+                    ResultSource source = ResultMaterializer.materialize(workspace, rs, title, null,
+                            statement.sql(), cancelled, rowsProgress);
                     return new StatementOutcome(statement.number(), statement.offset(), statement.sql(),
                             OutcomeKind.RESULT, -1, source, source.rowCount(), 0, null);
                 }

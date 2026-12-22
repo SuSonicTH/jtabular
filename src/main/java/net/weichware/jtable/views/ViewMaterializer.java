@@ -31,7 +31,7 @@ public final class ViewMaterializer {
                 try (Statement statement = connection.createStatement();
                      ResultSet rs = statement.executeQuery(definition.sqlText())) {
                     ResultSource materialized = ResultMaterializer.materialize(workspace, rs, definition.name(),
-                            table, cancelled, rowsProgress);
+                            table, definition.sqlText(), cancelled, rowsProgress);
                     return new ViewSource(table, definition, materialized);
                 } catch (SQLException e) {
                     throw new StorageException("View \"" + definition.name() + "\" failed: " + e.getMessage(), e);

@@ -18,7 +18,7 @@ everything since the last successful Save while the original file remains untouc
   copy selected cells as TSV.
 - **Saved views and visual builder**: create reusable SQL or builder-based views per table,
   including INNER/LEFT/RIGHT/FULL/CROSS joins, filters, output aliases, ordering, default views
-  and read-only view results.
+  and read-only view results; save a SQL console result as a named view.
 - **Display settings and conditional styles**: customize column labels, visibility, order,
   width, alignment and number/date formats per table or view. Add ordered conditional style
   rules with colors, bold/italic and live previews.

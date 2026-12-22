@@ -57,12 +57,19 @@ public final class ResultMaterializer {
     public static ResultSource materialize(Workspace workspace, ResultSet resultSet, String title,
                                            BooleanSupplier cancelled, LongConsumer rowsProgress)
             throws SQLException {
-        return materialize(workspace, resultSet, title, null, cancelled, rowsProgress);
+        return materialize(workspace, resultSet, title, null, null, cancelled, rowsProgress);
     }
 
     public static ResultSource materialize(Workspace workspace, ResultSet resultSet, String title,
                                            TableRef suppliedRef, BooleanSupplier cancelled,
                                            LongConsumer rowsProgress) throws SQLException {
+        return materialize(workspace, resultSet, title, suppliedRef, null, cancelled, rowsProgress);
+    }
+
+    public static ResultSource materialize(Workspace workspace, ResultSet resultSet, String title,
+                                           TableRef suppliedRef, String sourceSql,
+                                           BooleanSupplier cancelled, LongConsumer rowsProgress)
+            throws SQLException {
         ResultSetMetaData metaData = resultSet.getMetaData();
         int columnCount = metaData.getColumnCount();
         List<ColumnMeta> columns = new ArrayList<>(columnCount);
@@ -104,7 +111,7 @@ public final class ResultMaterializer {
                     storageColumns, cancelled, rowsProgress));
             long elapsed = Math.max(0, (System.nanoTime() - started) / 1_000_000L);
             return new ResultSource(session, tempName, tableMeta, originalLabels, rowCount, elapsed,
-                    title == null || title.isBlank() ? "Result" : title, workspace.generation());
+                    title == null || title.isBlank() ? "Result" : title, sourceSql, workspace.generation());
         } catch (RuntimeException e) {
             session.close();
             throw e;

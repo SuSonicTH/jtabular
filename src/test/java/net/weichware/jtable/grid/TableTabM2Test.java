@@ -9,6 +9,8 @@ import net.weichware.jtable.config.DisplayDefaults;
 import net.weichware.jtable.config.DisplayFormats;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.query.SqlExecutionService;
+import net.weichware.jtable.views.ViewDefinition;
+import net.weichware.jtable.views.ViewService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -198,6 +200,69 @@ class TableTabM2Test {
             SwingUtilities.invokeAndWait(tab::dispose);
             assertThat(resultSource.isClosed()).isTrue();
             assertThat(context.workspace().activeSessionCount()).isZero();
+        } finally {
+            context.workspace().close();
+            context.settingsStore().close();
+        }
+    }
+
+    @Test
+    void resultTabSavesCurrentSelectAsNamedReadOnlyView(@TempDir Path root) throws Exception {
+        AppContext context = contextWithItems(root,
+                "CREATE TABLE rt(id INT PRIMARY KEY, name VARCHAR(20))",
+                "INSERT INTO rt VALUES (1, 'alpha'); INSERT INTO rt VALUES (2, 'beta')");
+        try {
+            String selectSql = "SELECT id, name AS label FROM rt WHERE id = 2 ORDER BY id";
+            SqlExecutionService.ExecutionResult exec = SqlExecutionService.execute(context.workspace(),
+                    selectSql, null, null);
+            ResultSource resultSource = exec.results().get(0);
+            try {
+                assertThat(resultSource.sqlText()).isEqualTo(selectSql);
+                AtomicReference<TableTab> tabRef = new AtomicReference<>();
+                SwingUtilities.invokeAndWait(() -> tabRef.set(new TableTab(context, resultSource,
+                        context.workspace().displayFormats())));
+                TableTab tab = tabRef.get();
+                await(() -> tab.model().controller().isReady() && !tab.model().controller().isLoading());
+                SwingUtilities.invokeAndWait(() -> {
+                    assertThat(tab.saveAsViewButton().isVisible()).isTrue();
+                    assertThat(tab.saveAsViewButton().isEnabled()).isTrue();
+                    assertThat(tab.viewsButton().isVisible()).isFalse();
+                });
+
+                TableRef base = new TableRef("PUBLIC", "RT");
+                ViewService.SaveResult saved = tab.saveResultAsView(base, "  Beta only  ");
+                assertThat(saved.view().table()).isEqualTo(base);
+                assertThat(saved.view().name()).isEqualTo("Beta only");
+                assertThat(saved.view().sqlText()).isEqualTo(selectSql);
+                assertThat(saved.view().sourceMode()).isEqualTo(ViewDefinition.MODE_SQL);
+                assertThat(saved.view().isDefault()).isFalse();
+                assertThat(context.workspace().findView(base, "Beta only")).isEqualTo(saved.view());
+                assertThat(context.workspace().isDirty()).isTrue();
+                assertThatThrownBy(() -> tab.saveResultAsView(base, "Beta only"))
+                        .isInstanceOf(ViewService.ViewException.class)
+                        .hasMessageContaining("already exists");
+                assertThatThrownBy(() -> tab.saveResultAsView(base, " "))
+                        .isInstanceOf(ViewService.ViewException.class)
+                        .hasMessageContaining("required");
+
+                SwingUtilities.invokeAndWait(tab::dispose);
+                assertThat(resultSource.isClosed()).isTrue();
+            } finally {
+                resultSource.close();
+            }
+
+            TableSource baseSource = TableSource.load(context.workspace(), new TableRef("PUBLIC", "RT"));
+            AtomicReference<TableTab> baseTabRef = new AtomicReference<>();
+            SwingUtilities.invokeAndWait(() -> baseTabRef.set(new TableTab(context, baseSource,
+                    DisplayFormats.defaults(), context.workspace().loadColumnLayout(baseSource.ref(),
+                    baseSource.meta()))));
+            TableTab baseTab = baseTabRef.get();
+            await(() -> baseTab.model().controller().isReady() && !baseTab.model().controller().isLoading());
+            SwingUtilities.invokeAndWait(() -> {
+                assertThat(baseTab.saveAsViewButton().isVisible()).isFalse();
+                assertThat(baseTab.viewNames()).contains("Beta only");
+                baseTab.dispose();
+            });
         } finally {
             context.workspace().close();
             context.settingsStore().close();
