@@ -20,6 +20,7 @@ import net.weichware.jtable.ui.ForeignImportWizardDialog;
 import net.weichware.jtable.ui.IndexManagerDialog;
 import net.weichware.jtable.ui.TableModificationDialog;
 import net.weichware.jtable.ui.NewTableDialog;
+import net.weichware.jtable.ui.ProjectFileFilter;
 import net.weichware.jtable.ui.SettingsDialog;
 import net.weichware.jtable.ui.SqlImportDialog;
 import net.weichware.jtable.ui.StructuredImportWizardDialog;
@@ -1491,7 +1492,7 @@ public final class MainWindow extends JFrame {
             chooser.setCurrentDirectory(new File(System.getProperty("user.home", ".")));
         }
         chooser.setDialogTitle("Open jtabular Project");
-        chooser.setFileFilter(new FileNameExtensionFilter("jtabular project (*.jtab.mv.db)", "jtab.mv.db"));
+        chooser.setFileFilter(ProjectFileFilter.INSTANCE);
         chooser.setAcceptAllFileFilterUsed(true);
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
             return;
@@ -1545,7 +1546,7 @@ public final class MainWindow extends JFrame {
         net.weichware.jtable.storage.Workspace ws = context.workspace();
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("Save jtabular Project");
-        chooser.setFileFilter(new FileNameExtensionFilter("jtabular project (*.jtab.mv.db)", "jtab.mv.db"));
+        chooser.setFileFilter(ProjectFileFilter.INSTANCE);
         Path existing = ws.targetFile().orElse(null);
         if (existing != null && existing.getParent() != null) {
             chooser.setCurrentDirectory(existing.getParent().toFile());
