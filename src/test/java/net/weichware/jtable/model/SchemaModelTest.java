@@ -100,6 +100,10 @@ class SchemaModelTest {
                 .anyMatch(e -> e.contains("scale"))
                 .anyMatch(e -> e.contains("identity requires"))
                 .anyMatch(e -> e.contains("primary key columns must be NOT NULL"));
+        assertThat(TableDdl.validate(new TableDdl.NewTableSpec("t", List.of(
+                TableDdl.NewColumn.simple("A", TableDdl.NewColumnType.INTEGER, true),
+                TableDdl.NewColumn.simple("a", TableDdl.NewColumnType.INTEGER, true)))))
+                .anyMatch(e -> e.contains("duplicate column name"));
         assertThat(TableDdl.validate(new TableDdl.NewTableSpec("_jtabular_x",
                 List.of(TableDdl.NewColumn.simple("c", TableDdl.NewColumnType.INTEGER, true)))))
                 .anyMatch(e -> e.contains("reserved"));

@@ -20,6 +20,7 @@ public final class WaitCursor {
     private static final Cursor WAIT = Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR);
     private static final Map<Component, Cursor> PREVIOUS = new IdentityHashMap<>();
     private static int depth;
+    private static boolean applied; // accessed only on the EDT
 
     private WaitCursor() {
     }
@@ -32,7 +33,7 @@ public final class WaitCursor {
             apply = depth == 1;
         }
         if (apply) {
-            runOnEdt(() -> applyWaitCursor(true));
+            scheduleSync();
         }
     }
 
@@ -47,7 +48,7 @@ public final class WaitCursor {
             restore = depth == 0;
         }
         if (restore) {
-            runOnEdt(() -> applyWaitCursor(false));
+            scheduleSync();
         }
     }
 
@@ -96,11 +97,24 @@ public final class WaitCursor {
         }
     }
 
-    private static void runOnEdt(Runnable action) {
+    private static void scheduleSync() {
         if (SwingUtilities.isEventDispatchThread()) {
-            action.run();
+            syncCursor();
         } else {
-            SwingUtilities.invokeLater(action);
+            SwingUtilities.invokeLater(WaitCursor::syncCursor);
         }
+    }
+
+    /** Reads the current reference count on the EDT so stale queued updates are harmless. */
+    private static void syncCursor() {
+        boolean wait;
+        synchronized (WaitCursor.class) {
+            wait = depth > 0;
+        }
+        if (wait == applied) {
+            return;
+        }
+        applyWaitCursor(wait);
+        applied = wait;
     }
 }

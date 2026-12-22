@@ -245,6 +245,11 @@ class TableManagementTest {
                     new TableModification.ColumnDef("ID", "ID", "INTEGER", false, true, false),
                     new TableModification.ColumnDef("V", "ID", "VARCHAR", true, false, false)))))
                     .anyMatch(e -> e.contains("duplicate"));
+            assertThat(TableAlterService.validate(ws, new TableModification(bad, "dupCase", List.of(
+                    new TableModification.ColumnDef("ID", "ID", "INTEGER", false, true, false),
+                    new TableModification.ColumnDef("V", "Value", "VARCHAR", true, false, false),
+                    new TableModification.ColumnDef("W", "value", "VARCHAR", true, false, false)))))
+                    .anyMatch(e -> e.contains("duplicate"));
             assertThat(TableAlterService.validate(ws, new TableModification(bad, "_jtabular_x", List.of(
                     new TableModification.ColumnDef("ID", "ID", "INTEGER", false, true, false)))))
                     .anyMatch(e -> e.contains("reserved"));

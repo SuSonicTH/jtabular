@@ -67,36 +67,68 @@ public final class GridDataService {
         } else {
             return null;
         }
-        long minKey;
-        long maxKey;
-        long count;
-        String table = SqlIdentifiers.qualified(meta.ref().schema(), meta.ref().name());
-        try (Statement st = connection.createStatement();
-             ResultSet rs = st.executeQuery("SELECT MIN(" + keyRef + "), MAX(" + keyRef + "), COUNT(*) FROM "
-                     + table)) {
-            if (!rs.next()) {
+        boolean originalAutoCommit = connection.getAutoCommit();
+        int originalIsolation = connection.getTransactionIsolation();
+        boolean transactional = false;
+        try {
+            // Run the MIN/MAX/COUNT check and the page query against one snapshot so
+            // concurrent edits cannot make the dense-key bounds disagree with the page.
+            if (originalAutoCommit && connection.getMetaData()
+                    .supportsTransactionIsolationLevel(Connection.TRANSACTION_REPEATABLE_READ)) {
+                connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+                connection.setAutoCommit(false);
+                transactional = true;
+            }
+            long minKey;
+            long maxKey;
+            long count;
+            String table = SqlIdentifiers.qualified(meta.ref().schema(), meta.ref().name());
+            try (Statement st = connection.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT MIN(" + keyRef + "), MAX(" + keyRef + "), COUNT(*) FROM "
+                         + table)) {
+                if (!rs.next()) {
+                    return new Object[0][];
+                }
+                minKey = rs.getLong(1);
+                maxKey = rs.getLong(2);
+                count = rs.getLong(3);
+            }
+            if (count == 0) {
                 return new Object[0][];
             }
-            minKey = rs.getLong(1);
-            maxKey = rs.getLong(2);
-            count = rs.getLong(3);
+            // Only use key arithmetic when the ordered keys are dense; otherwise fall back to OFFSET.
+            if (maxKey < minKey
+                    || java.math.BigInteger.valueOf(maxKey).subtract(java.math.BigInteger.valueOf(minKey))
+                            .compareTo(java.math.BigInteger.valueOf(count - 1)) != 0) {
+                return null;
+            }
+            if (offset >= count) {
+                return new Object[0][];
+            }
+            long firstKey = minKey + offset;
+            long lastKey = (maxKey - firstKey) < ((long) limit - 1L)
+                    ? maxKey : firstKey + ((long) limit - 1L);
+            QuerySql query = SqlQueryBuilder.selectOrderedRangePageSql(meta, keyColumn, firstKey, lastKey, limit);
+            return fetchPage(connection, meta, query, limit);
+        } finally {
+            if (transactional) {
+                try {
+                    connection.rollback();
+                } catch (SQLException ignored) {
+                    // Connection is closing or already failed.
+                }
+                try {
+                    connection.setAutoCommit(originalAutoCommit);
+                } catch (SQLException ignored) {
+                    // Connection is closing or already failed.
+                }
+                try {
+                    connection.setTransactionIsolation(originalIsolation);
+                } catch (SQLException ignored) {
+                    // Connection is closing or already failed.
+                }
+            }
         }
-        if (count == 0) {
-            return new Object[0][];
-        }
-        // Only use key arithmetic when the ordered keys are dense; otherwise fall back to OFFSET.
-        if (maxKey < minKey
-                || java.math.BigInteger.valueOf(maxKey).subtract(java.math.BigInteger.valueOf(minKey))
-                        .compareTo(java.math.BigInteger.valueOf(count - 1)) != 0) {
-            return null;
-        }
-        if (offset >= count) {
-            return new Object[0][];
-        }
-        long firstKey = minKey + offset;
-        long lastKey = Math.min(maxKey, firstKey + limit - 1L);
-        QuerySql query = SqlQueryBuilder.selectOrderedRangePageSql(meta, keyColumn, firstKey, lastKey, limit);
-        return fetchPage(connection, meta, query, limit);
     }
 
     private static Object[][] fetchPage(Connection connection, TableMeta meta, QuerySql query, int limit)
@@ -132,16 +164,16 @@ public final class GridDataService {
                 throw new CancellationException("Materialization cancelled");
             }
             try (Statement statement = connection.createStatement()) {
-                effectiveCancel.register(statement);
                 try {
-                    statement.execute(createSql);
+                    effectiveCancel.run(statement, () -> {
+                        statement.execute(createSql);
+                        return null;
+                    });
                 } catch (SQLException e) {
                     if (effectiveCancel.isCancelled()) {
                         throw new CancellationException("Materialization cancelled");
                     }
                     throw new StorageException("Could not create materialized key table: " + e.getMessage(), e);
-                } finally {
-                    effectiveCancel.clear(statement);
                 }
             }
             if (effectiveCancel.isCancelled()) {
@@ -149,32 +181,32 @@ public final class GridDataService {
             }
             try (PreparedStatement ps = connection.prepareStatement(insert.sql())) {
                 bind(ps, insert.params());
-                effectiveCancel.register(ps);
                 try {
-                    ps.executeUpdate();
+                    effectiveCancel.run(ps, () -> {
+                        ps.executeUpdate();
+                        return null;
+                    });
                 } catch (SQLException e) {
                     if (effectiveCancel.isCancelled()) {
                         throw new CancellationException("Materialization cancelled");
                     }
                     throw new StorageException("Could not materialize ordered row keys: " + e.getMessage(), e);
-                } finally {
-                    effectiveCancel.clear(ps);
                 }
             }
             if (effectiveCancel.isCancelled()) {
                 throw new CancellationException("Materialization cancelled");
             }
             try (Statement statement = connection.createStatement()) {
-                effectiveCancel.register(statement);
                 try {
-                    statement.execute(indexSql);
+                    effectiveCancel.run(statement, () -> {
+                        statement.execute(indexSql);
+                        return null;
+                    });
                 } catch (SQLException e) {
                     if (effectiveCancel.isCancelled()) {
                         throw new CancellationException("Materialization cancelled");
                     }
                     throw new StorageException("Could not index materialized row keys: " + e.getMessage(), e);
-                } finally {
-                    effectiveCancel.clear(statement);
                 }
             }
             return null;

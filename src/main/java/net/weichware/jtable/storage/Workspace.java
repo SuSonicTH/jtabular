@@ -28,6 +28,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -202,6 +203,7 @@ public final class Workspace implements AutoCloseable {
             StorageFiles.ensureFreeSpace(operations, workspaceDir, sourceSize);
             Path workspaceFile = workspaceDir.resolve("workspace.mv.db");
             operations.copy(physical, workspaceFile);
+            assertNoCaseCollidingIdentifiers(workspaceFile, physical);
             String url = H2Urls.workspaceFileUrl(workspaceFile, true);
             Workspace workspace = new Workspace(config, settingsStore, operations, workspaceDir,
                     workspaceFile, url, false, lock);
@@ -232,6 +234,69 @@ public final class Workspace implements AutoCloseable {
             closeQuietly(sidecar);
             deleteQuietly(workspaceDir);
             throw e;
+        }
+    }
+
+    private static void assertNoCaseCollidingIdentifiers(Path workspaceFile, Path physical) {
+        List<String> collisions = new ArrayList<>();
+        try (Connection connection = DriverManager.getConnection(
+                H2Urls.caseSensitiveFileUrl(workspaceFile, true), "sa", "")) {
+            findCaseCollisions(connection, collisions, "table",
+                    "SELECT TABLE_SCHEMA, TABLE_NAME FROM INFORMATION_SCHEMA.TABLES");
+            findCaseCollisions(connection, collisions, "column",
+                    "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS");
+            findCaseCollisions(connection, collisions, "index",
+                    "SELECT INDEX_SCHEMA, INDEX_NAME FROM INFORMATION_SCHEMA.INDEXES");
+            findCaseCollisions(connection, collisions, "sequence",
+                    "SELECT SEQUENCE_SCHEMA, SEQUENCE_NAME FROM INFORMATION_SCHEMA.SEQUENCES");
+            findCaseCollisions(connection, collisions, "constraint",
+                    "SELECT CONSTRAINT_SCHEMA, CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS");
+            findCaseCollisions(connection, collisions, "trigger",
+                    "SELECT TRIGGER_SCHEMA, TRIGGER_NAME FROM INFORMATION_SCHEMA.TRIGGERS");
+            findCaseCollisions(connection, collisions, "synonym",
+                    "SELECT SYNONYM_SCHEMA, SYNONYM_NAME FROM INFORMATION_SCHEMA.SYNONYMS");
+            findCaseCollisions(connection, collisions, "domain",
+                    "SELECT DOMAIN_SCHEMA, DOMAIN_NAME FROM INFORMATION_SCHEMA.DOMAINS");
+        } catch (SQLException e) {
+            throw new StorageException("Cannot inspect project file " + physical + ": "
+                    + describeOpenError(e), e);
+        }
+        if (!collisions.isEmpty()) {
+            throw new StorageException("Project file " + physical
+                    + " contains objects whose names differ only by letter case ("
+                    + String.join("; ", collisions)
+                    + "). This version uses case-insensitive identifiers; rename the conflicting "
+                    + "objects before opening.");
+        }
+    }
+
+    private static void findCaseCollisions(Connection connection, List<String> collisions, String kind,
+                                           String sql) throws SQLException {
+        Map<String, String> seen = new LinkedHashMap<>();
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery(sql)) {
+            int columnCount = rs.getMetaData().getColumnCount();
+            while (rs.next()) {
+                if (rs.getString(1).equalsIgnoreCase("INFORMATION_SCHEMA")) {
+                    continue;
+                }
+                StringBuilder display = new StringBuilder();
+                StringBuilder key = new StringBuilder();
+                for (int i = 1; i <= columnCount; i++) {
+                    String value = rs.getString(i);
+                    if (i > 1) {
+                        display.append('.');
+                        key.append('\u0000');
+                    }
+                    display.append(value);
+                    key.append(value.toUpperCase(Locale.ROOT));
+                }
+                String normalized = key.toString();
+                String previous = seen.putIfAbsent(normalized, display.toString());
+                if (previous != null) {
+                    collisions.add(kind + " " + previous + " / " + display);
+                }
+            }
         }
     }
 

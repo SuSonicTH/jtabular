@@ -31,15 +31,15 @@ public final class CsvHeaders {
         for (int i = 0; i < rawHeaders.size(); i++) {
             String raw = rawHeaders.get(i);
             String name = normalizeName(raw, trimHeader, uppercaseSnake);
-            if (name.isBlank() || used.contains(name)) {
+            if (name.isBlank() || used.contains(identifierKey(name))) {
                 String base = normalizeName("col_" + (i + 1), false, uppercaseSnake);
                 name = base;
                 int suffix = 2;
-                while (used.contains(name)) {
+                while (used.contains(identifierKey(name))) {
                     name = base + "_" + suffix++;
                 }
             }
-            used.add(name);
+            used.add(identifierKey(name));
             result.add(name);
         }
         return result;
@@ -69,6 +69,11 @@ public final class CsvHeaders {
         return value;
     }
 
+    /** Normalizes an identifier for case-insensitive uniqueness checks. */
+    public static String identifierKey(String name) {
+        return name == null ? "" : name.toUpperCase(Locale.ROOT);
+    }
+
     /** Uppercases a table/column name and replaces spaces with underscores. */
     public static String toUpperSnake(String value) {
         return value == null ? "" : value.toUpperCase(Locale.ROOT).replace(' ', '_');
@@ -92,7 +97,7 @@ public final class CsvHeaders {
             if (value.isEmpty()) {
                 return false;
             }
-            if (!seen.add(value)) {
+            if (!seen.add(identifierKey(value))) {
                 return false;
             }
             if (looksTyped(value)) {

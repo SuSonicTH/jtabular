@@ -417,6 +417,32 @@ class GridSqlTest {
     }
 
     @Test
+    void denseKeyFastPathHandlesBigintValuesNearMaxValue(@TempDir Path root) throws Exception {
+        Env env = env(root,
+                "CREATE TABLE pk_high(id BIGINT PRIMARY KEY, v VARCHAR(10))",
+                "INSERT INTO pk_high VALUES (9223372036854775805, 'first'); "
+                        + "INSERT INTO pk_high VALUES (9223372036854775806, 'second'); "
+                        + "INSERT INTO pk_high VALUES (9223372036854775807, 'last')",
+                "PK_HIGH");
+        try (env) {
+            TableMeta meta = env.meta();
+            Object[][] all = GridDataService.fetchDirectPage(env.workspace(), meta,
+                    FilterSet.empty(), List.of(), 0, 10);
+            assertThat(all.length).isEqualTo(3);
+            assertThat(all[0][1]).isEqualTo("first");
+            assertThat(all[2][1]).isEqualTo("last");
+            Object[][] middle = GridDataService.fetchDirectPage(env.workspace(), meta,
+                    FilterSet.empty(), List.of(), 1, 1);
+            assertThat(middle.length).isEqualTo(1);
+            assertThat(middle[0][1]).isEqualTo("second");
+            Object[][] tail = GridDataService.fetchDirectPage(env.workspace(), meta,
+                    FilterSet.empty(), List.of(), 2, 2);
+            assertThat(tail.length).isEqualTo(1);
+            assertThat(tail[0][1]).isEqualTo("last");
+        }
+    }
+
+    @Test
     void gridDataControllerLoadsDirectAndMaterializedChunksAndIgnoresStaleGeneration(@TempDir Path root)
             throws Exception {
         ConfigLocator locator = TestSupport.locator(root);

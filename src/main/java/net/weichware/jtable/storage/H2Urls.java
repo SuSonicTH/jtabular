@@ -1,6 +1,7 @@
 package net.weichware.jtable.storage;
 
 import java.nio.file.Path;
+import java.util.Locale;
 
 /** Builds H2 JDBC URLs for jtabular files and in-memory workspaces. */
 public final class H2Urls {
@@ -17,7 +18,15 @@ public final class H2Urls {
      * base path H2 expects in its URL, then appends the file URL prefix.
      */
     public static String fileUrl(Path file, boolean ifExists) {
-        return fileUrl(file, ifExists, false);
+        return fileUrl(file, ifExists, false, true);
+    }
+
+    /**
+     * URL for probing an existing file with case-sensitive identifiers (used before it is
+     * reopened in case-insensitive mode, to detect legacy names that would collide).
+     */
+    public static String caseSensitiveFileUrl(Path file, boolean ifExists) {
+        return fileUrl(file, ifExists, false, false);
     }
 
     /**
@@ -27,14 +36,16 @@ public final class H2Urls {
      * before deleting, copying or replacing the database file.
      */
     public static String workspaceFileUrl(Path file, boolean ifExists) {
-        return fileUrl(file, ifExists, true);
+        return fileUrl(file, ifExists, true, true);
     }
 
-    private static String fileUrl(Path file, boolean ifExists, boolean keepOpen) {
+    private static String fileUrl(Path file, boolean ifExists, boolean keepOpen, boolean caseInsensitive) {
         String base = basePathString(file);
         StringBuilder url = new StringBuilder("jdbc:h2:file:").append(base)
-                .append(";DB_CLOSE_ON_EXIT=FALSE")
-                .append(CASE_INSENSITIVE_IDENTIFIERS);
+                .append(";DB_CLOSE_ON_EXIT=FALSE");
+        if (caseInsensitive) {
+            url.append(CASE_INSENSITIVE_IDENTIFIERS);
+        }
         if (keepOpen) {
             url.append(";DB_CLOSE_DELAY=-1");
         }
@@ -50,7 +61,7 @@ public final class H2Urls {
             throw new IllegalArgumentException("file must not be null");
         }
         String path = file.toAbsolutePath().normalize().toString();
-        if (path.endsWith(MV_DB_SUFFIX)) {
+        if (path.toLowerCase(Locale.ROOT).endsWith(MV_DB_SUFFIX)) {
             return path.substring(0, path.length() - MV_DB_SUFFIX.length());
         }
         return path;

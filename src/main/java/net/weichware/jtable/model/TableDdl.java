@@ -106,7 +106,7 @@ public final class TableDdl {
                 errors.add(label + ": name is required");
             } else if (SchemaIntrospector.isInternalName(name)) {
                 errors.add(label + " (" + name + "): names starting with _jtabular_ are reserved");
-            } else if (!names.add(name)) {
+            } else if (!names.add(name.toUpperCase(Locale.ROOT))) {
                 errors.add(label + " (" + name + "): duplicate column name");
             }
             NewColumnType type = column.type();

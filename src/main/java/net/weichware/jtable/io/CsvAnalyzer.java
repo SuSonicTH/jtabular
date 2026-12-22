@@ -27,25 +27,31 @@ public final class CsvAnalyzer {
             sampleText = sampleText.substring(1);
         }
         char delimiter = CsvDelimiterDetector.detect(sampleText);
-        return analyze(file, charset, detection.reason(), delimiter, '"', false, true, false);
+        return analyze(file, charset, detection.reason(), delimiter, '"', false, true, false, false);
     }
 
     public static CsvAnalysis analyze(Path file, Charset charset, char delimiter, char quote,
                                       boolean backslashEscape) throws IOException {
-        return analyze(file, charset, delimiter, quote, backslashEscape, true, false);
+        return analyze(file, charset, delimiter, quote, backslashEscape, true, false, false);
     }
 
     public static CsvAnalysis analyze(Path file, Charset charset, char delimiter, char quote,
                                       boolean backslashEscape, boolean trimHeader,
                                       boolean uppercaseSnake) throws IOException {
+        return analyze(file, charset, delimiter, quote, backslashEscape, trimHeader, false, uppercaseSnake);
+    }
+
+    public static CsvAnalysis analyze(Path file, Charset charset, char delimiter, char quote,
+                                      boolean backslashEscape, boolean trimHeader, boolean trimColumns,
+                                      boolean uppercaseSnake) throws IOException {
         CsvCharsetDetector.Detection detection = CsvCharsetDetector.detect(CsvIo.readHead(file, 4));
         return analyze(file, charset, detection.reason(), delimiter, quote, backslashEscape,
-                trimHeader, uppercaseSnake);
+                trimHeader, trimColumns, uppercaseSnake);
     }
 
     private static CsvAnalysis analyze(Path file, Charset charset, String reason, char delimiter,
                                        char quote, boolean backslashEscape, boolean trimHeader,
-                                       boolean uppercaseSnake) throws IOException {
+                                       boolean trimColumns, boolean uppercaseSnake) throws IOException {
         List<List<CsvField>> rows = new ArrayList<>();
         try (Reader input = CsvIo.openReader(file, charset);
              CsvReader reader = new CsvReader(input, delimiter, quote, backslashEscape)) {
@@ -76,7 +82,8 @@ public final class CsvAnalyzer {
         for (int col = 0; col < columnCount; col++) {
             List<String> values = new ArrayList<>(dataRows.size());
             for (List<CsvField> row : dataRows) {
-                values.add(col < row.size() ? row.get(col).value() : "");
+                String value = col < row.size() ? row.get(col).value() : "";
+                values.add(trimColumns ? value.trim() : value);
             }
             CsvTypeSpec inferred = CsvTypeInference.infer(values, INFERENCE_ROWS);
             columns.add(new CsvColumnConfig(headers.get(col), inferred, ""));
@@ -98,15 +105,25 @@ public final class CsvAnalyzer {
     /** Re-analyzes preview/inference for changed charset/delimiter/header options in the wizard. */
     public static CsvAnalysis reanalyze(CsvAnalysis base, Charset charset, char delimiter, char quote,
                                         boolean backslashEscape, Boolean hasHeaderOverride) throws IOException {
-        return reanalyze(base, charset, delimiter, quote, backslashEscape, hasHeaderOverride, true, false);
+        return reanalyze(base, charset, delimiter, quote, backslashEscape, hasHeaderOverride,
+                true, false, false);
     }
 
     /** Re-analyzes with explicit header trimming and uppercase-snake name options. */
     public static CsvAnalysis reanalyze(CsvAnalysis base, Charset charset, char delimiter, char quote,
                                         boolean backslashEscape, Boolean hasHeaderOverride,
                                         boolean trimHeader, boolean uppercaseSnake) throws IOException {
+        return reanalyze(base, charset, delimiter, quote, backslashEscape, hasHeaderOverride,
+                trimHeader, false, uppercaseSnake);
+    }
+
+    /** Re-analyzes with explicit header/column trimming and uppercase-snake name options. */
+    public static CsvAnalysis reanalyze(CsvAnalysis base, Charset charset, char delimiter, char quote,
+                                        boolean backslashEscape, Boolean hasHeaderOverride,
+                                        boolean trimHeader, boolean trimColumns,
+                                        boolean uppercaseSnake) throws IOException {
         CsvAnalysis detected = analyze(base.file(), charset, delimiter, quote, backslashEscape,
-                trimHeader, uppercaseSnake);
+                trimHeader, trimColumns, uppercaseSnake);
         if (hasHeaderOverride == null || detected.hasHeader() == hasHeaderOverride) {
             return detected;
         }
@@ -133,7 +150,8 @@ public final class CsvAnalyzer {
         for (int col = 0; col < columnCount; col++) {
             List<String> values = new ArrayList<>();
             for (List<CsvField> row : dataRows) {
-                values.add(col < row.size() ? row.get(col).value() : "");
+                String value = col < row.size() ? row.get(col).value() : "";
+                values.add(trimColumns ? value.trim() : value);
             }
             columns.add(new CsvColumnConfig(headers.get(col), CsvTypeInference.infer(values, INFERENCE_ROWS), ""));
         }

@@ -329,7 +329,7 @@ public final class CsvWizardDialog {
             });
             trimColumnsCheck.addActionListener(e -> {
                 if (!updating) {
-                    previewModel.setTrimColumns(trimColumnsCheck.isSelected());
+                    reanalyzeFromOptions(null);
                 }
             });
             uppercaseSnakeCheck.addActionListener(e -> {
@@ -582,7 +582,8 @@ public final class CsvWizardDialog {
             Boolean override = headerOverride == null ? headerCheck.isSelected() : headerOverride;
             try {
                 CsvAnalysis updated = CsvAnalyzer.reanalyze(analysis, charset, delimiter, quote, backslash,
-                        override, trimHeaderCheck.isSelected(), uppercaseSnakeCheck.isSelected());
+                        override, trimHeaderCheck.isSelected(), trimColumnsCheck.isSelected(),
+                        uppercaseSnakeCheck.isSelected());
                 analysis = updated;
                 updating = true;
                 try {

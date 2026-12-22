@@ -111,7 +111,11 @@ class CsvImportTest {
         assertThat(CsvDelimiterDetector.detect("single column\nline two")).isEqualTo(',');
 
         assertThat(CsvHeaders.sanitize(List.of(" a ", "", "b", "b", "B", "col_2")))
-                .containsExactly("a", "col_2", "b", "col_4", "B", "col_6");
+                .containsExactly("a", "col_2", "b", "col_4", "col_5", "col_6");
+        assertThat(CsvHeaders.sanitize(List.of("Col_1", "x")))
+                .containsExactly("Col_1", "x");
+        assertThat(CsvHeaders.sanitize(List.of("", "Col_1")))
+                .containsExactly("col_1", "col_2");
         assertThat(CsvHeaders.sanitize(List.of("  ", "col_1"))).containsExactly("col_1", "col_2");
         assertThat(CsvHeaders.sanitize(List.of("x", " x "))).containsExactly("x", "col_2");
 
@@ -230,6 +234,23 @@ class CsvImportTest {
         assertThat(forcedNoHeader.hasHeader()).isFalse();
         assertThat(forcedNoHeader.headers()).hasSize(5);
         assertThat(forcedNoHeader.previewRows()).hasSize(4);
+
+        // Trim-columns applies before type inference.
+        Path padded = root.resolve("padded.csv");
+        Files.writeString(padded, "id,day,amt\n 1 , 2024-01-02 , 3.5 \n");
+        CsvAnalysis rawPad = CsvAnalyzer.analyze(padded, StandardCharsets.UTF_8, ',', '"', false,
+                true, false, false);
+        assertThat(rawPad.columns()).extracting(c -> c.type().sql())
+                .containsExactly("VARCHAR", "VARCHAR", "VARCHAR");
+        CsvAnalysis trimmedPad = CsvAnalyzer.analyze(padded, StandardCharsets.UTF_8, ',', '"', false,
+                true, true, false);
+        assertThat(trimmedPad.columns().get(0).type().sql()).isEqualTo("BIGINT");
+        assertThat(trimmedPad.columns().get(1).type().sql()).isEqualTo("DATE");
+        assertThat(trimmedPad.columns().get(2).type().sql()).startsWith("DECIMAL");
+        CsvAnalysis reTrimmedPad = CsvAnalyzer.reanalyze(rawPad, StandardCharsets.UTF_8, ',', '"',
+                false, true, true, true, false);
+        assertThat(reTrimmedPad.columns().get(0).type().sql()).isEqualTo("BIGINT");
+        assertThat(reTrimmedPad.columns().get(1).type().sql()).isEqualTo("DATE");
 
         // Windows-1252 file decodes with explicit charset fallback (no UTF-8 validity).
         Path cp = root.resolve("cp.csv");
@@ -454,6 +475,16 @@ class CsvImportTest {
             CsvAnalysis trimmedSnake = CsvAnalyzer.analyze(file, StandardCharsets.UTF_8, ',', '"', false,
                     true, true);
             assertThat(trimmedSnake.headers()).containsExactly("FIRST_NAME", "LAST_NAME", "VALUE");
+
+            // Case-insensitive duplicate column names are rejected before DDL.
+            List<CsvColumnConfig> dupCaseCols = List.of(
+                    new CsvColumnConfig("Name", CsvTypeSpec.parse("VARCHAR"), ""),
+                    new CsvColumnConfig("NAME", CsvTypeSpec.parse("VARCHAR"), ""));
+            CsvImportConfig dupCaseConfig = new CsvImportConfig(file, StandardCharsets.UTF_8, ',', '"',
+                    false, true, dupCaseCols, "dup_case");
+            assertThatThrownBy(() -> CsvImportService.validateConfig(ws, dupCaseConfig))
+                    .isInstanceOf(CsvImportException.class)
+                    .hasMessageContaining("duplicate column name");
 
             // Default options trim headers, not values, and keep names as-is.
             List<CsvColumnConfig> untrimmedCols = List.of(

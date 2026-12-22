@@ -328,6 +328,53 @@ class WorkspaceLifecycleTest {
     }
 
     @Test
+    void legacyCaseCollidingIdentifiersAreRejectedWithoutModifyingSource(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        try (SettingsStore store = store(locator)) {
+            Path legacy = root.resolve("legacy.jtab.mv.db");
+            try (Connection c = DriverManager.getConnection(
+                    H2Urls.caseSensitiveFileUrl(legacy, false), "sa", "");
+                 Statement st = c.createStatement()) {
+                st.execute("CREATE TABLE \"A\" (\"x\" INT)");
+                st.execute("CREATE TABLE \"a\" (\"y\" INT)");
+                st.execute("SHUTDOWN");
+            }
+            String hash = net.weichware.jtable.security.Sha256.hashHex(legacy);
+            assertThatThrownBy(() -> Workspace.open(locator, store, legacy))
+                    .isInstanceOf(StorageException.class)
+                    .hasMessageContaining("differ only by letter case");
+            assertThat(net.weichware.jtable.security.Sha256.hashHex(legacy)).isEqualTo(hash);
+            try (var dirs = Files.list(locator.workspaceCacheDir())) {
+                assertThat(dirs.toList()).isEmpty();
+            }
+        }
+    }
+
+    @Test
+    void uppercaseProjectSuffixCanBeOpened(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        try (SettingsStore store = store(locator)) {
+            Path lower = root.resolve("manual.jtab.mv.db");
+            try (Workspace ws = Workspace.createInMemory(locator, store)) {
+                ws.withConnection(c -> {
+                    createNoteTable(c);
+                    insertNote(c, "upper");
+                    return null;
+                });
+                ws.markDirty();
+                ws.saveAs(lower);
+            }
+            Path upper = root.resolve("MANUAL.JTAB.MV.DB");
+            Files.move(lower, upper);
+            assertThat(ProjectFiles.physicalPath(upper)).isEqualTo(upper.toAbsolutePath().normalize());
+            assertThat(ProjectFiles.displayName(upper)).isEqualTo("MANUAL");
+            try (Workspace ws = Workspace.open(locator, store, upper)) {
+                assertThat(noteValues(ws)).containsExactly("upper");
+            }
+        }
+    }
+
+    @Test
     void corruptFileFailsCleanlyAndReleasesLockAndWorkspace(@TempDir Path root) throws Exception {
         ConfigLocator locator = TestSupport.locator(root);
         try (SettingsStore store = store(locator)) {

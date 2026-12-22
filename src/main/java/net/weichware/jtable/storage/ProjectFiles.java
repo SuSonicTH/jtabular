@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Locale;
 
 /** Project file naming helpers for {@code <name>.jtab.mv.db}. */
 public final class ProjectFiles {
@@ -25,10 +26,15 @@ public final class ProjectFiles {
         Path absolute = input.toAbsolutePath().normalize();
         Path parent = absolute.getParent();
         String name = absolute.getFileName().toString();
-        if (name.endsWith(MV_DB_SUFFIX)) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(PHYSICAL_SUFFIX)) {
+            // Already a project file path; keep its actual suffix casing (e.g. UPPER.JTAB.MV.DB).
+            return absolute;
+        }
+        if (lower.endsWith(MV_DB_SUFFIX)) {
             name = name.substring(0, name.length() - MV_DB_SUFFIX.length());
         }
-        if (name.endsWith(PROJECT_SUFFIX)) {
+        if (name.toLowerCase(Locale.ROOT).endsWith(PROJECT_SUFFIX)) {
             name = name.substring(0, name.length() - PROJECT_SUFFIX.length());
         }
         if (name.isBlank()) {
@@ -48,10 +54,10 @@ public final class ProjectFiles {
             return file.toString();
         }
         String name = fileName.toString();
-        if (name.endsWith(MV_DB_SUFFIX)) {
+        if (name.toLowerCase(Locale.ROOT).endsWith(MV_DB_SUFFIX)) {
             name = name.substring(0, name.length() - MV_DB_SUFFIX.length());
         }
-        if (name.endsWith(PROJECT_SUFFIX)) {
+        if (name.toLowerCase(Locale.ROOT).endsWith(PROJECT_SUFFIX)) {
             name = name.substring(0, name.length() - PROJECT_SUFFIX.length());
         }
         return name.isBlank() ? file.toString() : name;

@@ -299,7 +299,7 @@ public final class TableAlterService {
             if (SchemaIntrospector.isInternalName(def.name())) {
                 errors.add(label + " (" + def.name() + "): names starting with _jtabular_ are reserved");
             }
-            if (!newNames.add(def.name())) {
+            if (!newNames.add(def.name().toUpperCase(Locale.ROOT))) {
                 errors.add(label + " (" + def.name() + "): duplicate column name");
                 continue;
             }

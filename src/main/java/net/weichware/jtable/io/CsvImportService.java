@@ -82,7 +82,7 @@ public final class CsvImportService {
             if (SchemaIntrospector.isInternalName(column.name())) {
                 throw new CsvImportException(label + ": names starting with _jtabular_ are reserved");
             }
-            if (!names.add(column.name())) {
+            if (!names.add(CsvHeaders.identifierKey(column.name()))) {
                 throw new CsvImportException(label + ": duplicate column name \"" + column.name() + "\"");
             }
             try {
@@ -152,7 +152,7 @@ public final class CsvImportService {
                         + "\" maps to unknown target column \"" + targetName + "\" in table \""
                         + targetMeta.ref().name() + "\"");
             }
-            if (!used.add(target.name())) {
+            if (!used.add(CsvHeaders.identifierKey(target.name()))) {
                 throw new CsvImportException("Target column \"" + target.name()
                         + "\" is mapped more than once");
             }

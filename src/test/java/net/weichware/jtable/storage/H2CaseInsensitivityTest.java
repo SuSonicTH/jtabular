@@ -22,6 +22,13 @@ class H2CaseInsensitivityTest {
     }
 
     @Test
+    void caseSensitiveProbeUrlOmitsCaseInsensitiveSetting(@TempDir Path dir) {
+        String url = H2Urls.caseSensitiveFileUrl(dir.resolve("probe.mv.db"), true);
+        assertThat(url).doesNotContain("CASE_INSENSITIVE_IDENTIFIERS")
+                .contains(";IFEXISTS=TRUE");
+    }
+
+    @Test
     void fileUrlEnablesCaseInsensitiveIdentifiers(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("ci.jtab.mv.db");
         String url = H2Urls.fileUrl(file, false);

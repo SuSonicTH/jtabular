@@ -2,6 +2,7 @@ package net.weichware.jtable.grid;
 
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.concurrent.CancellationException;
 
 /**
  * Cooperative cancellation handle for a running JDBC statement. H2 does not tolerate
@@ -35,6 +36,29 @@ public final class QueryCancel {
     public void clear(Statement statement) {
         if (activeStatement == statement) {
             activeStatement = null;
+        }
+    }
+
+    @FunctionalInterface
+    public interface SqlOperation<T> {
+        T run() throws SQLException;
+    }
+
+    /**
+     * Registers the statement and runs one JDBC operation only if cancellation has not
+     * already been requested. Re-checking immediately before the call closes the gap where a
+     * cancel could arrive after registration but before execution starts.
+     */
+    public <T> T run(Statement statement, SqlOperation<T> operation) throws SQLException {
+        register(statement);
+        try {
+            if (cancelled) {
+                cancelStatement(statement);
+                throw new CancellationException("Materialization cancelled");
+            }
+            return operation.run();
+        } finally {
+            clear(statement);
         }
     }
 
