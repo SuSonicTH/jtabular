@@ -24,13 +24,32 @@ public final class GlobalSettings {
         this.defaults = Collections.unmodifiableMap(new LinkedHashMap<>(defaults));
     }
 
+    /** Global display defaults and default style rules loaded in one connection. */
+    public record Loaded(GlobalSettings settings, List<StyleRule> defaultRules) {
+    }
+
     public static GlobalSettings load(SettingsStore store) {
-        Map<String, String> stored = new LinkedHashMap<>();
-        for (String key : DisplayDefaults.BUILT_IN.keySet()) {
-            store.getWithFallback(SettingsStore.SCOPE_GLOBAL, SettingsStore.OWNER_DEFAULT, key,
-                    DisplayDefaults.BUILT_IN.get(key)).ifPresent(value -> stored.put(key, value));
-        }
+        Map<String, String> stored = store.getScopeWithFallback(
+                SettingsStore.SCOPE_GLOBAL, SettingsStore.OWNER_DEFAULT);
         return new GlobalSettings(DisplayDefaults.completeSnapshot(stored));
+    }
+
+    /**
+     * Loads global display defaults and default style rules together in a single short-lived
+     * connection, falling back to built-ins and no rules (with a warning) on read failure.
+     */
+    public static Loaded loadWithDefaultRules(SettingsStore store) {
+        try {
+            return store.query(connection -> new Loaded(
+                    new GlobalSettings(DisplayDefaults.completeSnapshot(SettingsStore.readScope(
+                            connection, SettingsStore.SCOPE_GLOBAL, SettingsStore.OWNER_DEFAULT))),
+                    List.copyOf(net.weichware.jtable.storage.MetadataSchema.readRules(
+                            connection, "DEFAULT", "DEFAULT"))));
+        } catch (SettingsStore.SettingsException e) {
+            store.recordReadWarning("Settings database could not be read; using built-in defaults ("
+                    + e.getMessage() + ")");
+            return new Loaded(new GlobalSettings(DisplayDefaults.completeSnapshot(Map.of())), List.of());
+        }
     }
 
     /** Persists a complete global display-defaults map into settings.db. */

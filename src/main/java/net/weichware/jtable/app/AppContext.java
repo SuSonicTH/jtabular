@@ -48,6 +48,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -71,6 +72,7 @@ public final class AppContext {
     private volatile DisplayFormats displayFormats;
     private volatile MainWindow window;
     private final List<Path> recentFiles = new ArrayList<>();
+    private final Map<String, String> uiSettings;
     private String startupWarning;
     private volatile boolean sqlImportPartialStateBlocking;
     private final SecretStore secretStore;
@@ -79,15 +81,16 @@ public final class AppContext {
     private final JdbcConnectionFactory jdbcConnections;
 
     private AppContext(ConfigLocator config, SettingsStore settingsStore, GlobalSettings globalSettings,
-                       Workspace workspace, String initialWarning) {
+                       List<StyleRule> globalDefaultRules, Workspace workspace,
+                       Map<String, String> uiStateSnapshot, String initialWarning) {
         this.config = config;
         this.settingsStore = settingsStore;
         this.globalSettings = globalSettings;
         this.workspace = workspace;
-        this.globalSettings.defaults();
-        this.globalDefaultRules = List.copyOf(GlobalSettings.loadDefaultRules(settingsStore));
+        this.globalDefaultRules = List.copyOf(globalDefaultRules);
+        this.uiSettings = new ConcurrentHashMap<>(uiStateSnapshot);
         this.displayFormats = workspace.displayFormats();
-        this.recentFiles.addAll(RecentFiles.load(settingsStore));
+        this.recentFiles.addAll(RecentFiles.parse(uiStateSnapshot.get(RecentFiles.KEY)));
         this.secretStore = new SecretStore(settingsStore);
         this.connectionProfiles = new ConnectionProfileRepository(settingsStore);
         this.driverDownloads = new DriverDownloadManager(settingsStore, config);
@@ -110,10 +113,14 @@ public final class AppContext {
             store.markDegraded(message);
             initWarning = "Settings database unavailable; using built-in defaults (" + message + ")";
         }
-        GlobalSettings global = GlobalSettings.load(store);
+        GlobalSettings.Loaded globals = GlobalSettings.loadWithDefaultRules(store);
+        Map<String, String> uiState = store.getScopeWithFallback(
+                SettingsStore.SCOPE_UI, SettingsStore.OWNER_MAIN);
         Workspace.cleanupStaleWorkspaces(config);
-        Workspace workspace = Workspace.createInMemory(config, store);
-        return new AppContext(config, store, global, workspace, initWarning);
+        Workspace workspace = Workspace.createInMemory(config, store,
+                globals.settings(), globals.defaultRules());
+        return new AppContext(config, store, globals.settings(), globals.defaultRules(),
+                workspace, uiState, initWarning);
     }
 
     public ConfigLocator config() {
@@ -171,10 +178,16 @@ public final class AppContext {
     }
 
     public String uiState(String key, String fallback) {
-        return settingsStore.getUiWithFallback(key, fallback).orElse(fallback);
+        String value = uiSettings.get(key);
+        return value != null ? value : fallback;
     }
 
     public void saveUiState(String key, String value) {
+        if (value == null) {
+            uiSettings.remove(key);
+        } else {
+            uiSettings.put(key, value);
+        }
         settingsStore.putUiBestEffort(key, value);
     }
 

@@ -17,10 +17,27 @@ public final class H2Urls {
      * base path H2 expects in its URL, then appends the file URL prefix.
      */
     public static String fileUrl(Path file, boolean ifExists) {
+        return fileUrl(file, ifExists, false);
+    }
+
+    /**
+     * URL for a private file-backed workspace working copy. Keeps the H2 database open
+     * across short-lived connections (avoiding an open/close fsync per operation) until an
+     * explicit {@code SHUTDOWN} or JVM exit; workspace lifecycle code must shut it down
+     * before deleting, copying or replacing the database file.
+     */
+    public static String workspaceFileUrl(Path file, boolean ifExists) {
+        return fileUrl(file, ifExists, true);
+    }
+
+    private static String fileUrl(Path file, boolean ifExists, boolean keepOpen) {
         String base = basePathString(file);
         StringBuilder url = new StringBuilder("jdbc:h2:file:").append(base)
                 .append(";DB_CLOSE_ON_EXIT=FALSE")
                 .append(CASE_INSENSITIVE_IDENTIFIERS);
+        if (keepOpen) {
+            url.append(";DB_CLOSE_DELAY=-1");
+        }
         if (ifExists) {
             url.append(";IFEXISTS=TRUE");
         }

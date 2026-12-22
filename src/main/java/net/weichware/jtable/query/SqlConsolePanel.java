@@ -60,6 +60,7 @@ public final class SqlConsolePanel extends JPanel {
     private final JLabel statusLabel = new JLabel("Ready");
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicBoolean cancelled = new AtomicBoolean();
+    private boolean historyLoaded;
 
     public SqlConsolePanel(AppContext context, Executor executor) {
         super(new BorderLayout());
@@ -120,8 +121,25 @@ public final class SqlConsolePanel extends JPanel {
         });
 
         installShortcuts();
-        reloadHistory();
         updateButtons();
+    }
+
+    /**
+     * History is read lazily so the hidden SQL dock does not hit settings.db during startup
+     * (and a visible dock does not delay showing the main window).
+     */
+    @Override
+    public void setVisible(boolean visible) {
+        super.setVisible(visible);
+        if (visible && !historyLoaded) {
+            SwingUtilities.invokeLater(this::ensureHistoryLoaded);
+        }
+    }
+
+    private void ensureHistoryLoaded() {
+        if (!historyLoaded && isVisible()) {
+            reloadHistory();
+        }
     }
 
     private void installShortcuts() {
@@ -207,6 +225,7 @@ public final class SqlConsolePanel extends JPanel {
     }
 
     private void reloadHistory() {
+        historyLoaded = true;
         List<HistoryItem> items = new ArrayList<>();
         for (String sql : SqlHistory.load(context.settingsStore())) {
             items.add(new HistoryItem(sql, summarizeHistory(sql)));

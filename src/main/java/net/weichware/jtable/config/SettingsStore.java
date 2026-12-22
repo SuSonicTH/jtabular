@@ -13,6 +13,8 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -154,6 +156,27 @@ public final class SettingsStore implements AutoCloseable {
     }
 
     /**
+     * Reads every setting for a scope/owner in a single short-lived connection.
+     * Absent keys and stored NULL values are omitted.
+     */
+    public Map<String, String> getScope(String scope, String owner) {
+        return runWithRetry(connection -> readScope(connection, scope, owner));
+    }
+
+    /**
+     * Batch variant of {@link #getWithFallback}: reads all settings for a scope/owner in one
+     * connection; on failure records a warning and returns an empty map.
+     */
+    public Map<String, String> getScopeWithFallback(String scope, String owner) {
+        try {
+            return getScope(scope, owner);
+        } catch (SettingsException e) {
+            recordReadFallbackWarning(e);
+            return Map.of();
+        }
+    }
+
+    /**
      * Reads a setting; if the settings database cannot be read (for example because another
      * process is writing it), returns the supplied fallback and records a user-visible warning.
      */
@@ -165,14 +188,14 @@ public final class SettingsStore implements AutoCloseable {
             }
             return Optional.ofNullable(fallback);
         } catch (SettingsException e) {
-            String warning = "Settings database could not be read; using built-in defaults ("
-                    + e.getMessage() + ")";
-            String previous = lastReadWarning.getAndSet(warning);
-            if (previous == null || !previous.equals(warning)) {
-                LOG.warn(warning);
-            }
+            recordReadFallbackWarning(e);
             return Optional.ofNullable(fallback);
         }
+    }
+
+    private void recordReadFallbackWarning(SettingsException e) {
+        recordReadWarning("Settings database could not be read; using built-in defaults ("
+                + e.getMessage() + ")");
     }
 
     public void put(String scope, String owner, String name, String value) {
@@ -257,6 +280,25 @@ public final class SettingsStore implements AutoCloseable {
                 return rs.next() ? Optional.ofNullable(rs.getString(1)) : Optional.empty();
             }
         }
+    }
+
+    static Map<String, String> readScope(Connection connection, String scope, String owner)
+            throws SQLException {
+        Map<String, String> values = new LinkedHashMap<>();
+        try (PreparedStatement ps = connection.prepareStatement(
+                "SELECT name, \"value\" FROM _jtabular_setting_ WHERE scope = ? AND owner = ?")) {
+            ps.setString(1, scope);
+            ps.setString(2, owner);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String value = rs.getString(2);
+                    if (value != null) {
+                        values.put(rs.getString(1), value);
+                    }
+                }
+            }
+        }
+        return values;
     }
 
     static void writeSetting(Connection connection, String scope, String owner, String name, String value)

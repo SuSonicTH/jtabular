@@ -17,17 +17,21 @@ import java.util.List;
 public final class RecentFiles {
 
     public static final int MAX_ENTRIES = 10;
-    private static final String KEY = "recent_files";
+    public static final String KEY = "recent_files";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private RecentFiles() {
     }
 
     public static List<Path> load(SettingsStore store) {
-        String json = store.getUiWithFallback(KEY, "[]").orElse("[]");
+        return parse(store.getUiWithFallback(KEY, "[]").orElse("[]"));
+    }
+
+    /** Parses a recent-files JSON payload (used by the batched UI-state load). */
+    public static List<Path> parse(String json) {
         List<String> raw;
         try {
-            raw = MAPPER.readValue(json, new TypeReference<List<String>>() { });
+            raw = MAPPER.readValue(json == null ? "[]" : json, new TypeReference<List<String>>() { });
         } catch (IOException | RuntimeException e) {
             raw = List.of();
         }

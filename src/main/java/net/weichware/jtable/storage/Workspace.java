@@ -127,8 +127,21 @@ public final class Workspace implements AutoCloseable {
         return createInMemory(config, settingsStore, StorageOperations.defaults());
     }
 
+    /** Creates an in-memory workspace using already-loaded global defaults/rules. */
+    public static Workspace createInMemory(ConfigLocator config, SettingsStore settingsStore,
+                                           GlobalSettings global, List<StyleRule> defaultRules) {
+        return createInMemory(config, settingsStore, StorageOperations.defaults(), global, defaultRules);
+    }
+
     public static Workspace createInMemory(ConfigLocator config, SettingsStore settingsStore,
                                            StorageOperations ops) {
+        GlobalSettings.Loaded loaded = GlobalSettings.loadWithDefaultRules(settingsStore);
+        return createInMemory(config, settingsStore, ops, loaded.settings(), loaded.defaultRules());
+    }
+
+    public static Workspace createInMemory(ConfigLocator config, SettingsStore settingsStore,
+                                           StorageOperations ops, GlobalSettings global,
+                                           List<StyleRule> defaultRules) {
         StorageOperations operations = ops == null ? StorageOperations.defaults() : ops;
         Path workspaceDir = null;
         WorkspaceLock lock = null;
@@ -142,9 +155,7 @@ public final class Workspace implements AutoCloseable {
                     workspaceDir.resolve("workspace.mv.db"), url, true, lock);
             lock = null; // ownership transferred
             try (Connection connection = DriverManager.getConnection(url, "sa", "")) {
-                GlobalSettings global = GlobalSettings.load(settingsStore);
-                MetadataSchema.initialize(connection, global.defaults(),
-                        GlobalSettings.loadDefaultRules(settingsStore));
+                MetadataSchema.initialize(connection, global.defaults(), defaultRules);
                 workspace.refreshRememberedMemory(connection);
             } catch (SQLException | RuntimeException e) {
                 workspace.forceCleanupAfterFailedInit();
@@ -191,7 +202,7 @@ public final class Workspace implements AutoCloseable {
             StorageFiles.ensureFreeSpace(operations, workspaceDir, sourceSize);
             Path workspaceFile = workspaceDir.resolve("workspace.mv.db");
             operations.copy(physical, workspaceFile);
-            String url = H2Urls.fileUrl(workspaceFile, true);
+            String url = H2Urls.workspaceFileUrl(workspaceFile, true);
             Workspace workspace = new Workspace(config, settingsStore, operations, workspaceDir,
                     workspaceFile, url, false, lock);
             lock = null; // transferred
@@ -199,9 +210,8 @@ public final class Workspace implements AutoCloseable {
             workspace.targetLock = sidecar;
             sidecar = null; // transferred
             try (Connection connection = DriverManager.getConnection(url, "sa", "")) {
-                GlobalSettings global = GlobalSettings.load(settingsStore);
-                MetadataSchema.initialize(connection, global.defaults(),
-                        GlobalSettings.loadDefaultRules(settingsStore));
+                GlobalSettings.Loaded loaded = GlobalSettings.loadWithDefaultRules(settingsStore);
+                MetadataSchema.initialize(connection, loaded.settings().defaults(), loaded.defaultRules());
                 workspace.refreshRememberedMemory(connection);
             } catch (StorageException e) {
                 workspace.forceCleanupAfterFailedInit();
@@ -243,6 +253,7 @@ public final class Workspace implements AutoCloseable {
     private void forceCleanupAfterFailedInit() {
         closed = true;
         closeAllSessions();
+        shutdownDatabaseQuietly();
         closeQuietly(targetLock);
         targetLock = null;
         closeQuietly(appLock);
@@ -777,7 +788,7 @@ public final class Workspace implements AutoCloseable {
                     if (!memory) {
                         recreateDatabaseFile();
                     }
-                    String createUrl = memory ? dbUrl : H2Urls.fileUrl(workspaceFile, false);
+                    String createUrl = memory ? dbUrl : H2Urls.workspaceFileUrl(workspaceFile, false);
                     connection = DriverManager.getConnection(createUrl, "sa", "");
                 } else {
                     try {
@@ -790,7 +801,7 @@ public final class Workspace implements AutoCloseable {
                             recreateDatabaseFile();
                             recreatedWorkspace = true;
                         }
-                        String createUrl = memory ? dbUrl : H2Urls.fileUrl(workspaceFile, false);
+                        String createUrl = memory ? dbUrl : H2Urls.workspaceFileUrl(workspaceFile, false);
                         connection = DriverManager.getConnection(createUrl, "sa", "");
                         recreatedWorkspace = true;
                     }
@@ -827,6 +838,9 @@ public final class Workspace implements AutoCloseable {
     }
 
     private void recreateDatabaseFile() throws IOException {
+        // A persistent workspace database keeps its file open until SHUTDOWN, even when no
+        // JDBC connection is currently checked out.
+        shutdownDatabaseQuietly();
         Files.deleteIfExists(workspaceFile);
         Path trace = workspaceFile.resolveSibling(workspaceFile.getFileName().toString()
                 .replace(".mv.db", ".trace.db"));
@@ -871,14 +885,15 @@ public final class Workspace implements AutoCloseable {
 
                 StorageFiles.ensureFreeSpace(ops, candidateDir, Files.size(dump));
                 candidateFile = candidateDir.resolve("workspace.mv.db");
-                candidateUrl = H2Urls.fileUrl(candidateFile, false);
+                // File-backed workspaces keep their database open across short-lived connections
+                // until an explicit SHUTDOWN (before replacement, recovery or close).
+                candidateUrl = H2Urls.workspaceFileUrl(candidateFile, false);
                 try (Connection candidate = DriverManager.getConnection(candidateUrl, "sa", "")) {
                     try (Statement st = candidate.createStatement()) {
                         st.execute("RUNSCRIPT FROM '" + sqlLiteral(dump.toAbsolutePath().toString()) + "'");
-                        // SCRIPT output from the in-memory DB contains SET DB_CLOSE_DELAY -1;
-                        // reset it so the promoted file workspace closes normally when its
-                        // last connection closes (needed for file replacement/recovery).
-                        st.execute("SET DB_CLOSE_DELAY 0");
+                        // SCRIPT output from the in-memory DB already sets DB_CLOSE_DELAY -1;
+                        // keep it explicit for promoted file workspaces.
+                        st.execute("SET DB_CLOSE_DELAY -1");
                     }
                     String version = MetadataSchema.getMeta(candidate, "format_version");
                     if (!Integer.toString(MetadataSchema.FORMAT_VERSION).equals(version)) {
@@ -891,6 +906,9 @@ public final class Workspace implements AutoCloseable {
                                 + beforeCounts + " -> " + afterCounts + ")");
                     }
                 }
+                // Close the candidate database explicitly now that validation succeeded; it is
+                // reopened lazily through the persistent workspace URL after the swap.
+                shutdownDatabaseQuietly(candidateUrl);
 
                 // Shut down the memory DB only after the candidate has been fully validated.
                 try (Connection old = DriverManager.getConnection(dbUrl, "sa", "");
@@ -913,6 +931,7 @@ public final class Workspace implements AutoCloseable {
                 deleteQuietly(oldDir);
                 bumpGeneration();
             } catch (IOException | SQLException | RuntimeException e) {
+                shutdownDatabaseQuietly(candidateUrl);
                 closeQuietly(candidateLock);
                 deleteQuietly(candidateDir);
                 if (e instanceof StorageException se) {
@@ -1036,9 +1055,32 @@ public final class Workspace implements AutoCloseable {
     }
 
     private void shutdownDatabase() throws SQLException {
-        try (Connection connection = DriverManager.getConnection(dbUrl, "sa", "");
+        shutdownDatabase(dbUrl);
+    }
+
+    private static void shutdownDatabase(String url) throws SQLException {
+        try (Connection connection = DriverManager.getConnection(url, "sa", "");
              Statement statement = connection.createStatement()) {
             statement.execute("SHUTDOWN");
+        }
+    }
+
+    private void shutdownDatabaseQuietly() {
+        try {
+            shutdownDatabase();
+        } catch (SQLException | RuntimeException e) {
+            LOG.debug("Workspace database shutdown reported: {}", e.getMessage());
+        }
+    }
+
+    private static void shutdownDatabaseQuietly(String url) {
+        if (url == null) {
+            return;
+        }
+        try {
+            shutdownDatabase(url);
+        } catch (SQLException | RuntimeException e) {
+            LOG.debug("Workspace database shutdown reported: {}", e.getMessage());
         }
     }
 
