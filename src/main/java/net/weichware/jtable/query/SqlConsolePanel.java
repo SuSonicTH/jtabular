@@ -1,6 +1,8 @@
 package net.weichware.jtable.query;
 
 import net.weichware.jtable.app.AppContext;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
 
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
@@ -11,7 +13,6 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
@@ -50,7 +51,7 @@ public final class SqlConsolePanel extends JPanel {
 
     private final AppContext context;
     private final Executor executor;
-    private final JTextArea editor = new JTextArea(8, 80);
+    private final RSyntaxTextArea editor = new RSyntaxTextArea(8, 80);
     private final JButton runButton = new JButton("Run");
     private final JButton runSelectionButton = new JButton("Run Selection");
     private final JButton cancelButton = new JButton("Cancel");
@@ -70,9 +71,13 @@ public final class SqlConsolePanel extends JPanel {
         setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, javax.swing.UIManager.getColor("Component.borderColor")));
 
         editor.setFont(new Font(Font.MONOSPACED, Font.PLAIN, Math.max(12, editor.getFont().getSize())));
+        editor.setSyntaxEditingStyle(SyntaxConstants.SYNTAX_STYLE_SQL);
         editor.setLineWrap(false);
-        editor.setWrapStyleWord(false);
+        editor.setTabsEmulated(true);
+        editor.setTabSize(4);
+        editor.setHighlightCurrentLine(false);
         editor.setToolTipText("SQL script (Ctrl+Enter run all, Ctrl+Shift+Enter run selection)");
+        refreshEditorTheme();
 
         JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
         toolbar.add(new JLabel("SQL Console"));
@@ -82,6 +87,8 @@ public final class SqlConsolePanel extends JPanel {
         toolbar.add(clearButton);
         toolbar.add(new JLabel("History:"));
         historyCombo.setPrototypeDisplayValue(new HistoryItem("", "(history)"));
+        Dimension historySize = historyCombo.getPreferredSize();
+        historyCombo.setPreferredSize(new Dimension(historySize.width * 3, historySize.height));
         historyCombo.setMaximumRowCount(12);
         toolbar.add(historyCombo);
         toolbar.add(clearHistoryButton);
@@ -222,6 +229,11 @@ public final class SqlConsolePanel extends JPanel {
     /** Called by the main window when lifecycle busy state changes. */
     public void refreshEnabledState() {
         updateButtons();
+    }
+
+    /** Reapplies the SQL editor theme after the application light/dark theme switches. */
+    public void refreshEditorTheme() {
+        SqlEditorTheme.apply(editor);
     }
 
     private void reloadHistory() {

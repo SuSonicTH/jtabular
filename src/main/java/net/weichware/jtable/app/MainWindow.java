@@ -634,6 +634,9 @@ public final class MainWindow extends JFrame {
             FlatLightLaf.setup();
         }
         SwingUtilities.updateComponentTreeUI(this);
+        if (sqlConsolePanel != null) {
+            sqlConsolePanel.refreshEditorTheme();
+        }
         applyThemeBorders();
         context.saveUiState(UI_THEME, darkTheme ? "dark" : "light");
         for (TableTab tab : allTabs()) {

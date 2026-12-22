@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE RSyntaxTheme SYSTEM "theme.dtd">
+
+<RSyntaxTheme version="1.0">
+
+	<background color="3c3f41" />
+	<caret color="bbbbbb" />
+	<selection useFG="false" bg="4b6eaf" roundedEdges="false" />
+	<currentLineHighlight color="45494a" fade="false" />
+	<marginLine fg="4b5059" />
+	<markAllHighlight color="705a1a" />
+	<markOccurrencesHighlight color="5b7179" border="false" />
+	<matchedBracket fg="6a8088" bg="6b8189" highlightBoth="false" animate="true" />
+	<hyperlinks fg="589df6" />
+	<secondaryLanguages>
+		<language index="1" bg="333344" />
+		<language index="2" bg="223322" />
+		<language index="3" bg="332222" />
+	</secondaryLanguages>
+
+	<gutterBorder color="55595c" />
+	<lineNumbers fg="909396" currentFG="c9c9c9" />
+	<foldIndicator fg="6a8088" armedFg="c9c9c9" iconBg="3c3f41" iconArmedBg="4b5059" />
+	<iconRowHeader activeLineRange="589df6" />
+
+	<tokenStyles>
+		<style token="IDENTIFIER" fg="a9b7c6" />
+		<style token="RESERVED_WORD" fg="cc7832" bold="true" />
+		<style token="RESERVED_WORD_2" fg="cc7832" bold="true" />
+		<style token="ANNOTATION" fg="bbb529" />
+		<style token="COMMENT_DOCUMENTATION" fg="7a8b98" italic="true" />
+		<style token="COMMENT_EOL" fg="7a8b98" italic="true" />
+		<style token="COMMENT_MULTILINE" fg="7a8b98" italic="true" />
+		<style token="COMMENT_KEYWORD" fg="cc7832" bold="true" />
+		<style token="COMMENT_MARKUP" fg="7a8b98" />
+		<style token="FUNCTION" fg="ffc66d" />
+		<style token="DATA_TYPE" fg="6897bb" bold="true" />
+		<style token="LITERAL_BOOLEAN" fg="cc7832" bold="true" />
+		<style token="LITERAL_NUMBER_DECIMAL_INT" fg="6897bb" />
+		<style token="LITERAL_NUMBER_FLOAT" fg="6897bb" />
+		<style token="LITERAL_NUMBER_HEXADECIMAL" fg="6897bb" />
+		<style token="LITERAL_STRING_DOUBLE_QUOTE" fg="6a8759" />
+		<style token="LITERAL_CHAR" fg="6a8759" />
+		<style token="LITERAL_BACKQUOTE" fg="6a8759" />
+		<style token="OPERATOR" fg="a9b7c6" />
+		<style token="SEPARATOR" fg="a9b7c6" />
+		<style token="VARIABLE" fg="c77dbb" bold="true" />
+		<style token="WHITESPACE" fg="a9b7c6" />
+		<style token="ERROR_IDENTIFIER" fg="a9b7c6" bg="a33b3b" />
+		<style token="ERROR_NUMBER_FORMAT" fg="a9b7c6" bg="a33b3b" />
+		<style token="ERROR_STRING_DOUBLE" fg="a9b7c6" bg="a33b3b" />
+		<style token="ERROR_CHAR" fg="a9b7c6" bg="a33b3b" />
+	</tokenStyles>
+
+</RSyntaxTheme>

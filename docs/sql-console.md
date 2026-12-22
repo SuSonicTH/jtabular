@@ -12,7 +12,8 @@ The console opens as a dock below the table area. Toggle it again to hide it.
 
 ## Run statements
 
-1. Type one or more SQL statements in the editor.
+1. Type one or more SQL statements in the editor. SQL keywords, strings, quoted identifiers,
+   numbers, operators, and comments are syntax-highlighted, matching the light or dark theme.
 2. Run all statements with **Ctrl/Cmd+Enter**, or click **Run**.
 3. To run only part of the script, select the text and press **Ctrl/Cmd+Shift+Enter** (or click
    **Run Selection**). If nothing is selected, Run Selection runs the whole editor content.
@@ -22,6 +23,10 @@ counts, timing, and error position. Transaction-control statements are rejected.
 
 Use **Cancel** to interrupt a running statement or result streaming, and **Clear** to clear the
 editor. The history dropdown lists recent SQL; **Clear History** removes it.
+
+Dollar-quoted blocks (`$$...$$`) and nested block comments are still recognized when splitting
+and executing statements, but the editor's built-in SQL lexer may not color their bodies as
+special tokens.
 
 ## Work with result tabs
 
