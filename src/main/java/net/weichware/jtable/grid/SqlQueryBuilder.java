@@ -53,17 +53,19 @@ public final class SqlQueryBuilder {
     }
 
     /**
-     * Fast page query for tables ordered by {@code _ROWID_}: fetches an inclusive rowid
-     * range instead of using {@code OFFSET}, which otherwise scans all skipped rows.
+     * Fast page query for default ordering by a dense key column (rowid or single numeric
+     * primary key): fetches an inclusive key range instead of using {@code OFFSET}, which
+     * otherwise scans all skipped rows.
      */
-    public static QuerySql selectRowIdRangePageSql(TableMeta meta, long firstRowId, long lastRowId, int limit) {
-        String rowId = columnSql(null, RowIdentity.ROWID_COLUMN);
+    public static QuerySql selectOrderedRangePageSql(TableMeta meta, String keyColumn, long firstKey,
+                                                     long lastKey, int limit) {
+        String keyRef = columnSql(null, keyColumn);
         String sql = "SELECT " + projectionList(meta, null)
                 + " FROM " + tableSql(meta)
-                + " WHERE " + rowId + " BETWEEN ? AND ?"
-                + " ORDER BY " + rowId + " ASC"
+                + " WHERE " + keyRef + " BETWEEN ? AND ?"
+                + " ORDER BY " + keyRef + " ASC"
                 + " LIMIT ?";
-        return new QuerySql(sql, List.of(firstRowId, lastRowId, limit));
+        return new QuerySql(sql, List.of(firstKey, lastKey, limit));
     }
 
     /** CTAS creating the empty local temporary key table with inferred key/pos types. */
@@ -103,6 +105,12 @@ public final class SqlQueryBuilder {
             sql.append(" WHERE ").append(where);
         }
         return new QuerySql(sql.toString(), params);
+    }
+
+    /** Index on the materialized position column so page fetches do not scan all keys. */
+    public static String createKeysIndexSql(String tempName) {
+        return "CREATE INDEX " + SqlIdentifiers.quote(tempName + "_pos") + " ON "
+                + SqlIdentifiers.quote(tempName) + " (" + SqlIdentifiers.quote(POS_COLUMN) + ")";
     }
 
     /** Materialized-path page fetch joined back to the base table by identity keys. */

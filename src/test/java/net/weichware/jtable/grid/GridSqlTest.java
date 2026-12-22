@@ -305,6 +305,7 @@ class GridSqlTest {
                 try (Statement st = c.createStatement()) {
                     st.execute("CREATE TABLE t(a INT, b INT, grp INT, name VARCHAR(20), data CLOB, PRIMARY KEY(b, a))");
                     st.execute("CREATE TABLE r(v VARCHAR(20), code INT, doc BLOB)");
+                    st.execute("CREATE TABLE pk_dense(id BIGINT PRIMARY KEY, v VARCHAR(20))");
                     st.execute("CREATE TABLE norowid_less(v VARCHAR(20))");
                 }
                 try (PreparedStatement ps = c.prepareStatement("INSERT INTO t VALUES (?, ?, ?, ?, ?)")) {
@@ -323,6 +324,14 @@ class GridSqlTest {
                         ps.setString(1, "v" + i);
                         ps.setInt(2, i % 4);
                         ps.setBytes(3, new byte[]{(byte) i});
+                        ps.addBatch();
+                    }
+                    ps.executeBatch();
+                }
+                try (PreparedStatement ps = c.prepareStatement("INSERT INTO pk_dense VALUES (?, ?)")) {
+                    for (int i = 0; i < 600; i++) {
+                        ps.setLong(1, i + 1);
+                        ps.setString(2, "pk-" + i);
                         ps.addBatch();
                     }
                     ps.executeBatch();
@@ -370,6 +379,12 @@ class GridSqlTest {
             Object[][] rowidDeep = GridDataService.fetchDirectPage(ws, r, FilterSet.empty(), List.of(), 500, 20);
             assertThat(rowidDeep.length).isEqualTo(20);
             assertThat(rowidDeep[0][0]).isEqualTo("v500");
+            TableMeta pkDense = ws.loadTable(new TableRef("PUBLIC", "PK_DENSE"));
+            assertThat(pkDense.hasPrimaryKey()).isTrue();
+            Object[][] pkDeep = GridDataService.fetchDirectPage(ws, pkDense, FilterSet.empty(), List.of(),
+                    500, 20);
+            assertThat(pkDeep.length).isEqualTo(20);
+            assertThat(pkDeep[0][1]).isEqualTo("pk-500");
             try (Workspace.Session session = ws.openSession()) {
                 GridDataService.materializeKeys(session, r, FilterSet.empty(),
                         List.of(new SortKey("CODE", SortDirection.DESC)), "jmat_r");

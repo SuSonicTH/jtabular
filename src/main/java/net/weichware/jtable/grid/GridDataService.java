@@ -38,12 +38,11 @@ public final class GridDataService {
 
     public static Object[][] fetchDirectPage(Workspace workspace, TableMeta meta, FilterSet filters,
                                              List<SortKey> sorts, long offset, int limit) {
-        boolean rowIdOrdered = meta.usesRowId()
-                && (filters == null || filters.isEmpty())
+        boolean defaultOrder = (filters == null || filters.isEmpty())
                 && (sorts == null || sorts.isEmpty());
         return workspace.withConnection(connection -> {
-            if (rowIdOrdered && offset >= 0 && limit > 0) {
-                Object[][] fast = tryFetchRowIdRangePage(connection, meta, offset, limit);
+            if (defaultOrder && offset >= 0 && limit > 0) {
+                Object[][] fast = tryFetchOrderedRangePage(connection, meta, offset, limit);
                 if (fast != null) {
                     return fast;
                 }
@@ -53,36 +52,49 @@ public final class GridDataService {
         });
     }
 
-    private static Object[][] tryFetchRowIdRangePage(Connection connection, TableMeta meta, long offset,
-                                                     int limit) throws SQLException {
-        long minRowId;
-        long maxRowId;
+    private static Object[][] tryFetchOrderedRangePage(Connection connection, TableMeta meta, long offset,
+                                                       int limit) throws SQLException {
+        String keyColumn;
+        String keyRef;
+        if (meta.usesRowId()) {
+            keyColumn = RowIdentity.ROWID_COLUMN;
+            keyRef = keyColumn;
+        } else if (meta.primaryKeyColumns().size() == 1
+                && meta.primaryKeyColumns().get(0).category() == net.weichware.jtable.model.DataCategory.INTEGER) {
+            keyColumn = meta.primaryKeyColumns().get(0).name();
+            keyRef = SqlIdentifiers.quote(keyColumn);
+        } else {
+            return null;
+        }
+        long minKey;
+        long maxKey;
         long count;
-        String rowId = RowIdentity.ROWID_COLUMN;
         String table = SqlIdentifiers.qualified(meta.ref().schema(), meta.ref().name());
         try (Statement st = connection.createStatement();
-             ResultSet rs = st.executeQuery("SELECT MIN(" + rowId + "), MAX(" + rowId + "), COUNT(*) FROM "
+             ResultSet rs = st.executeQuery("SELECT MIN(" + keyRef + "), MAX(" + keyRef + "), COUNT(*) FROM "
                      + table)) {
             if (!rs.next()) {
                 return new Object[0][];
             }
-            minRowId = rs.getLong(1);
-            maxRowId = rs.getLong(2);
+            minKey = rs.getLong(1);
+            maxKey = rs.getLong(2);
             count = rs.getLong(3);
         }
-        if (count == 0 || minRowId == 0 && maxRowId == 0) {
+        if (count == 0) {
             return new Object[0][];
         }
-        // Only use rowid arithmetic when rowids are dense; otherwise fall back to OFFSET.
-        if (maxRowId < minRowId || maxRowId - minRowId != count - 1) {
+        // Only use key arithmetic when the ordered keys are dense; otherwise fall back to OFFSET.
+        if (maxKey < minKey
+                || java.math.BigInteger.valueOf(maxKey).subtract(java.math.BigInteger.valueOf(minKey))
+                        .compareTo(java.math.BigInteger.valueOf(count - 1)) != 0) {
             return null;
         }
         if (offset >= count) {
             return new Object[0][];
         }
-        long firstRowId = minRowId + offset;
-        long lastRowId = Math.min(maxRowId, firstRowId + limit - 1L);
-        QuerySql query = SqlQueryBuilder.selectRowIdRangePageSql(meta, firstRowId, lastRowId, limit);
+        long firstKey = minKey + offset;
+        long lastKey = Math.min(maxKey, firstKey + limit - 1L);
+        QuerySql query = SqlQueryBuilder.selectOrderedRangePageSql(meta, keyColumn, firstKey, lastKey, limit);
         return fetchPage(connection, meta, query, limit);
     }
 
@@ -106,6 +118,7 @@ public final class GridDataService {
                                        List<SortKey> sorts, String tempName) {
         String createSql = SqlQueryBuilder.createEmptyKeysTableSql(meta, sorts, tempName);
         QuerySql insert = SqlQueryBuilder.insertKeysSql(meta, filters, sorts, tempName);
+        String indexSql = SqlQueryBuilder.createKeysIndexSql(tempName);
         session.execute(connection -> {
             try (Statement statement = connection.createStatement()) {
                 statement.execute(createSql);
@@ -117,6 +130,11 @@ public final class GridDataService {
                 ps.executeUpdate();
             } catch (SQLException e) {
                 throw new StorageException("Could not materialize ordered row keys: " + e.getMessage(), e);
+            }
+            try (Statement statement = connection.createStatement()) {
+                statement.execute(indexSql);
+            } catch (SQLException e) {
+                throw new StorageException("Could not index materialized row keys: " + e.getMessage(), e);
             }
             return null;
         });
