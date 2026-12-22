@@ -243,7 +243,12 @@ public final class GridDataController implements AutoCloseable {
         int chunkIndex = row / GridTuning.CHUNK_SIZE;
         Object[] result = null;
         boolean loaded = false;
+        boolean fetchCurrent = false;
+        boolean prefetchNext = false;
         synchronized (lock) {
+            if (closed || !ready || loading || row >= rowCount) {
+                return null;
+            }
             Object[][] page = chunks.get(chunkIndex);
             if (page != null) {
                 loaded = true;
@@ -251,15 +256,28 @@ public final class GridDataController implements AutoCloseable {
                 if (indexInChunk < page.length) {
                     result = page[indexInChunk];
                 }
+                int nextChunk = chunkIndex + 1;
+                if (nextChunk < chunkCount(rowCount)
+                        && !chunks.containsKey(nextChunk)
+                        && !isInFlight(nextChunk)) {
+                    prefetchNext = true;
+                }
+            } else if (!isInFlight(chunkIndex)) {
+                fetchCurrent = true;
             }
         }
-        if (loaded) {
+        if (fetchCurrent) {
+            ensureChunk(chunkIndex);
+        } else if (prefetchNext) {
             // Fetch the next page ahead of scrolling (bounded by the 32-chunk LRU).
             ensureChunk(chunkIndex + 1);
-            return result;
         }
-        ensureChunk(chunkIndex);
-        return null;
+        return loaded ? result : null;
+    }
+
+    private boolean isInFlight(int chunkIndex) {
+        Long existing = inFlight.get(chunkIndex);
+        return existing != null && existing == token;
     }
 
     /** True when the row's chunk is currently cached (no fetch triggered). */

@@ -19,10 +19,17 @@ public final class DisplayFormats {
 
     private final Map<String, String> values;
     private final Locale locale;
+    private final ThreadLocal<DecimalFormat> cachedDecimalFormat;
+    private volatile DateTimeFormatter cachedDateFormatter;
+    private volatile DateTimeFormatter cachedTimeFormatter;
+    private volatile DateTimeFormatter cachedTimestampFormatter;
+    private volatile DateTimeFormatter cachedTimestampTzFormatter;
 
     public DisplayFormats(Map<String, String> values, Locale locale) {
         this.values = DisplayDefaults.completeSnapshot(values);
         this.locale = locale == null ? Locale.getDefault() : locale;
+        this.cachedDecimalFormat = ThreadLocal.withInitial(
+                () -> createDecimalFormat(get(DisplayDefaults.KEY_DECIMAL_FORMAT)));
     }
 
     public static DisplayFormats defaults() {
@@ -46,19 +53,41 @@ public final class DisplayFormats {
     }
 
     public DateTimeFormatter dateFormatter() {
-        return dateFormatter(get(DisplayDefaults.KEY_DATE_FORMAT), DisplayDefaults.KEY_DATE_FORMAT);
+        DateTimeFormatter formatter = cachedDateFormatter;
+        if (formatter == null) {
+            formatter = dateFormatter(get(DisplayDefaults.KEY_DATE_FORMAT), DisplayDefaults.KEY_DATE_FORMAT);
+            cachedDateFormatter = formatter;
+        }
+        return formatter;
     }
 
     public DateTimeFormatter timeFormatter() {
-        return dateFormatter(get(DisplayDefaults.KEY_TIME_FORMAT), DisplayDefaults.KEY_TIME_FORMAT);
+        DateTimeFormatter formatter = cachedTimeFormatter;
+        if (formatter == null) {
+            formatter = dateFormatter(get(DisplayDefaults.KEY_TIME_FORMAT), DisplayDefaults.KEY_TIME_FORMAT);
+            cachedTimeFormatter = formatter;
+        }
+        return formatter;
     }
 
     public DateTimeFormatter timestampFormatter() {
-        return dateFormatter(get(DisplayDefaults.KEY_TIMESTAMP_FORMAT), DisplayDefaults.KEY_TIMESTAMP_FORMAT);
+        DateTimeFormatter formatter = cachedTimestampFormatter;
+        if (formatter == null) {
+            formatter = dateFormatter(get(DisplayDefaults.KEY_TIMESTAMP_FORMAT),
+                    DisplayDefaults.KEY_TIMESTAMP_FORMAT);
+            cachedTimestampFormatter = formatter;
+        }
+        return formatter;
     }
 
     public DateTimeFormatter timestampTzFormatter() {
-        return dateFormatter(get(DisplayDefaults.KEY_TIMESTAMP_TZ_FORMAT), DisplayDefaults.KEY_TIMESTAMP_TZ_FORMAT);
+        DateTimeFormatter formatter = cachedTimestampTzFormatter;
+        if (formatter == null) {
+            formatter = dateFormatter(get(DisplayDefaults.KEY_TIMESTAMP_TZ_FORMAT),
+                    DisplayDefaults.KEY_TIMESTAMP_TZ_FORMAT);
+            cachedTimestampTzFormatter = formatter;
+        }
+        return formatter;
     }
 
     private static DateTimeFormatter dateFormatter(String pattern, String builtInKey) {
@@ -70,10 +99,14 @@ public final class DisplayFormats {
     }
 
     public DecimalFormat decimalFormat() {
-        return decimalFormat(get(DisplayDefaults.KEY_DECIMAL_FORMAT));
+        return cachedDecimalFormat.get();
     }
 
     public DecimalFormat decimalFormat(String pattern) {
+        return createDecimalFormat(pattern);
+    }
+
+    private DecimalFormat createDecimalFormat(String pattern) {
         try {
             if (pattern == null || (pattern.indexOf('0') < 0 && pattern.indexOf('#') < 0)) {
                 throw new IllegalArgumentException("Numeric pattern needs a digit placeholder");

@@ -367,6 +367,9 @@ class GridSqlTest {
             assertThat(r.usesRowId()).isTrue();
             assertThat(SqlQueryBuilder.selectPageSql(r, FilterSet.empty(), List.of(), 0, 10).sql())
                     .contains("_ROWID_ AS \"__jtab_rowid\"");
+            Object[][] rowidDeep = GridDataService.fetchDirectPage(ws, r, FilterSet.empty(), List.of(), 500, 20);
+            assertThat(rowidDeep.length).isEqualTo(20);
+            assertThat(rowidDeep[0][0]).isEqualTo("v500");
             try (Workspace.Session session = ws.openSession()) {
                 GridDataService.materializeKeys(session, r, FilterSet.empty(),
                         List.of(new SortKey("CODE", SortDirection.DESC)), "jmat_r");

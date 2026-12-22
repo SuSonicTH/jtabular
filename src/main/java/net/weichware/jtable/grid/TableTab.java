@@ -66,6 +66,7 @@ import java.awt.event.MouseEvent;
 import java.beans.PropertyChangeEvent;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -97,6 +98,9 @@ public final class TableTab {
     private DisplayFormats formats;
     private ColumnDisplayLayout layout;
     private List<StyleRule> styleRules = List.of();
+    private ColumnDisplayLayout cachedColumnFormatsLayout;
+    private DisplayFormats cachedColumnFormatsBase;
+    private final Map<String, DisplayFormats> cachedColumnFormats = new HashMap<>();
 
     private final JPanel panel = new JPanel(new BorderLayout());
     private final JPanel centerArea = new JPanel(new BorderLayout());
@@ -1931,7 +1935,15 @@ public final class TableTab {
     }
 
     private DisplayFormats formatsForColumn(ColumnMeta column) {
-        return layout.formatsFor(column, formats);
+        if (column == null) {
+            return formats;
+        }
+        if (cachedColumnFormatsLayout != layout || cachedColumnFormatsBase != formats) {
+            cachedColumnFormatsLayout = layout;
+            cachedColumnFormatsBase = formats;
+            cachedColumnFormats.clear();
+        }
+        return cachedColumnFormats.computeIfAbsent(column.name(), name -> layout.formatsFor(column, formats));
     }
 
     private void applyColumnLayout() {
@@ -2302,21 +2314,33 @@ public final class TableTab {
     }
 
     private final class GridCellRenderer extends DefaultTableCellRenderer {
+        private static final javax.swing.border.Border CELL_BORDER = BorderFactory.createEmptyBorder(0, 4, 0, 4);
+        private Font cachedFontBase;
+        private Font cachedFontPlain;
+        private Font cachedFontBold;
+        private Font cachedFontItalic;
+        private Font cachedFontBoldItalic;
+
         @Override
         public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
                                                        boolean hasFocus, int row, int viewColumn) {
             int modelColumn = table.convertColumnIndexToModel(viewColumn);
             ColumnMeta column = modelColumn >= 0 && modelColumn < meta.columns().size()
                     ? meta.columns().get(modelColumn) : null;
-            Object actual = column == null ? value : model.getValueAt(row, modelColumn);
+            Object actual = value;
+            if (actual == null && column != null) {
+                actual = model.getValueAt(row, modelColumn);
+            }
             boolean pending = column != null && model.isPending(row, modelColumn);
-            String text = TypeConverter.formatForDisplay(actual, column, formatsForColumn(column));
+            DisplayFormats columnFormats = formatsForColumn(column);
+            ColumnDisplay display = column == null ? null : layout.display(column.name());
+            String text = TypeConverter.formatForDisplay(actual, column, columnFormats);
             if (pending) {
                 text = text + " …";
             }
             setText(text);
             setOpaque(true);
-            setHorizontalAlignment(alignmentFor(column));
+            setHorizontalAlignment(alignmentFor(display, column));
             int fontStyle = pending ? Font.ITALIC : Font.PLAIN;
             Color bg = isSelected ? table.getSelectionBackground() : table.getBackground();
             Color fg = isSelected ? table.getSelectionForeground() : table.getForeground();
@@ -2325,9 +2349,8 @@ public final class TableTab {
                         ? UIManager.getColor("Component.accentColor") : new Color(42, 120, 200));
             }
             if (column != null && !styleRules.isEmpty()) {
-                ColumnDisplay display = layout.display(column.name());
                 StyleRuleEvaluator.Result style = StyleRuleEvaluator.evaluate(styleRules, column,
-                        display == null ? column.name() : display.label(), actual, formatsForColumn(column));
+                        display == null ? column.name() : display.label(), actual, columnFormats);
                 if (style.fgArgb() != null) {
                     fg = new Color(style.fgArgb(), true);
                 }
@@ -2341,10 +2364,10 @@ public final class TableTab {
                     fontStyle = style.italic() ? (fontStyle | Font.ITALIC) : (fontStyle & ~Font.ITALIC);
                 }
             }
-            setFont(table.getFont().deriveFont(fontStyle));
+            setFont(fontFor(table.getFont(), fontStyle));
             setBackground(bg);
             setForeground(fg);
-            setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 4));
+            setBorder(CELL_BORDER);
             if (pending) {
                 setToolTipText("Pending update");
             } else if (column == null) {
@@ -2363,11 +2386,30 @@ public final class TableTab {
             return this;
         }
 
-        private int alignmentFor(ColumnMeta column) {
-            if (column == null) {
+        private Font fontFor(Font base, int style) {
+            if (base == null) {
+                return null;
+            }
+            if (!base.equals(cachedFontBase)) {
+                cachedFontBase = base;
+                cachedFontPlain = base.deriveFont(Font.PLAIN);
+                cachedFontBold = base.deriveFont(Font.BOLD);
+                cachedFontItalic = base.deriveFont(Font.ITALIC);
+                cachedFontBoldItalic = base.deriveFont(Font.BOLD | Font.ITALIC);
+            }
+            return switch (style) {
+                case Font.BOLD -> cachedFontBold;
+                case Font.ITALIC -> cachedFontItalic;
+                case Font.BOLD | Font.ITALIC -> cachedFontBoldItalic;
+                default -> cachedFontPlain;
+            };
+        }
+
+        private int alignmentFor(ColumnDisplay display, ColumnMeta column) {
+            if (column == null || display == null) {
                 return JLabel.LEFT;
             }
-            ColumnDisplay.Alignment alignment = layout.display(column.name()).effectiveAlignment(column);
+            ColumnDisplay.Alignment alignment = display.effectiveAlignment(column);
             return switch (alignment) {
                 case LEFT, DEFAULT -> JLabel.LEFT;
                 case CENTER -> JLabel.CENTER;

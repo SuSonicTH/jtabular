@@ -52,6 +52,20 @@ public final class SqlQueryBuilder {
         return new QuerySql(sql.toString(), params);
     }
 
+    /**
+     * Fast page query for tables ordered by {@code _ROWID_}: fetches an inclusive rowid
+     * range instead of using {@code OFFSET}, which otherwise scans all skipped rows.
+     */
+    public static QuerySql selectRowIdRangePageSql(TableMeta meta, long firstRowId, long lastRowId, int limit) {
+        String rowId = columnSql(null, RowIdentity.ROWID_COLUMN);
+        String sql = "SELECT " + projectionList(meta, null)
+                + " FROM " + tableSql(meta)
+                + " WHERE " + rowId + " BETWEEN ? AND ?"
+                + " ORDER BY " + rowId + " ASC"
+                + " LIMIT ?";
+        return new QuerySql(sql, List.of(firstRowId, lastRowId, limit));
+    }
+
     /** CTAS creating the empty local temporary key table with inferred key/pos types. */
     public static String createEmptyKeysTableSql(TableMeta meta, List<SortKey> sorts, String tempName) {
         List<String> keyColumns = keyColumnNames(meta);

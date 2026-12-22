@@ -2,6 +2,7 @@ package net.weichware.jtable.grid;
 
 import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.model.TypeConverter;
+import net.weichware.jtable.storage.SqlIdentifiers;
 import net.weichware.jtable.storage.StorageException;
 import net.weichware.jtable.storage.Workspace;
 
@@ -37,20 +38,67 @@ public final class GridDataService {
 
     public static Object[][] fetchDirectPage(Workspace workspace, TableMeta meta, FilterSet filters,
                                              List<SortKey> sorts, long offset, int limit) {
-        QuerySql query = SqlQueryBuilder.selectPageSql(meta, filters, sorts, offset, limit);
-        int columnCount = meta.columns().size() + (meta.usesRowId() ? 1 : 0);
+        boolean rowIdOrdered = meta.usesRowId()
+                && (filters == null || filters.isEmpty())
+                && (sorts == null || sorts.isEmpty());
         return workspace.withConnection(connection -> {
-            try (PreparedStatement ps = connection.prepareStatement(query.sql())) {
-                bind(ps, query.params());
-                ps.setMaxRows(limit);
-                try (ResultSet rs = ps.executeQuery()) {
-                    return readRows(rs, columnCount, limit);
+            if (rowIdOrdered && offset >= 0 && limit > 0) {
+                Object[][] fast = tryFetchRowIdRangePage(connection, meta, offset, limit);
+                if (fast != null) {
+                    return fast;
                 }
-            } catch (SQLException e) {
-                throw new StorageException("Could not load rows for " + meta.ref().displayName() + ": "
-                        + e.getMessage(), e);
             }
+            QuerySql query = SqlQueryBuilder.selectPageSql(meta, filters, sorts, offset, limit);
+            return fetchPage(connection, meta, query, limit);
         });
+    }
+
+    private static Object[][] tryFetchRowIdRangePage(Connection connection, TableMeta meta, long offset,
+                                                     int limit) throws SQLException {
+        long minRowId;
+        long maxRowId;
+        long count;
+        String rowId = RowIdentity.ROWID_COLUMN;
+        String table = SqlIdentifiers.qualified(meta.ref().schema(), meta.ref().name());
+        try (Statement st = connection.createStatement();
+             ResultSet rs = st.executeQuery("SELECT MIN(" + rowId + "), MAX(" + rowId + "), COUNT(*) FROM "
+                     + table)) {
+            if (!rs.next()) {
+                return new Object[0][];
+            }
+            minRowId = rs.getLong(1);
+            maxRowId = rs.getLong(2);
+            count = rs.getLong(3);
+        }
+        if (count == 0 || minRowId == 0 && maxRowId == 0) {
+            return new Object[0][];
+        }
+        // Only use rowid arithmetic when rowids are dense; otherwise fall back to OFFSET.
+        if (maxRowId < minRowId || maxRowId - minRowId != count - 1) {
+            return null;
+        }
+        if (offset >= count) {
+            return new Object[0][];
+        }
+        long firstRowId = minRowId + offset;
+        long lastRowId = Math.min(maxRowId, firstRowId + limit - 1L);
+        QuerySql query = SqlQueryBuilder.selectRowIdRangePageSql(meta, firstRowId, lastRowId, limit);
+        return fetchPage(connection, meta, query, limit);
+    }
+
+    private static Object[][] fetchPage(Connection connection, TableMeta meta, QuerySql query, int limit)
+            throws SQLException {
+        int columnCount = meta.columns().size() + (meta.usesRowId() ? 1 : 0);
+        try (PreparedStatement ps = connection.prepareStatement(query.sql())) {
+            bind(ps, query.params());
+            ps.setMaxRows(limit);
+            try (ResultSet rs = ps.executeQuery()) {
+                return readRows(rs, columnCount, limit);
+            }
+        } catch (SQLException e) {
+            throw new StorageException("Could not load rows for " + meta.ref().displayName() + ": "
+                    + e.getMessage(), e);
+        }
     }
 
     /** Creates and fills the session-local ordered identity key table. */
