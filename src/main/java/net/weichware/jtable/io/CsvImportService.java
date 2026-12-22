@@ -50,30 +50,31 @@ public final class CsvImportService {
         if (config == null) {
             throw new CsvImportException("No import configuration");
         }
-        Path file = config.file();
+        final CsvImportConfig cfg = normalizeConfig(config);
+        Path file = cfg.file();
         if (file == null || !Files.isRegularFile(file) || !Files.isReadable(file)) {
             throw new CsvImportException("CSV file is missing or not readable: " + file);
         }
-        if (config.delimiter() == '\r' || config.delimiter() == '\n') {
+        if (cfg.delimiter() == '\r' || cfg.delimiter() == '\n') {
             throw new CsvImportException("Delimiter must be a visible character");
         }
-        if (config.quote() == '\r' || config.quote() == '\n') {
+        if (cfg.quote() == '\r' || cfg.quote() == '\n') {
             throw new CsvImportException("Quote character must be a visible character");
         }
-        if (config.quote() == config.delimiter()) {
+        if (cfg.quote() == cfg.delimiter()) {
             throw new CsvImportException("Quote character and delimiter must differ");
         }
         try {
-            CsvTableNames.validate(config.targetTableName());
+            CsvTableNames.validate(cfg.targetTableName());
         } catch (IllegalArgumentException e) {
             throw new CsvImportException(e.getMessage());
         }
-        if (config.columns().isEmpty()) {
+        if (cfg.columns().isEmpty()) {
             throw new CsvImportException("At least one column is required");
         }
         Set<String> names = new HashSet<>();
-        for (int i = 0; i < config.columns().size(); i++) {
-            CsvColumnConfig column = config.columns().get(i);
+        for (int i = 0; i < cfg.columns().size(); i++) {
+            CsvColumnConfig column = cfg.columns().get(i);
             String label = "Column " + (i + 1);
             if (column.name().isBlank()) {
                 throw new CsvImportException(label + ": column name is required");
@@ -93,7 +94,7 @@ public final class CsvImportService {
         if (workspace != null) {
             try {
                 workspace.withConnection(connection -> {
-                    validateTarget(connection, config);
+                    validateTarget(connection, cfg);
                     return null;
                 });
             } catch (StorageException e) {
@@ -173,9 +174,7 @@ public final class CsvImportService {
                 throw new CsvImportException("Could not promote project before import: " + e.getMessage(), e);
             }
         }
-        CsvImportConfig effective = new CsvImportConfig(config.file(), config.charset(), config.delimiter(),
-                config.quote(), config.backslashEscape(), config.hasHeader(), config.columns(),
-                config.targetTableName().trim(), config.append(), config.targetColumns());
+        CsvImportConfig effective = normalizeConfig(config);
         ImportResult result;
         try {
             result = workspace.withConnection(connection ->
@@ -258,6 +257,7 @@ public final class CsvImportService {
                             CsvColumnConfig column = config.columns().get(mapping.sourceIndex());
                             CsvField field = mapping.sourceIndex() < row.size()
                                     ? row.get(mapping.sourceIndex()) : new CsvField("", false);
+                            field = prepareField(field, config.trimColumns());
                             Object value;
                             try {
                                 value = CsvValueConverter.convertToTarget(field, column, mapping.target());
@@ -273,6 +273,7 @@ public final class CsvImportService {
                         for (int col = 0; col < config.columns().size(); col++) {
                             CsvColumnConfig column = config.columns().get(col);
                             CsvField field = col < row.size() ? row.get(col) : new CsvField("", false);
+                            field = prepareField(field, config.trimColumns());
                             Object value;
                             try {
                                 value = CsvValueConverter.convert(field, column);
@@ -326,6 +327,31 @@ public final class CsvImportService {
                 // Connection is closing/returned to provider.
             }
         }
+    }
+
+    /** Applies header/name options to the configured table and column names. */
+    static CsvImportConfig normalizeConfig(CsvImportConfig config) {
+        String target = config.targetTableName();
+        if (!config.append() && config.uppercaseSnake()) {
+            target = CsvHeaders.toUpperSnake(target);
+        }
+        List<CsvColumnConfig> columns = new ArrayList<>(config.columns().size());
+        for (CsvColumnConfig column : config.columns()) {
+            String name = CsvHeaders.normalizeName(column.name(), config.trimHeader(),
+                    config.uppercaseSnake());
+            columns.add(name.equals(column.name()) ? column : column.withName(name));
+        }
+        return new CsvImportConfig(config.file(), config.charset(), config.delimiter(),
+                config.quote(), config.backslashEscape(), config.hasHeader(), columns,
+                target, config.append(), config.targetColumns(),
+                config.trimHeader(), config.trimColumns(), config.uppercaseSnake());
+    }
+
+    private static CsvField prepareField(CsvField field, boolean trimColumns) {
+        if (!trimColumns) {
+            return field;
+        }
+        return new CsvField(field.value().trim(), field.quoted());
     }
 
     private record CharSetReaderHolder(Reader reader) {

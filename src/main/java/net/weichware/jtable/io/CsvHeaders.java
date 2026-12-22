@@ -3,6 +3,7 @@ package net.weichware.jtable.io;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /** Header sanitization and first-row header heuristic for CSV import. */
@@ -13,6 +14,15 @@ public final class CsvHeaders {
 
     /** Trims headers; blank/duplicate names become col_&lt;1-based-position&gt;, made unique. */
     public static List<String> sanitize(List<String> rawHeaders) {
+        return sanitize(rawHeaders, true, false);
+    }
+
+    /**
+     * Normalizes headers with optional trimming and uppercase-snake conversion; blank/duplicate
+     * names become unique {@code col_<position>} placeholders.
+     */
+    public static List<String> sanitize(List<String> rawHeaders, boolean trimHeader,
+                                        boolean uppercaseSnake) {
         List<String> result = new ArrayList<>();
         Set<String> used = new HashSet<>();
         if (rawHeaders == null) {
@@ -20,10 +30,9 @@ public final class CsvHeaders {
         }
         for (int i = 0; i < rawHeaders.size(); i++) {
             String raw = rawHeaders.get(i);
-            String trimmed = raw == null ? "" : raw.trim();
-            String name = trimmed;
-            if (name.isEmpty() || used.contains(name)) {
-                String base = "col_" + (i + 1);
+            String name = normalizeName(raw, trimHeader, uppercaseSnake);
+            if (name.isBlank() || used.contains(name)) {
+                String base = normalizeName("col_" + (i + 1), false, uppercaseSnake);
                 name = base;
                 int suffix = 2;
                 while (used.contains(name)) {
@@ -37,11 +46,32 @@ public final class CsvHeaders {
     }
 
     public static List<String> generated(int count) {
+        return generated(count, false);
+    }
+
+    public static List<String> generated(int count, boolean uppercaseSnake) {
         List<String> headers = new ArrayList<>(count);
         for (int i = 1; i <= count; i++) {
-            headers.add("col_" + i);
+            headers.add(normalizeName("col_" + i, false, uppercaseSnake));
         }
         return headers;
+    }
+
+    /** Applies the import dialog's header/column-name options to a single identifier. */
+    public static String normalizeName(String raw, boolean trimHeader, boolean uppercaseSnake) {
+        String value = raw == null ? "" : raw;
+        if (trimHeader) {
+            value = value.trim();
+        }
+        if (uppercaseSnake) {
+            value = toUpperSnake(value);
+        }
+        return value;
+    }
+
+    /** Uppercases a table/column name and replaces spaces with underscores. */
+    public static String toUpperSnake(String value) {
+        return value == null ? "" : value.toUpperCase(Locale.ROOT).replace(' ', '_');
     }
 
     /**

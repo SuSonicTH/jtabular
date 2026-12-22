@@ -4,7 +4,7 @@ package net.weichware.jtable.io;
 public record CsvColumnConfig(String name, CsvTypeSpec type, String formatPattern) {
 
     public CsvColumnConfig {
-        name = name == null ? "" : name.trim();
+        name = name == null ? "" : name;
         if (type == null) {
             throw new IllegalArgumentException("Column type is required");
         }

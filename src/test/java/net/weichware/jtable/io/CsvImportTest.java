@@ -439,6 +439,73 @@ class CsvImportTest {
     }
 
     @Test
+    void headerTrimValueTrimAndUppercaseSnakeOptions(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        SettingsStore store = new SettingsStore(locator);
+        store.initialize();
+        try (Workspace ws = Workspace.createInMemory(locator, store)) {
+            Path file = root.resolve("names.csv");
+            Files.writeString(file, " First Name , Last Name ,Value\n  Ada  ,  Lovelace , 42 \n",
+                    StandardCharsets.UTF_8);
+
+            CsvAnalysis untrimmed = CsvAnalyzer.analyze(file, StandardCharsets.UTF_8, ',', '"', false,
+                    false, false);
+            assertThat(untrimmed.headers()).containsExactly(" First Name ", " Last Name ", "Value");
+            CsvAnalysis trimmedSnake = CsvAnalyzer.analyze(file, StandardCharsets.UTF_8, ',', '"', false,
+                    true, true);
+            assertThat(trimmedSnake.headers()).containsExactly("FIRST_NAME", "LAST_NAME", "VALUE");
+
+            // Default options trim headers, not values, and keep names as-is.
+            List<CsvColumnConfig> untrimmedCols = List.of(
+                    new CsvColumnConfig(" First Name ", CsvTypeSpec.parse("VARCHAR"), ""),
+                    new CsvColumnConfig(" Last Name ", CsvTypeSpec.parse("VARCHAR"), ""),
+                    new CsvColumnConfig("Value", CsvTypeSpec.parse("BIGINT"), ""));
+            CsvImportConfig rawConfig = new CsvImportConfig(file, StandardCharsets.UTF_8, ',', '"', false,
+                    true, untrimmedCols, "raw_table", false, List.of())
+                    .withOptions(false, false, false);
+            CsvImportService.importCsv(ws, rawConfig, null, () -> false);
+            ws.withConnection(c -> {
+                try (Statement st = c.createStatement();
+                     ResultSet rs = st.executeQuery("SELECT \" First Name \", \" Last Name \", \"Value\" FROM "
+                             + net.weichware.jtable.storage.SqlIdentifiers.qualified("PUBLIC", "raw_table"))) {
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getString(1)).isEqualTo("  Ada  ");
+                    assertThat(rs.getString(2)).isEqualTo("  Lovelace ");
+                    assertThat(rs.getLong(3)).isEqualTo(42L);
+                    assertThat(rs.next()).isFalse();
+                }
+                return null;
+            });
+
+            // Uppercase snake + trim columns converts table/column names and trims cell values.
+            List<CsvColumnConfig> snakeCols = List.of(
+                    new CsvColumnConfig(" First Name ", CsvTypeSpec.parse("VARCHAR"), ""),
+                    new CsvColumnConfig(" Last Name ", CsvTypeSpec.parse("VARCHAR"), ""),
+                    new CsvColumnConfig("Value", CsvTypeSpec.parse("BIGINT"), ""));
+            CsvImportConfig snakeConfig = new CsvImportConfig(file, StandardCharsets.UTF_8, ',', '"', false,
+                    true, snakeCols, " sales data ", false, List.of())
+                    .withOptions(true, true, true);
+            CsvImportService.importCsv(ws, snakeConfig, null, () -> false);
+            assertThat(ws.listTables()).extracting(TableRef::name).contains("SALES_DATA");
+            ws.withConnection(c -> {
+                try (Statement st = c.createStatement();
+                     ResultSet rs = st.executeQuery(
+                             "SELECT \"FIRST_NAME\", \"LAST_NAME\", \"VALUE\" FROM "
+                             + net.weichware.jtable.storage.SqlIdentifiers.qualified("PUBLIC", "SALES_DATA"))) {
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getString(1)).isEqualTo("Ada");
+                    assertThat(rs.getString(2)).isEqualTo("Lovelace");
+                    assertThat(rs.getLong(3)).isEqualTo(42L);
+                    assertThat(rs.next()).isFalse();
+                }
+                return null;
+            });
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
     void tableNameSanitizationAndValidation() {
         assertThat(CsvTableNames.sanitize("123 sales-report (final)")).startsWith("t_").contains("123")
                 .doesNotContain("-").doesNotContain(" ");

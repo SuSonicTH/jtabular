@@ -5,6 +5,7 @@ import net.weichware.jtable.io.CsvAnalysis;
 import net.weichware.jtable.io.CsvAnalyzer;
 import net.weichware.jtable.io.CsvColumnConfig;
 import net.weichware.jtable.io.CsvField;
+import net.weichware.jtable.io.CsvHeaders;
 import net.weichware.jtable.io.CsvImportConfig;
 import net.weichware.jtable.io.CsvImportService;
 import net.weichware.jtable.io.CsvTableNames;
@@ -88,7 +89,11 @@ public final class CsvWizardDialog {
         private final JComboBox<String> quoteCombo = new JComboBox<>(QUOTE_LABELS);
         private final JCheckBox backslashCheck = new JCheckBox("Backslash escapes");
         private final JCheckBox headerCheck = new JCheckBox("First row is header");
+        private final JCheckBox trimHeaderCheck = new JCheckBox("Trim header", true);
+        private final JCheckBox trimColumnsCheck = new JCheckBox("Trim columns");
+        private final JCheckBox uppercaseSnakeCheck = new JCheckBox("Uppercase snake");
         private final JCheckBox appendCheck = new JCheckBox("Append to existing table");
+        private String lastAutoTarget = "";
         private final JComboBox<String> appendTableCombo = new JComboBox<>();
         private final JTextField targetField = new JTextField(22);
         private List<String> targetTableColumns = List.of();
@@ -207,6 +212,21 @@ public final class CsvWizardDialog {
             row++;
             gc.gridy = row;
             gc.gridx = 0;
+            gc.gridwidth = 5;
+            JPanel namingPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            trimHeaderCheck.setToolTipText("Trim leading and trailing whitespace from header names");
+            trimColumnsCheck.setToolTipText("Trim leading and trailing whitespace from imported cell values");
+            uppercaseSnakeCheck.setToolTipText(
+                    "Convert table and column names to UPPERCASE and replace spaces with underscores");
+            namingPanel.add(trimHeaderCheck);
+            namingPanel.add(trimColumnsCheck);
+            namingPanel.add(uppercaseSnakeCheck);
+            panel.add(namingPanel, gc);
+            gc.gridwidth = 1;
+
+            row++;
+            gc.gridy = row;
+            gc.gridx = 0;
             panel.add(new JLabel("Existing table:"), gc);
             gc.gridx = 1;
             gc.gridwidth = 2;
@@ -300,6 +320,22 @@ public final class CsvWizardDialog {
             headerCheck.addActionListener(e -> {
                 if (!updating) {
                     reanalyzeFromOptions(headerCheck.isSelected());
+                }
+            });
+            trimHeaderCheck.addActionListener(e -> {
+                if (!updating) {
+                    reanalyzeFromOptions(null);
+                }
+            });
+            trimColumnsCheck.addActionListener(e -> {
+                if (!updating) {
+                    previewModel.setTrimColumns(trimColumnsCheck.isSelected());
+                }
+            });
+            uppercaseSnakeCheck.addActionListener(e -> {
+                if (!updating) {
+                    refreshTargetForNameOptions();
+                    reanalyzeFromOptions(null);
                 }
             });
             return panel;
@@ -453,10 +489,28 @@ public final class CsvWizardDialog {
                 backslashCheck.setSelected(analysis.backslashEscape());
                 headerCheck.setSelected(analysis.hasHeader());
                 if (targetField.getText().isBlank()) {
-                    targetField.setText(CsvTableNames.sanitizeFileName(analysis.file()));
+                    lastAutoTarget = suggestedTargetName();
+                    targetField.setText(lastAutoTarget);
                 }
             } finally {
                 updating = false;
+            }
+        }
+
+        private String suggestedTargetName() {
+            String name = CsvTableNames.sanitizeFileName(analysis.file());
+            return uppercaseSnakeCheck.isSelected() ? CsvHeaders.toUpperSnake(name) : name;
+        }
+
+        private void refreshTargetForNameOptions() {
+            String current = targetField.getText().trim();
+            String rawAuto = CsvTableNames.sanitizeFileName(analysis.file());
+            if (current.isEmpty() || current.equals(lastAutoTarget) || current.equals(rawAuto)) {
+                lastAutoTarget = suggestedTargetName();
+                targetField.setText(lastAutoTarget);
+            } else if (uppercaseSnakeCheck.isSelected()) {
+                lastAutoTarget = "";
+                targetField.setText(CsvHeaders.toUpperSnake(current));
             }
         }
 
@@ -466,6 +520,7 @@ public final class CsvWizardDialog {
 
         private void loadAnalysisIntoUi() {
             columnModel.setColumns(analysis.columns());
+            previewModel.setTrimColumns(trimColumnsCheck.isSelected());
             previewModel.setData(analysis.previewRows(), columnModel.columns());
             previewTable.getTableHeader().revalidate();
             rebuildColumnEditors();
@@ -526,7 +581,8 @@ public final class CsvWizardDialog {
             boolean backslash = backslashCheck.isSelected();
             Boolean override = headerOverride == null ? headerCheck.isSelected() : headerOverride;
             try {
-                CsvAnalysis updated = CsvAnalyzer.reanalyze(analysis, charset, delimiter, quote, backslash, override);
+                CsvAnalysis updated = CsvAnalyzer.reanalyze(analysis, charset, delimiter, quote, backslash,
+                        override, trimHeaderCheck.isSelected(), uppercaseSnakeCheck.isSelected());
                 analysis = updated;
                 updating = true;
                 try {
@@ -575,7 +631,9 @@ public final class CsvWizardDialog {
             }
             return new CsvImportConfig(analysis.file(), charset, delimiter, quote,
                     backslashCheck.isSelected(), headerCheck.isSelected(), columnModel.columns(),
-                    targetName, append, mapping);
+                    targetName, append, mapping,
+                    trimHeaderCheck.isSelected(), trimColumnsCheck.isSelected(),
+                    uppercaseSnakeCheck.isSelected());
         }
 
         private void stopCharsetDebounce() {
@@ -646,6 +704,9 @@ public final class CsvWizardDialog {
             quoteCombo.setEnabled(enabled);
             backslashCheck.setEnabled(enabled);
             headerCheck.setEnabled(enabled);
+            trimHeaderCheck.setEnabled(enabled);
+            trimColumnsCheck.setEnabled(enabled);
+            uppercaseSnakeCheck.setEnabled(enabled);
             targetField.setEnabled(enabled && !appendCheck.isSelected());
             appendCheck.setEnabled(enabled);
             appendTableCombo.setEnabled(enabled && appendCheck.isSelected());
@@ -807,6 +868,14 @@ public final class CsvWizardDialog {
         private final class PreviewModel extends AbstractTableModel {
             private List<List<CsvField>> rows = List.of();
             private List<CsvColumnConfig> columns = List.of();
+            private boolean trimColumns;
+
+            void setTrimColumns(boolean trimColumns) {
+                if (this.trimColumns != trimColumns) {
+                    this.trimColumns = trimColumns;
+                    fireTableDataChanged();
+                }
+            }
 
             void setData(List<List<CsvField>> previewRows, List<CsvColumnConfig> configs) {
                 rows = previewRows;
@@ -841,6 +910,9 @@ public final class CsvWizardDialog {
                 }
                 List<CsvField> row = rows.get(rowIndex);
                 CsvField field = columnIndex < row.size() ? row.get(columnIndex) : new CsvField("", false);
+                if (trimColumns) {
+                    field = new CsvField(field.value().trim(), field.quoted());
+                }
                 return CsvValueConverter.previewText(field, columns.get(columnIndex));
             }
 

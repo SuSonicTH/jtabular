@@ -20,7 +20,10 @@ public record CsvImportConfig(
         List<CsvColumnConfig> columns,
         String targetTableName,
         boolean append,
-        List<String> targetColumns) {
+        List<String> targetColumns,
+        boolean trimHeader,
+        boolean trimColumns,
+        boolean uppercaseSnake) {
 
     public CsvImportConfig {
         columns = columns == null ? List.of() : List.copyOf(columns);
@@ -35,16 +38,34 @@ public record CsvImportConfig(
                            boolean backslashEscape, boolean hasHeader,
                            List<CsvColumnConfig> columns, String targetTableName) {
         this(file, charset, delimiter, quote, backslashEscape, hasHeader, columns, targetTableName,
-                false, List.of());
+                false, List.of(), true, false, false);
+    }
+
+    /** Backward-compatible create/append configuration with legacy header trimming. */
+    public CsvImportConfig(Path file, Charset charset, char delimiter, char quote,
+                           boolean backslashEscape, boolean hasHeader,
+                           List<CsvColumnConfig> columns, String targetTableName,
+                           boolean append, List<String> targetColumns) {
+        this(file, charset, delimiter, quote, backslashEscape, hasHeader, columns, targetTableName,
+                append, targetColumns, true, false, false);
     }
 
     public CsvImportConfig withAppend(boolean appendValue) {
         return new CsvImportConfig(file, charset, delimiter, quote, backslashEscape, hasHeader,
-                columns, targetTableName, appendValue, targetColumns);
+                columns, targetTableName, appendValue, targetColumns,
+                trimHeader, trimColumns, uppercaseSnake);
     }
 
     public CsvImportConfig withTargetColumns(List<String> mapping) {
         return new CsvImportConfig(file, charset, delimiter, quote, backslashEscape, hasHeader,
-                columns, targetTableName, append, mapping);
+                columns, targetTableName, append, mapping,
+                trimHeader, trimColumns, uppercaseSnake);
+    }
+
+    public CsvImportConfig withOptions(boolean trimHeaderValue, boolean trimColumnsValue,
+                                       boolean uppercaseSnakeValue) {
+        return new CsvImportConfig(file, charset, delimiter, quote, backslashEscape, hasHeader,
+                columns, targetTableName, append, targetColumns,
+                trimHeaderValue, trimColumnsValue, uppercaseSnakeValue);
     }
 }

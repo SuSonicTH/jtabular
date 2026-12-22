@@ -27,17 +27,25 @@ public final class CsvAnalyzer {
             sampleText = sampleText.substring(1);
         }
         char delimiter = CsvDelimiterDetector.detect(sampleText);
-        return analyze(file, charset, detection.reason(), delimiter, '"', false);
+        return analyze(file, charset, detection.reason(), delimiter, '"', false, true, false);
     }
 
     public static CsvAnalysis analyze(Path file, Charset charset, char delimiter, char quote,
                                       boolean backslashEscape) throws IOException {
+        return analyze(file, charset, delimiter, quote, backslashEscape, true, false);
+    }
+
+    public static CsvAnalysis analyze(Path file, Charset charset, char delimiter, char quote,
+                                      boolean backslashEscape, boolean trimHeader,
+                                      boolean uppercaseSnake) throws IOException {
         CsvCharsetDetector.Detection detection = CsvCharsetDetector.detect(CsvIo.readHead(file, 4));
-        return analyze(file, charset, detection.reason(), delimiter, quote, backslashEscape);
+        return analyze(file, charset, detection.reason(), delimiter, quote, backslashEscape,
+                trimHeader, uppercaseSnake);
     }
 
     private static CsvAnalysis analyze(Path file, Charset charset, String reason, char delimiter,
-                                       char quote, boolean backslashEscape) throws IOException {
+                                       char quote, boolean backslashEscape, boolean trimHeader,
+                                       boolean uppercaseSnake) throws IOException {
         List<List<CsvField>> rows = new ArrayList<>();
         try (Reader input = CsvIo.openReader(file, charset);
              CsvReader reader = new CsvReader(input, delimiter, quote, backslashEscape)) {
@@ -58,7 +66,8 @@ public final class CsvAnalyzer {
         for (CsvField field : rows.get(0)) {
             rawFirst.add(field.value());
         }
-        List<String> headers = hasHeader ? CsvHeaders.sanitize(rawFirst) : CsvHeaders.generated(columnCount);
+        List<String> headers = hasHeader ? CsvHeaders.sanitize(rawFirst, trimHeader, uppercaseSnake)
+                : CsvHeaders.generated(columnCount, uppercaseSnake);
 
         int dataStart = hasHeader ? 1 : 0;
         int dataEnd = Math.min(rows.size(), dataStart + INFERENCE_ROWS);
@@ -89,7 +98,15 @@ public final class CsvAnalyzer {
     /** Re-analyzes preview/inference for changed charset/delimiter/header options in the wizard. */
     public static CsvAnalysis reanalyze(CsvAnalysis base, Charset charset, char delimiter, char quote,
                                         boolean backslashEscape, Boolean hasHeaderOverride) throws IOException {
-        CsvAnalysis detected = analyze(base.file(), charset, delimiter, quote, backslashEscape);
+        return reanalyze(base, charset, delimiter, quote, backslashEscape, hasHeaderOverride, true, false);
+    }
+
+    /** Re-analyzes with explicit header trimming and uppercase-snake name options. */
+    public static CsvAnalysis reanalyze(CsvAnalysis base, Charset charset, char delimiter, char quote,
+                                        boolean backslashEscape, Boolean hasHeaderOverride,
+                                        boolean trimHeader, boolean uppercaseSnake) throws IOException {
+        CsvAnalysis detected = analyze(base.file(), charset, delimiter, quote, backslashEscape,
+                trimHeader, uppercaseSnake);
         if (hasHeaderOverride == null || detected.hasHeader() == hasHeaderOverride) {
             return detected;
         }
@@ -108,8 +125,9 @@ public final class CsvAnalyzer {
         int columnCount = rows.get(0).size();
         int dataStart = hasHeaderOverride ? 1 : 0;
         List<String> headers = hasHeaderOverride
-                ? CsvHeaders.sanitize(rows.get(0).stream().map(CsvField::value).toList())
-                : CsvHeaders.generated(columnCount);
+                ? CsvHeaders.sanitize(rows.get(0).stream().map(CsvField::value).toList(),
+                        trimHeader, uppercaseSnake)
+                : CsvHeaders.generated(columnCount, uppercaseSnake);
         List<List<CsvField>> dataRows = rows.subList(dataStart, Math.min(rows.size(), dataStart + INFERENCE_ROWS));
         List<CsvColumnConfig> columns = new ArrayList<>();
         for (int col = 0; col < columnCount; col++) {
