@@ -193,6 +193,19 @@ public final class VirtualTableModel extends AbstractTableModel {
         }
     }
 
+    /**
+     * Applies a committed edit to the cached row without reloading the grid. Used when the
+     * edit cannot change row ordering or filter membership.
+     */
+    public boolean applyCommittedEdit(RowIdentity identity, String columnName, Object value) {
+        int rowIndex = controller.updateCachedCell(identity, columnName, value);
+        if (rowIndex < 0) {
+            return false;
+        }
+        fireTableRowsUpdated(rowIndex, rowIndex);
+        return true;
+    }
+
     public void clearAllPending() {
         if (!pendingCells.isEmpty()) {
             pendingCells.clear();

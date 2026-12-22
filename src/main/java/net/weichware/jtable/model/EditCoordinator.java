@@ -34,6 +34,15 @@ public final class EditCoordinator {
         void onInsertFinished(String errorMessage);
 
         void onDataChanged();
+
+        /**
+         * Called after a cell update completes. The default refreshes the grid; owners may
+         * apply the committed value in place when the edit cannot change ordering/filtering.
+         */
+        default void onCellUpdated(RowIdentity identity, String columnName, Object value, boolean updated,
+                                   boolean rowVisible, boolean rowMissing, String errorMessage) {
+            onDataChanged();
+        }
     }
 
     private final Workspace workspace;
@@ -111,7 +120,8 @@ public final class EditCoordinator {
                     try {
                         listener.onUpdateFinished(identity, actual.name(), typedValue, wasUpdated, visibleAfter,
                                 missing, failure);
-                        listener.onDataChanged();
+                        listener.onCellUpdated(identity, actual.name(), typedValue, wasUpdated, visibleAfter,
+                                missing, failure);
                     } finally {
                         endUpdate(key);
                     }
@@ -123,7 +133,7 @@ public final class EditCoordinator {
             String error = "Could not start update: " + messageOf(e);
             dispatch(() -> {
                 listener.onUpdateFinished(identity, column.name(), typedValue, false, false, false, error);
-                listener.onDataChanged();
+                listener.onCellUpdated(identity, column.name(), typedValue, false, false, false, error);
             });
             return false;
         }

@@ -10,9 +10,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import javax.swing.SwingUtilities;
+import java.awt.event.MouseEvent;
 import java.nio.file.Path;
 import java.sql.Statement;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -166,6 +169,74 @@ class TableTabTest {
             await(() -> !tab.hasPendingEdits());
             await(() -> context.workspace().isDirty());
             awaitValue(tab, 0, 1, "typed");
+            SwingUtilities.invokeAndWait(tab::dispose);
+        } finally {
+            context.workspace().close();
+            context.settingsStore().close();
+        }
+    }
+
+    @Test
+    void editingNonSortColumnOnSortedTableUpdatesInPlaceWithoutGridRefresh(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        AppContext context = AppContext.start(locator);
+        try {
+            context.workspace().withConnection(c -> {
+                TableDdl.createTable(c, new TableDdl.NewTableSpec("notes", List.of(
+                        new TableDdl.NewColumn("id", TableDdl.NewColumnType.INTEGER, 0, 0, 0, false, true, true),
+                        new TableDdl.NewColumn("sort_col", TableDdl.NewColumnType.VARCHAR, 30, 0, 0, true, false, false),
+                        new TableDdl.NewColumn("label", TableDdl.NewColumnType.VARCHAR, 30, 0, 0, true, false, false))));
+                try (var ps = c.prepareStatement("INSERT INTO \"PUBLIC\".\"notes\"(\"sort_col\", \"label\") VALUES (?, ?)")) {
+                    for (int i = 0; i < 40; i++) {
+                        ps.setString(1, String.format("s%03d", 39 - i));
+                        ps.setString(2, "label" + i);
+                        ps.addBatch();
+                    }
+                    ps.executeBatch();
+                }
+                return null;
+            });
+            TableSource source = TableSource.load(context.workspace(), new TableRef("PUBLIC", "notes"));
+            AtomicReference<TableTab> tabRef = new AtomicReference<>();
+            SwingUtilities.invokeAndWait(() -> tabRef.set(new TableTab(context, source, DisplayFormats.defaults())));
+            TableTab tab = tabRef.get();
+            await(() -> tab.model().controller().isReady() && !tab.model().controller().isLoading());
+
+            SwingUtilities.invokeAndWait(() -> {
+                tab.table().setSize(900, 400);
+                var header = tab.table().getTableHeader();
+                header.setSize(900, 30);
+                header.dispatchEvent(new MouseEvent(header, MouseEvent.MOUSE_CLICKED,
+                        System.currentTimeMillis(), 0, 10, 8,
+                        1, false, MouseEvent.BUTTON1));
+            });
+            assertThat(tab.sortState().directionOf("id")).isNotNull();
+            await(() -> tab.model().controller().isReady() && !tab.model().controller().isLoading()
+                    && tab.model().getRowCount() == 40);
+            awaitValue(tab, 0, 0, 1);
+            awaitValue(tab, 0, 2, "label0");
+
+            // Occupy all fetch threads so a full grid refresh would leave the controller loading.
+            CountDownLatch blockersStarted = new CountDownLatch(4);
+            CountDownLatch release = new CountDownLatch(1);
+            try {
+                for (int i = 0; i < 4; i++) {
+                    context.workspace().submitFetch(() -> {
+                        blockersStarted.countDown();
+                        release.await(5, TimeUnit.SECONDS);
+                        return null;
+                    });
+                }
+                assertThat(blockersStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+                SwingUtilities.invokeAndWait(() -> tab.model().setValueAt("edited-label", 0, 2));
+                await(() -> tab.pendingOperations() == 0 && tab.model().pendingCount() == 0);
+                assertThat(tab.model().controller().isLoading()).isFalse();
+                assertThat(tab.model().controller().isReady()).isTrue();
+                assertThat(tab.model().getValueAt(0, 2)).isEqualTo("edited-label");
+            } finally {
+                release.countDown();
+            }
             SwingUtilities.invokeAndWait(tab::dispose);
         } finally {
             context.workspace().close();

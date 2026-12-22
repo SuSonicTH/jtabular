@@ -2582,6 +2582,40 @@ public final class TableTab {
             model.controller().refresh(filters, sortState.keys());
             updateToolbar();
         }
+
+        @Override
+        public void onCellUpdated(RowIdentity identity, String columnName, Object value, boolean updated,
+                                  boolean rowVisible, boolean rowMissing, String errorMessage) {
+            if (disposed || broken) {
+                return;
+            }
+            context.workspaceStateChanged();
+            if (updated && !rowMissing && rowVisible && !editAffectsSortOrder(columnName)) {
+                model.applyCommittedEdit(identity, columnName, value);
+                updateToolbar();
+                return;
+            }
+            if (!updated && !rowMissing) {
+                // Failed/rejected edit: pending cleared back to the unchanged cached value.
+                updateToolbar();
+                return;
+            }
+            if (!scrollToTopOnRefresh) {
+                captureScrollRow();
+            }
+            model.controller().refresh(filters, sortState.keys());
+            updateToolbar();
+        }
+    }
+
+    /** True when editing the column may reorder rows (user sort or identity/PK tie-breaker). */
+    private boolean editAffectsSortOrder(String columnName) {
+        for (SqlQueryBuilder.OrderTerm term : SqlQueryBuilder.effectiveOrder(meta, sortState.keys())) {
+            if (term.columnName().equals(columnName)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void updateToolbar() {

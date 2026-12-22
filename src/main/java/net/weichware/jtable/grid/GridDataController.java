@@ -313,6 +313,44 @@ public final class GridDataController implements AutoCloseable {
     }
 
     /**
+     * Applies a committed non-key cell value to the cached chunk containing the row with the
+     * supplied identity, without discarding cached chunks. Returns the updated row index, or
+     * -1 when the row is not currently cached.
+     */
+    public int updateCachedCell(RowIdentity identity, String columnName, Object value) {
+        if (identity == null || columnName == null) {
+            return -1;
+        }
+        TableMeta meta = backend.meta();
+        int columnIndex = meta.columnIndex(columnName);
+        if (columnIndex < 0) {
+            return -1;
+        }
+        String key = identity.stableKey();
+        synchronized (lock) {
+            if (closed || !ready || loading) {
+                return -1;
+            }
+            for (Map.Entry<Integer, Object[][]> entry : chunks.entrySet()) {
+                int chunkIndex = entry.getKey();
+                Object[][] page = entry.getValue();
+                for (int i = 0; i < page.length; i++) {
+                    Object[] row = page[i];
+                    try {
+                        if (RowIdentity.fromRow(meta, row).stableKey().equals(key)) {
+                            row[columnIndex] = value;
+                            return chunkIndex * GridTuning.CHUNK_SIZE + i;
+                        }
+                    } catch (RuntimeException ignored) {
+                        // Row identity unavailable for malformed row; keep scanning.
+                    }
+                }
+            }
+        }
+        return -1;
+    }
+
+    /**
      * Returns a cached cell value or triggers an async chunk fetch and returns null while
      * loading. Never blocks the caller/EDT.
      */

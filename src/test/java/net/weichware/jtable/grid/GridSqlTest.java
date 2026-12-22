@@ -499,6 +499,10 @@ class GridSqlTest {
             Object[] row = awaitRow(controller, 0);
             assertThat(row[0]).isEqualTo(0);
             assertThat(row[1]).isEqualTo("v0");
+            RowIdentity rowIdentity = RowIdentity.fromRow(meta, row);
+            assertThat(controller.updateCachedCell(rowIdentity, "V", "v0-edited")).isZero();
+            assertThat(controller.getRow(0)[1]).isEqualTo("v0-edited");
+            assertThat(controller.isLoading()).isFalse();
             Object[] row299 = awaitRow(controller, 299);
             assertThat(row299[0]).isEqualTo(299);
             assertThat(error.get()).isNull();
