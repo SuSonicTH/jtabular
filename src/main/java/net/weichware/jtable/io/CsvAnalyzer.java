@@ -11,9 +11,9 @@ import java.util.Locale;
 /** Samples a CSV file: charset/delimiter/header detection, preview rows and type inference. */
 public final class CsvAnalyzer {
 
-    public static final int PREVIEW_ROWS = 100;
-    public static final int INFERENCE_ROWS = 1_000;
-    private static final int READ_ROWS = 1_001;
+    public static final int PREVIEW_ROWS = 500;
+    public static final int INFERENCE_ROWS = 10_000;
+    private static final int READ_ROWS = INFERENCE_ROWS + 1;
 
     private CsvAnalyzer() {
     }
@@ -44,14 +44,30 @@ public final class CsvAnalyzer {
     public static CsvAnalysis analyze(Path file, Charset charset, char delimiter, char quote,
                                       boolean backslashEscape, boolean trimHeader, boolean trimColumns,
                                       boolean uppercaseSnake) throws IOException {
+        return analyze(file, charset, delimiter, quote, backslashEscape, trimHeader, trimColumns,
+                uppercaseSnake, CsvNumberFormat.defaults());
+    }
+
+    public static CsvAnalysis analyze(Path file, Charset charset, char delimiter, char quote,
+                                      boolean backslashEscape, boolean trimHeader, boolean trimColumns,
+                                      boolean uppercaseSnake, CsvNumberFormat numberFormat) throws IOException {
         CsvCharsetDetector.Detection detection = CsvCharsetDetector.detect(CsvIo.readHead(file, 4));
         return analyze(file, charset, detection.reason(), delimiter, quote, backslashEscape,
-                trimHeader, trimColumns, uppercaseSnake);
+                trimHeader, trimColumns, uppercaseSnake,
+                numberFormat == null ? CsvNumberFormat.defaults() : numberFormat);
     }
 
     private static CsvAnalysis analyze(Path file, Charset charset, String reason, char delimiter,
                                        char quote, boolean backslashEscape, boolean trimHeader,
                                        boolean trimColumns, boolean uppercaseSnake) throws IOException {
+        return analyze(file, charset, reason, delimiter, quote, backslashEscape, trimHeader,
+                trimColumns, uppercaseSnake, CsvNumberFormat.defaults());
+    }
+
+    private static CsvAnalysis analyze(Path file, Charset charset, String reason, char delimiter,
+                                       char quote, boolean backslashEscape, boolean trimHeader,
+                                       boolean trimColumns, boolean uppercaseSnake,
+                                       CsvNumberFormat numberFormat) throws IOException {
         List<List<CsvField>> rows = new ArrayList<>();
         try (Reader input = CsvIo.openReader(file, charset);
              CsvReader reader = new CsvReader(input, delimiter, quote, backslashEscape)) {
@@ -85,7 +101,7 @@ public final class CsvAnalyzer {
                 String value = col < row.size() ? row.get(col).value() : "";
                 values.add(trimColumns ? value.trim() : value);
             }
-            CsvTypeSpec inferred = CsvTypeInference.infer(values, INFERENCE_ROWS);
+            CsvTypeSpec inferred = CsvTypeInference.infer(values, INFERENCE_ROWS, numberFormat);
             columns.add(new CsvColumnConfig(headers.get(col), inferred, ""));
         }
         List<List<CsvField>> preview = new ArrayList<>();
@@ -122,8 +138,19 @@ public final class CsvAnalyzer {
                                         boolean backslashEscape, Boolean hasHeaderOverride,
                                         boolean trimHeader, boolean trimColumns,
                                         boolean uppercaseSnake) throws IOException {
+        return reanalyze(base, charset, delimiter, quote, backslashEscape, hasHeaderOverride,
+                trimHeader, trimColumns, uppercaseSnake, CsvNumberFormat.defaults());
+    }
+
+    /** Re-analyzes using explicit number separators; inferred types use the same syntax. */
+    public static CsvAnalysis reanalyze(CsvAnalysis base, Charset charset, char delimiter, char quote,
+                                        boolean backslashEscape, Boolean hasHeaderOverride,
+                                        boolean trimHeader, boolean trimColumns,
+                                        boolean uppercaseSnake, CsvNumberFormat numberFormat)
+            throws IOException {
+        CsvNumberFormat format = numberFormat == null ? CsvNumberFormat.defaults() : numberFormat;
         CsvAnalysis detected = analyze(base.file(), charset, delimiter, quote, backslashEscape,
-                trimHeader, trimColumns, uppercaseSnake);
+                trimHeader, trimColumns, uppercaseSnake, format);
         if (hasHeaderOverride == null || detected.hasHeader() == hasHeaderOverride) {
             return detected;
         }
@@ -153,7 +180,8 @@ public final class CsvAnalyzer {
                 String value = col < row.size() ? row.get(col).value() : "";
                 values.add(trimColumns ? value.trim() : value);
             }
-            columns.add(new CsvColumnConfig(headers.get(col), CsvTypeInference.infer(values, INFERENCE_ROWS), ""));
+            columns.add(new CsvColumnConfig(headers.get(col),
+                    CsvTypeInference.infer(values, INFERENCE_ROWS, format), ""));
         }
         List<List<CsvField>> preview = new ArrayList<>();
         for (int r = dataStart; r < Math.min(rows.size(), dataStart + PREVIEW_ROWS); r++) {

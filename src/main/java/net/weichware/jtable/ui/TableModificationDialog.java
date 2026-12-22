@@ -63,9 +63,10 @@ public final class TableModificationDialog {
         columnsTable.getColumnModel().getColumn(3).setPreferredWidth(70);
         columnsTable.getColumnModel().getColumn(4).setPreferredWidth(85);
         columnsTable.getColumnModel().getColumn(5).setPreferredWidth(70);
+        columnsTable.getColumnModel().getColumn(2).setCellEditor(new SqlTypeCellEditor(true));
         JScrollPane scroll = new JScrollPane(columnsTable);
         scroll.setBorder(BorderFactory.createTitledBorder(
-                "Columns (SQL types: VARCHAR(50), DECIMAL(10,2), BIGINT, TIMESTAMP, ...)"));
+                "Columns (choose type; DECIMAL precision and scale are editable)"));
 
         JButton addButton = new JButton("Add Column");
         JButton removeButton = new JButton("Remove Column");

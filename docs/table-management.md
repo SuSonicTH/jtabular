@@ -12,6 +12,9 @@ until you save.
    - add or remove columns,
    - reorder columns with **Up**/**Down**,
    - change column names, types, length/precision, nullable, primary key, and identity settings.
+     The type cell opens a selector with a type dropdown and editable length, precision, and scale
+     fields (including custom `DECIMAL(p,s)`); arbitrary existing SQL types can be kept through the
+     custom-type option.
 4. Click **Save Changes**.
 
 Modify Table uses a safe copy-and-swap flow that preserves exact types, constraints, indexes, and

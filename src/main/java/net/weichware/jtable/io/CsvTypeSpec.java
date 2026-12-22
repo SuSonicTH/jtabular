@@ -34,6 +34,9 @@ public record CsvTypeSpec(Base base, int length, int precision, int scale) {
                 if (precision <= 0) {
                     throw new IllegalArgumentException("DECIMAL requires a positive precision");
                 }
+                if (precision > 100_000) {
+                    throw new IllegalArgumentException("DECIMAL precision must not exceed 100000");
+                }
                 if (scale < 0 || scale > precision) {
                     throw new IllegalArgumentException("DECIMAL scale must be between 0 and precision");
                 }

@@ -23,9 +23,14 @@ public final class CsvValueConverter {
     }
 
     public static Object convert(CsvField field, CsvColumnConfig column) {
+        return convert(field, column, CsvNumberFormat.defaults());
+    }
+
+    public static Object convert(CsvField field, CsvColumnConfig column, CsvNumberFormat numberFormat) {
         if (field == null) {
             return null;
         }
+        CsvNumberFormat format = numberFormat == null ? CsvNumberFormat.defaults() : numberFormat;
         String value = field.value();
         if (value.isEmpty()) {
             if (!field.quoted()) {
@@ -44,14 +49,15 @@ public final class CsvValueConverter {
             }
             case CLOB -> value;
             case BOOLEAN -> TypeConverter.parseBoolean(value);
-            case INTEGER -> checkedInteger(TypeConverter.parseInteger(value, DisplayFormats.defaults()),
-                    Integer.MIN_VALUE, Integer.MAX_VALUE, column.type().sql());
-            case SMALLINT -> checkedInteger(TypeConverter.parseInteger(value, DisplayFormats.defaults()),
-                    Short.MIN_VALUE, Short.MAX_VALUE, column.type().sql());
-            case BIGINT -> TypeConverter.parseInteger(value, DisplayFormats.defaults());
-            case DECIMAL -> checkedDecimal(TypeConverter.parseDecimal(value, DisplayFormats.defaults()),
-                    column.type());
-            case DOUBLE_PRECISION -> TypeConverter.parseDouble(value, DisplayFormats.defaults());
+            case INTEGER -> checkedInteger(TypeConverter.parseInteger(format.normalize(value),
+                    DisplayFormats.defaults()), Integer.MIN_VALUE, Integer.MAX_VALUE, column.type().sql());
+            case SMALLINT -> checkedInteger(TypeConverter.parseInteger(format.normalize(value),
+                    DisplayFormats.defaults()), Short.MIN_VALUE, Short.MAX_VALUE, column.type().sql());
+            case BIGINT -> TypeConverter.parseInteger(format.normalize(value), DisplayFormats.defaults());
+            case DECIMAL -> checkedDecimal(TypeConverter.parseDecimal(format.normalize(value),
+                    DisplayFormats.defaults()), column.type());
+            case DOUBLE_PRECISION -> TypeConverter.parseDouble(format.normalize(value),
+                    DisplayFormats.defaults());
             case DATE -> parseDate(value, column.formatPattern());
             case TIME -> parseTime(value, column.formatPattern());
             case TIMESTAMP -> parseTimestamp(value, column.formatPattern());
@@ -68,9 +74,16 @@ public final class CsvValueConverter {
      */
     public static Object convertToTarget(CsvField field, CsvColumnConfig sourceConfig,
                                          net.weichware.jtable.model.ColumnMeta target) {
+        return convertToTarget(field, sourceConfig, target, CsvNumberFormat.defaults());
+    }
+
+    public static Object convertToTarget(CsvField field, CsvColumnConfig sourceConfig,
+                                         net.weichware.jtable.model.ColumnMeta target,
+                                         CsvNumberFormat numberFormat) {
         if (field == null) {
             return null;
         }
+        CsvNumberFormat format = numberFormat == null ? CsvNumberFormat.defaults() : numberFormat;
         String value = field.value();
         net.weichware.jtable.model.DataCategory category = target.category();
         boolean textual = category == net.weichware.jtable.model.DataCategory.TEXT
@@ -101,7 +114,7 @@ public final class CsvValueConverter {
             }
             case BOOLEAN -> TypeConverter.parseBoolean(value);
             case INTEGER -> {
-                Long parsed = TypeConverter.parseInteger(value, DisplayFormats.defaults());
+                Long parsed = TypeConverter.parseInteger(format.normalize(value), DisplayFormats.defaults());
                 String type = target.typeName().toUpperCase(Locale.ROOT).trim();
                 if (type.equals("SMALLINT") || type.equals("INT2")) {
                     yield checkedInteger(parsed, Short.MIN_VALUE, Short.MAX_VALUE, "SMALLINT");
@@ -115,12 +128,13 @@ public final class CsvValueConverter {
                 yield parsed;
             }
             case DECIMAL -> {
-                BigDecimal parsed = TypeConverter.parseDecimal(value, DisplayFormats.defaults());
+                BigDecimal parsed = TypeConverter.parseDecimal(format.normalize(value),
+                        DisplayFormats.defaults());
                 int precision = target.size() > 0 ? target.size() : 100_000;
                 int scale = Math.max(0, target.decimalDigits());
                 yield checkedDecimal(parsed, new CsvTypeSpec(CsvTypeSpec.Base.DECIMAL, 0, precision, scale));
             }
-            case FLOAT -> TypeConverter.parseDouble(value, DisplayFormats.defaults());
+            case FLOAT -> TypeConverter.parseDouble(format.normalize(value), DisplayFormats.defaults());
             case DATE -> parseDate(value, sourceConfig.formatPattern());
             case TIME -> parseTime(value, sourceConfig.formatPattern());
             case TIMESTAMP -> parseTimestamp(value, sourceConfig.formatPattern());
@@ -234,8 +248,12 @@ public final class CsvValueConverter {
 
     /** Human-readable preview conversion; parse failures display the raw value. */
     public static String previewText(CsvField field, CsvColumnConfig column) {
+        return previewText(field, column, CsvNumberFormat.defaults());
+    }
+
+    public static String previewText(CsvField field, CsvColumnConfig column, CsvNumberFormat numberFormat) {
         try {
-            Object value = convert(field, column);
+            Object value = convert(field, column, numberFormat);
             if (value == null) {
                 return "";
             }

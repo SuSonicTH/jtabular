@@ -1,6 +1,7 @@
 package net.weichware.jtable.ui;
 
 import net.weichware.jtable.app.AppContext;
+import net.weichware.jtable.io.CsvAnalyzer;
 import net.weichware.jtable.io.CsvColumnConfig;
 import net.weichware.jtable.io.CsvImportCancelledException;
 import net.weichware.jtable.io.CsvField;
@@ -232,7 +233,8 @@ public final class StructuredImportWizardDialog {
             previewTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
             previewTable.getTableHeader().setReorderingAllowed(false);
             JScrollPane previewScroll = new JScrollPane(previewTable);
-            previewScroll.setBorder(BorderFactory.createTitledBorder("Preview (first 100 data rows, read-only)"));
+            previewScroll.setBorder(BorderFactory.createTitledBorder(
+                    "Preview (first " + CsvAnalyzer.PREVIEW_ROWS + " data rows, read-only)"));
 
             columnsTable.setRowHeight(24);
             columnsTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);

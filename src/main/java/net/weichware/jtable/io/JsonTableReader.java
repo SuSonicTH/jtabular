@@ -135,7 +135,7 @@ public final class JsonTableReader {
                 }
             }, cancelled);
         } catch (StopStreaming ignored) {
-            // Preview/inference only need the first 1,000 rows; key union was collected above.
+            // Preview/inference only need the configured leading rows; key union was collected above.
         }
         List<CsvColumnConfig> columns = inferColumns(headers, inference);
         ImportFormat format = scan.array() ? ImportFormat.JSON : ImportFormat.NDJSON;

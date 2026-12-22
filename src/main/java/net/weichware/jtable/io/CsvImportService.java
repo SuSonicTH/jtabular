@@ -73,6 +73,7 @@ public final class CsvImportService {
             throw new CsvImportException("At least one column is required");
         }
         Set<String> names = new HashSet<>();
+        int identityCount = 0;
         for (int i = 0; i < cfg.columns().size(); i++) {
             CsvColumnConfig column = cfg.columns().get(i);
             String label = "Column " + (i + 1);
@@ -90,6 +91,16 @@ public final class CsvImportService {
             } catch (IllegalArgumentException e) {
                 throw new CsvImportException(label + " (\"" + column.name() + "\"): " + e.getMessage());
             }
+            if (!cfg.append() && column.identity()) {
+                identityCount++;
+                if (!CsvColumnConfig.supportsIdentity(column.type())) {
+                    throw new CsvImportException(label + " (\"" + column.name()
+                            + "\"): identity requires an integer type");
+                }
+            }
+        }
+        if (!cfg.append() && identityCount > 1) {
+            throw new CsvImportException("At most one identity column is allowed");
         }
         if (workspace != null) {
             try {
@@ -219,20 +230,45 @@ public final class CsvImportService {
                 createdTable = true;
             }
 
+            int identityParam = -1;
+            if (config.append()) {
+                for (int i = 0; i < mappings.size(); i++) {
+                    if (mappings.get(i).target().identity()) {
+                        identityParam = i;
+                        break;
+                    }
+                }
+            } else {
+                for (int i = 0; i < config.columns().size(); i++) {
+                    if (config.columns().get(i).identity()) {
+                        identityParam = i;
+                        break;
+                    }
+                }
+            }
             String insertSql = config.append()
                     ? appendInsertSql(target, mappings)
                     : insertSql(target, config.columns());
+            String insertWithoutIdentitySql = null;
+            if (identityParam >= 0) {
+                insertWithoutIdentitySql = config.append()
+                        ? appendInsertSqlExcept(target, mappings, identityParam)
+                        : insertSqlExcept(target, config.columns(), identityParam);
+            }
             CharSetReaderHolder readerHolder = openReader(config);
             try (Reader input = readerHolder.reader;
                  CsvReader csv = new CsvReader(input, config.delimiter(), config.quote(),
                          config.backslashEscape());
-                 PreparedStatement insert = connection.prepareStatement(insertSql)) {
+                 PreparedStatement insert = connection.prepareStatement(insertSql);
+                 PreparedStatement insertWithoutIdentity = insertWithoutIdentitySql == null
+                         ? null : connection.prepareStatement(insertWithoutIdentitySql)) {
                 if (config.hasHeader()) {
                     // Skip exactly the header row in the file; names/types come from the wizard.
                     csv.nextRow();
                 }
                 int batch = 0;
                 long imported = 0;
+                PreparedStatement activeInsert = null;
                 List<CsvField> row;
                 while (true) {
                     checkCancelled(cancelled);
@@ -251,47 +287,70 @@ public final class CsvImportService {
                         throw new CsvImportException("Row " + rowNumber + ": expected " + config.columns().size()
                                 + " field(s) but found " + row.size());
                     }
+                    Object[] values;
                     if (config.append()) {
+                        values = new Object[mappings.size()];
                         for (int param = 0; param < mappings.size(); param++) {
                             TargetMapping mapping = mappings.get(param);
                             CsvColumnConfig column = config.columns().get(mapping.sourceIndex());
                             CsvField field = mapping.sourceIndex() < row.size()
                                     ? row.get(mapping.sourceIndex()) : new CsvField("", false);
                             field = prepareField(field, config.trimColumns());
-                            Object value;
                             try {
-                                value = CsvValueConverter.convertToTarget(field, column, mapping.target());
+                                values[param] = CsvValueConverter.convertToTarget(field, column,
+                                        mapping.target(), config.numberFormat());
                             } catch (IllegalArgumentException e) {
                                 throw new CsvImportException("Row " + rowNumber + ", column \""
                                         + mapping.sourceName() + "\" -> \"" + mapping.targetName() + "\": "
                                         + e.getMessage() + " (value: \"" + abbreviate(field.value())
                                         + "\", expected " + mapping.target().displayType() + ")");
                             }
-                            insert.setObject(param + 1, value);
                         }
                     } else {
+                        values = new Object[config.columns().size()];
                         for (int col = 0; col < config.columns().size(); col++) {
                             CsvColumnConfig column = config.columns().get(col);
                             CsvField field = col < row.size() ? row.get(col) : new CsvField("", false);
                             field = prepareField(field, config.trimColumns());
-                            Object value;
                             try {
-                                value = CsvValueConverter.convert(field, column);
+                                Object value = CsvValueConverter.convert(field, column, config.numberFormat());
+                                if (value == null && !column.nullable() && !column.identity()) {
+                                    throw new IllegalArgumentException("NULL is not allowed for NOT NULL column "
+                                            + column.type().sql());
+                                }
+                                values[col] = value;
                             } catch (IllegalArgumentException e) {
                                 throw new CsvImportException("Row " + rowNumber + ", column \""
                                         + column.name() + "\": " + e.getMessage() + " (value: \""
                                         + abbreviate(field.value()) + "\", expected "
                                         + column.type().sql() + ")");
                             }
-                            insert.setObject(col + 1, value);
                         }
                     }
-                    insert.addBatch();
+                    boolean generateIdentity = identityParam >= 0 && values[identityParam] == null;
+                    PreparedStatement targetInsert = generateIdentity ? insertWithoutIdentity : insert;
+                    if (activeInsert != null && activeInsert != targetInsert && batch > 0) {
+                        checkCancelled(cancelled);
+                        activeInsert.executeBatch();
+                        batch = 0;
+                        if (progress != null) {
+                            progress.onProgress(imported);
+                        }
+                    }
+                    activeInsert = targetInsert;
+                    int parameter = 1;
+                    for (int i = 0; i < values.length; i++) {
+                        if (generateIdentity && i == identityParam) {
+                            continue;
+                        }
+                        targetInsert.setObject(parameter++, values[i]);
+                    }
+                    targetInsert.addBatch();
                     batch++;
                     imported++;
                     if (batch >= net.weichware.jtable.grid.GridTuning.CSV_IMPORT_BATCH_SIZE) {
                         checkCancelled(cancelled);
-                        insert.executeBatch();
+                        activeInsert.executeBatch();
                         batch = 0;
                         if (progress != null) {
                             progress.onProgress(imported);
@@ -300,7 +359,7 @@ public final class CsvImportService {
                 }
                 if (batch > 0) {
                     checkCancelled(cancelled);
-                    insert.executeBatch();
+                    activeInsert.executeBatch();
                 }
                 checkCancelled(cancelled);
                 connection.commit();
@@ -344,7 +403,8 @@ public final class CsvImportService {
         return new CsvImportConfig(config.file(), config.charset(), config.delimiter(),
                 config.quote(), config.backslashEscape(), config.hasHeader(), columns,
                 target, config.append(), config.targetColumns(),
-                config.trimHeader(), config.trimColumns(), config.uppercaseSnake());
+                config.trimHeader(), config.trimColumns(), config.uppercaseSnake(),
+                config.numberFormat());
     }
 
     private static CsvField prepareField(CsvField field, boolean trimColumns) {
@@ -387,30 +447,65 @@ public final class CsvImportService {
 
     static String createTableSql(String target, List<CsvColumnConfig> columns) {
         List<String> definitions = new ArrayList<>();
+        List<String> primaryKey = new ArrayList<>();
         for (CsvColumnConfig column : columns) {
-            definitions.add(SqlIdentifiers.quote(column.name()) + " " + column.type().sql());
+            StringBuilder definition = new StringBuilder(SqlIdentifiers.quote(column.name()))
+                    .append(' ').append(column.type().sql());
+            if (column.identity()) {
+                definition.append(" GENERATED BY DEFAULT AS IDENTITY");
+            }
+            if (!column.nullable()) {
+                definition.append(" NOT NULL");
+            }
+            definitions.add(definition.toString());
+            if (column.primaryKey()) {
+                primaryKey.add(SqlIdentifiers.quote(column.name()));
+            }
+        }
+        if (!primaryKey.isEmpty()) {
+            definitions.add("PRIMARY KEY (" + String.join(", ", primaryKey) + ")");
         }
         return "CREATE TABLE " + SqlIdentifiers.qualified("PUBLIC", target) + " ("
                 + String.join(", ", definitions) + ")";
     }
 
     static String insertSql(String target, List<CsvColumnConfig> columns) {
+        return insertSqlExcept(target, columns, -1);
+    }
+
+    static String insertSqlExcept(String target, List<CsvColumnConfig> columns, int excludedIndex) {
         List<String> names = new ArrayList<>();
         List<String> placeholders = new ArrayList<>();
-        for (CsvColumnConfig column : columns) {
-            names.add(SqlIdentifiers.quote(column.name()));
+        for (int i = 0; i < columns.size(); i++) {
+            if (i == excludedIndex) {
+                continue;
+            }
+            names.add(SqlIdentifiers.quote(columns.get(i).name()));
             placeholders.add("?");
+        }
+        if (names.isEmpty()) {
+            return "INSERT INTO " + SqlIdentifiers.qualified("PUBLIC", target) + " DEFAULT VALUES";
         }
         return "INSERT INTO " + SqlIdentifiers.qualified("PUBLIC", target) + " ("
                 + String.join(", ", names) + ") VALUES (" + String.join(", ", placeholders) + ")";
     }
 
     private static String appendInsertSql(String target, List<TargetMapping> mappings) {
+        return appendInsertSqlExcept(target, mappings, -1);
+    }
+
+    private static String appendInsertSqlExcept(String target, List<TargetMapping> mappings, int excludedIndex) {
         List<String> names = new ArrayList<>();
         List<String> placeholders = new ArrayList<>();
-        for (TargetMapping mapping : mappings) {
-            names.add(SqlIdentifiers.quote(mapping.targetName()));
+        for (int i = 0; i < mappings.size(); i++) {
+            if (i == excludedIndex) {
+                continue;
+            }
+            names.add(SqlIdentifiers.quote(mappings.get(i).targetName()));
             placeholders.add("?");
+        }
+        if (names.isEmpty()) {
+            return "INSERT INTO " + SqlIdentifiers.qualified("PUBLIC", target) + " DEFAULT VALUES";
         }
         return "INSERT INTO " + SqlIdentifiers.qualified("PUBLIC", target) + " ("
                 + String.join(", ", names) + ") VALUES (" + String.join(", ", placeholders) + ")";

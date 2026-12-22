@@ -8,6 +8,8 @@ import net.weichware.jtable.io.CsvField;
 import net.weichware.jtable.io.CsvHeaders;
 import net.weichware.jtable.io.CsvImportConfig;
 import net.weichware.jtable.io.CsvImportService;
+import net.weichware.jtable.io.CsvImportSettingsStore;
+import net.weichware.jtable.io.CsvNumberFormat;
 import net.weichware.jtable.io.CsvTableNames;
 import net.weichware.jtable.io.CsvTypeSpec;
 import net.weichware.jtable.io.CsvValueConverter;
@@ -19,6 +21,7 @@ import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
@@ -49,7 +52,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * CSV/TSV import wizard: encoding/delimiter/quote/header options, 100-row preview,
+ * CSV/TSV import wizard: encoding/delimiter/quote/header options, 500-row preview,
  * editable headers/types/format patterns, target table name, progress/cancel and
  * all-or-nothing import via {@link CsvImportService}.
  */
@@ -60,8 +63,8 @@ public final class CsvWizardDialog {
     private static final String[] DELIMITER_LABELS = {"Comma (,)", "Semicolon (;)", "Tab (\\t)", "Pipe (|)",
             "Custom…"};
     private static final String[] QUOTE_LABELS = {"Double quote (\")", "Single quote (')"};
-    private static final String[] COMMON_TYPES = {"VARCHAR", "CHAR(255)", "INTEGER", "BIGINT", "SMALLINT",
-            "BOOLEAN", "DECIMAL(10,2)", "DOUBLE PRECISION", "DATE", "TIME", "TIMESTAMP", "CLOB", "BLOB"};
+    private static final String[] DECIMAL_SEPARATOR_LABELS = {"Dot (.)", "Comma (,)"};
+    private static final String[] THOUSANDS_SEPARATOR_LABELS = {"None", "Comma (,)", "Dot (.)", "Space"};
 
     private CsvWizardDialog() {
     }
@@ -75,13 +78,47 @@ public final class CsvWizardDialog {
                     "CSV import", JOptionPane.ERROR_MESSAGE);
             return;
         }
-        new Wizard(parent, context, initial).show();
+        CsvImportSettingsStore.HistoryEntry previous =
+                chooseHistorySettings(parent, file, CsvImportSettingsStore.history(context.settingsStore(), file));
+        new Wizard(parent, context, initial, previous == null ? null : previous.settings(),
+                previous == null ? "" : previous.name()).show();
+    }
+
+    private static CsvImportSettingsStore.HistoryEntry chooseHistorySettings(
+            Component parent, Path file, List<CsvImportSettingsStore.HistoryEntry> history) {
+        if (history == null || history.isEmpty()) {
+            return null;
+        }
+        String[] labels = new String[history.size()];
+        java.time.format.DateTimeFormatter formatter = java.time.format.DateTimeFormatter
+                .ofPattern("yyyy-MM-dd HH:mm").withZone(java.time.ZoneId.systemDefault());
+        for (int i = 0; i < history.size(); i++) {
+            CsvImportSettingsStore.HistoryEntry entry = history.get(i);
+            String when = entry.appliedAt().equals(java.time.Instant.EPOCH)
+                    ? "Previously applied" : formatter.format(entry.appliedAt());
+            String name = entry.name().isBlank() ? "" : " — " + entry.name();
+            labels[i] = when + name + " (" + entry.settings().columns().size() + " columns)";
+        }
+        JList<String> list = new JList<>(labels);
+        list.setSelectedIndex(0);
+        list.setVisibleRowCount(Math.min(8, labels.length));
+        JPanel panel = new JPanel(new BorderLayout(0, 6));
+        panel.add(new JLabel("Settings previously applied to " + file.getFileName() + ":"), BorderLayout.NORTH);
+        panel.add(new JScrollPane(list), BorderLayout.CENTER);
+        int choice = JOptionPane.showOptionDialog(parent, panel, "Apply previous import settings?",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
+                new Object[]{"Apply", "Skip"}, "Apply");
+        if (choice != 0 || list.getSelectedIndex() < 0) {
+            return null;
+        }
+        return history.get(list.getSelectedIndex());
     }
 
     private static final class Wizard {
         private final Component parent;
         private final AppContext context;
         private CsvAnalysis analysis;
+        private final CsvImportConfig savedSettings;
         private final JDialog dialog;
         private final JComboBox<String> charsetCombo = new JComboBox<>(charsetItems());
         private final JComboBox<String> delimiterCombo = new JComboBox<>(DELIMITER_LABELS);
@@ -92,6 +129,8 @@ public final class CsvWizardDialog {
         private final JCheckBox trimHeaderCheck = new JCheckBox("Trim header", true);
         private final JCheckBox trimColumnsCheck = new JCheckBox("Trim columns");
         private final JCheckBox uppercaseSnakeCheck = new JCheckBox("Uppercase snake");
+        private final JComboBox<String> decimalCombo = new JComboBox<>(DECIMAL_SEPARATOR_LABELS);
+        private final JComboBox<String> thousandsCombo = new JComboBox<>(THOUSANDS_SEPARATOR_LABELS);
         private final JCheckBox appendCheck = new JCheckBox("Append to existing table");
         private String lastAutoTarget = "";
         private final JComboBox<String> appendTableCombo = new JComboBox<>();
@@ -102,6 +141,9 @@ public final class CsvWizardDialog {
         private final JProgressBar progressBar = new JProgressBar();
         private final JButton importButton = new JButton("Import");
         private final JButton cancelButton = new JButton("Cancel");
+        private final JButton saveSettingsButton = new JButton("Save settings…");
+        private final JButton loadSettingsButton = new JButton("Load settings…");
+        private String currentSettingsName;
         private final ColumnModel columnModel = new ColumnModel();
         private final PreviewModel previewModel = new PreviewModel();
         private final JTable previewTable = new JTable(previewModel);
@@ -111,13 +153,17 @@ public final class CsvWizardDialog {
         private boolean importing = false;
         private javax.swing.Timer charsetDebounceTimer;
 
-        Wizard(Component parent, AppContext context, CsvAnalysis analysis) {
+        Wizard(Component parent, AppContext context, CsvAnalysis analysis, CsvImportConfig savedSettings,
+               String initialSettingsName) {
             this.parent = parent;
             this.context = context;
             this.analysis = analysis;
+            this.savedSettings = savedSettings;
+            this.currentSettingsName = initialSettingsName == null ? "" : initialSettingsName;
             Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
             this.dialog = new JDialog(owner, "Import CSV / TSV", JDialog.ModalityType.APPLICATION_MODAL);
             this.dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+            this.thousandsCombo.setSelectedIndex(1); // English default: comma grouping
         }
 
         private static String[] charsetItems() {
@@ -140,10 +186,21 @@ public final class CsvWizardDialog {
             dialog.add(south, BorderLayout.SOUTH);
 
             syncOptionsFromAnalysis();
+            if (savedSettings != null) {
+                applySavedOptions(savedSettings);
+            }
             populateAppendTables();
+            if (savedSettings != null) {
+                restoreSavedAppendTarget(savedSettings);
+            }
             rebuildColumnEditors();
             columnsTable.getModel().addTableModelListener(e -> previewModel.columnsChanged());
-            loadAnalysisIntoUi();
+            if (savedSettings != null) {
+                reanalyzeFromOptions(savedSettings.hasHeader());
+                applySavedColumns(savedSettings);
+            } else {
+                loadAnalysisIntoUi();
+            }
             dialog.setSize(980, 680);
             dialog.setLocationRelativeTo(parent);
             dialog.addWindowListener(new java.awt.event.WindowAdapter() {
@@ -223,6 +280,19 @@ public final class CsvWizardDialog {
             namingPanel.add(uppercaseSnakeCheck);
             panel.add(namingPanel, gc);
             gc.gridwidth = 1;
+
+            row++;
+            gc.gridy = row;
+            gc.gridx = 0;
+            panel.add(new JLabel("Decimal separator:"), gc);
+            gc.gridx = 1;
+            panel.add(decimalCombo, gc);
+            gc.gridx = 2;
+            panel.add(new JLabel("Thousands separator:"), gc);
+            gc.gridx = 3;
+            panel.add(thousandsCombo, gc);
+            decimalCombo.setToolTipText("Separator before the fractional digits in numeric columns");
+            thousandsCombo.setToolTipText("Optional digit-grouping separator (must differ from the decimal separator)");
 
             row++;
             gc.gridy = row;
@@ -338,6 +408,16 @@ public final class CsvWizardDialog {
                     reanalyzeFromOptions(null);
                 }
             });
+            decimalCombo.addActionListener(e -> {
+                if (!updating) {
+                    reanalyzeFromOptions(null);
+                }
+            });
+            thousandsCombo.addActionListener(e -> {
+                if (!updating) {
+                    reanalyzeFromOptions(null);
+                }
+            });
             return panel;
         }
 
@@ -353,17 +433,23 @@ public final class CsvWizardDialog {
             previewTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
             previewTable.getTableHeader().setReorderingAllowed(false);
             JScrollPane previewScroll = new JScrollPane(previewTable);
-            previewScroll.setBorder(BorderFactory.createTitledBorder("Preview (first 100 data rows, read-only)"));
+            previewScroll.setBorder(BorderFactory.createTitledBorder(
+                    "Preview (first " + CsvAnalyzer.PREVIEW_ROWS + " data rows, read-only)"));
 
             columnsTable.setRowHeight(24);
             columnsTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-            columnsTable.getColumnModel().getColumn(0).setPreferredWidth(180);
-            columnsTable.getColumnModel().getColumn(1).setPreferredWidth(180);
-            columnsTable.getColumnModel().getColumn(2).setPreferredWidth(200);
+            columnsTable.getColumnModel().getColumn(0).setPreferredWidth(160);
+            columnsTable.getColumnModel().getColumn(1).setPreferredWidth(160);
+            columnsTable.getColumnModel().getColumn(2).setPreferredWidth(60);
+            columnsTable.getColumnModel().getColumn(3).setPreferredWidth(75);
+            columnsTable.getColumnModel().getColumn(4).setPreferredWidth(60);
+            columnsTable.getColumnModel().getColumn(5).setPreferredWidth(190);
+            columnsTable.getColumnModel().getColumn(6).setPreferredWidth(140);
+            columnsTable.getColumnModel().getColumn(1).setCellEditor(new SqlTypeCellEditor(false));
             JScrollPane columnsScroll = new JScrollPane(columnsTable);
             columnsScroll.setBorder(BorderFactory.createTitledBorder(
-                    "Column names / types / optional date-time pattern"));
-            columnsScroll.setPreferredSize(new Dimension(900, 150));
+                    "Column names / types / constraints / optional date-time pattern"));
+            columnsScroll.setPreferredSize(new Dimension(900, 170));
 
             JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, previewScroll, columnsScroll);
             split.setResizeWeight(0.72);
@@ -380,9 +466,13 @@ public final class CsvWizardDialog {
             panel.setBorder(BorderFactory.createEmptyBorder(6, 8, 8, 8));
             panel.add(progressBar, BorderLayout.CENTER);
             JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+            buttons.add(saveSettingsButton);
+            buttons.add(loadSettingsButton);
             buttons.add(importButton);
             buttons.add(cancelButton);
             panel.add(buttons, BorderLayout.EAST);
+            saveSettingsButton.addActionListener(e -> saveCurrentSettings());
+            loadSettingsButton.addActionListener(e -> loadNamedSettings());
             importButton.addActionListener(e -> startImport());
             cancelButton.addActionListener(e -> {
                 if (importing) {
@@ -425,6 +515,7 @@ public final class CsvWizardDialog {
             } else {
                 columnModel.setAppendMode(false);
                 columnModel.setTargetColumns(List.of());
+                rebuildColumnEditors();
             }
         }
 
@@ -449,6 +540,17 @@ public final class CsvWizardDialog {
                 columnModel.setTargetColumns(targetTableColumns);
             }
             rebuildColumnEditors();
+        }
+
+        private CsvNumberFormat numberFormatFromUi() {
+            char decimal = decimalCombo.getSelectedIndex() == 1 ? ',' : '.';
+            char thousands = switch (thousandsCombo.getSelectedIndex()) {
+                case 1 -> ',';
+                case 2 -> '.';
+                case 3 -> ' ';
+                default -> CsvNumberFormat.NO_THOUSANDS_SEPARATOR;
+            };
+            return new CsvNumberFormat(decimal, thousands);
         }
 
         private String charsetInput() {
@@ -497,6 +599,98 @@ public final class CsvWizardDialog {
             }
         }
 
+        private void applySavedOptions(CsvImportConfig saved) {
+            updating = true;
+            try {
+                String charsetName = saved.charset().name();
+                boolean found = false;
+                for (int i = 0; i < charsetCombo.getItemCount(); i++) {
+                    if (charsetCombo.getItemAt(i).equalsIgnoreCase(charsetName)) {
+                        charsetCombo.setSelectedIndex(i);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    charsetCombo.setSelectedItem(charsetName);
+                }
+                if (charsetCombo.isEditable()) {
+                    charsetCombo.getEditor().setItem(charsetName);
+                }
+                int delimIndex = switch (saved.delimiter()) {
+                    case ',' -> 0;
+                    case ';' -> 1;
+                    case '\t' -> 2;
+                    case '|' -> 3;
+                    default -> 4;
+                };
+                delimiterCombo.setSelectedIndex(delimIndex);
+                customDelimiterField.setText(delimIndex == 4 ? String.valueOf(saved.delimiter()) : "");
+                quoteCombo.setSelectedIndex(saved.quote() == '\'' ? 1 : 0);
+                backslashCheck.setSelected(saved.backslashEscape());
+                headerCheck.setSelected(saved.hasHeader());
+                trimHeaderCheck.setSelected(saved.trimHeader());
+                trimColumnsCheck.setSelected(saved.trimColumns());
+                uppercaseSnakeCheck.setSelected(saved.uppercaseSnake());
+                decimalCombo.setSelectedIndex(saved.numberFormat().decimalSeparator() == ',' ? 1 : 0);
+                thousandsCombo.setSelectedIndex(switch (saved.numberFormat().thousandsSeparator()) {
+                    case ',' -> 1;
+                    case '.' -> 2;
+                    case ' ' -> 3;
+                    default -> 0;
+                });
+                targetField.setText(saved.targetTableName());
+                appendCheck.setSelected(saved.append());
+                customDelimiterField.setEnabled(delimIndex == 4);
+            } finally {
+                updating = false;
+            }
+        }
+
+        private void restoreSavedAppendTarget(CsvImportConfig saved) {
+            if (!saved.append()) {
+                updateAppendMode();
+                return;
+            }
+            String target = saved.targetTableName();
+            boolean found = false;
+            updating = true;
+            try {
+                for (int i = 0; i < appendTableCombo.getItemCount(); i++) {
+                    if (appendTableCombo.getItemAt(i).equalsIgnoreCase(target)) {
+                        appendTableCombo.setSelectedIndex(i);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    // The previously used target no longer exists; fall back to creating a table.
+                    appendCheck.setSelected(false);
+                    targetField.setText(target);
+                }
+            } finally {
+                updating = false;
+            }
+            if (found) {
+                loadAppendTargetColumns();
+            } else {
+                updateAppendMode();
+            }
+        }
+
+        private void applySavedColumns(CsvImportConfig saved) {
+            if (saved.columns().size() != columnModel.getRowCount()) {
+                return;
+            }
+            columnModel.setColumns(saved.columns());
+            if (saved.append()) {
+                columnModel.setTargetMappings(saved.targetColumns());
+            }
+            previewModel.setData(analysis.previewRows(), columnModel.columns());
+            previewTable.getTableHeader().revalidate();
+            rebuildColumnEditors();
+        }
+
         private String suggestedTargetName() {
             String name = CsvTableNames.sanitizeFileName(analysis.file());
             return uppercaseSnakeCheck.isSelected() ? CsvHeaders.toUpperSnake(name) : name;
@@ -519,7 +713,11 @@ public final class CsvWizardDialog {
         }
 
         private void loadAnalysisIntoUi() {
-            columnModel.setColumns(analysis.columns());
+            loadAnalysisIntoUi(analysis.columns());
+        }
+
+        private void loadAnalysisIntoUi(List<CsvColumnConfig> columns) {
+            columnModel.setColumns(columns);
             previewModel.setTrimColumns(trimColumnsCheck.isSelected());
             previewModel.setData(analysis.previewRows(), columnModel.columns());
             previewTable.getTableHeader().revalidate();
@@ -530,22 +728,13 @@ public final class CsvWizardDialog {
             if (columnsTable.getColumnCount() < 2) {
                 return;
             }
-            Set<String> typeItems = new LinkedHashSet<>();
-            for (String type : COMMON_TYPES) {
-                typeItems.add(type);
-            }
-            for (CsvColumnConfig column : columnModel.columns()) {
-                typeItems.add(column.type().sql());
-            }
-            JComboBox<String> combo = new JComboBox<>(typeItems.toArray(new String[0]));
-            combo.setEditable(true);
-            columnsTable.getColumnModel().getColumn(1).setCellEditor(new DefaultCellEditor(combo));
-            if (columnsTable.getColumnCount() > 3) {
+            columnsTable.getColumnModel().getColumn(1).setCellEditor(new SqlTypeCellEditor(false));
+            if (columnsTable.getColumnCount() > 6) {
                 Set<String> targets = new LinkedHashSet<>();
                 targets.add("(skip)");
                 targets.addAll(targetTableColumns);
                 JComboBox<String> targetCombo = new JComboBox<>(targets.toArray(new String[0]));
-                columnsTable.getColumnModel().getColumn(3).setCellEditor(new DefaultCellEditor(targetCombo));
+                columnsTable.getColumnModel().getColumn(6).setCellEditor(new DefaultCellEditor(targetCombo));
             }
         }
 
@@ -580,10 +769,21 @@ public final class CsvWizardDialog {
             }
             boolean backslash = backslashCheck.isSelected();
             Boolean override = headerOverride == null ? headerCheck.isSelected() : headerOverride;
+            CsvNumberFormat numberFormat;
+            try {
+                numberFormat = numberFormatFromUi();
+            } catch (IllegalArgumentException e) {
+                hintLabel.setText(e.getMessage());
+                return;
+            }
+            CsvAnalysis previousAnalysis = analysis;
+            List<CsvColumnConfig> previousColumns = columnModel.columns();
             try {
                 CsvAnalysis updated = CsvAnalyzer.reanalyze(analysis, charset, delimiter, quote, backslash,
                         override, trimHeaderCheck.isSelected(), trimColumnsCheck.isSelected(),
-                        uppercaseSnakeCheck.isSelected());
+                        uppercaseSnakeCheck.isSelected(), numberFormat);
+                List<CsvColumnConfig> merged = mergePreservingEdits(previousAnalysis, previousColumns,
+                        updated.columns());
                 analysis = updated;
                 updating = true;
                 try {
@@ -591,12 +791,29 @@ public final class CsvWizardDialog {
                 } finally {
                     updating = false;
                 }
-                loadAnalysisIntoUi();
+                previewModel.setNumberFormat(numberFormat);
+                loadAnalysisIntoUi(merged);
                 hintLabel.setText("Detected: " + updated.charsetReason() + ", "
                         + (updated.hasHeader() ? "header row" : "no header"));
             } catch (IOException | RuntimeException e) {
                 hintLabel.setText("Could not re-read CSV: " + e.getMessage());
             }
+        }
+
+        private static List<CsvColumnConfig> mergePreservingEdits(CsvAnalysis previousAnalysis,
+                                                                 List<CsvColumnConfig> previousColumns,
+                                                                 List<CsvColumnConfig> inferred) {
+            if (previousColumns.size() != inferred.size()
+                    || previousAnalysis.columns().size() != previousColumns.size()) {
+                return inferred;
+            }
+            List<CsvColumnConfig> merged = new ArrayList<>(inferred.size());
+            for (int i = 0; i < inferred.size(); i++) {
+                CsvColumnConfig old = previousColumns.get(i);
+                CsvColumnConfig oldInferred = previousAnalysis.columns().get(i);
+                merged.add(old.equals(oldInferred) ? inferred.get(i) : old);
+            }
+            return merged;
         }
 
         private CsvImportConfig buildConfig() {
@@ -634,7 +851,86 @@ public final class CsvWizardDialog {
                     backslashCheck.isSelected(), headerCheck.isSelected(), columnModel.columns(),
                     targetName, append, mapping,
                     trimHeaderCheck.isSelected(), trimColumnsCheck.isSelected(),
-                    uppercaseSnakeCheck.isSelected());
+                    uppercaseSnakeCheck.isSelected(), numberFormatFromUi());
+        }
+
+        private void applyLoadedSettings(CsvImportConfig saved) {
+            applySavedOptions(saved);
+            restoreSavedAppendTarget(saved);
+            reanalyzeFromOptions(saved.hasHeader());
+            applySavedColumns(saved);
+        }
+
+        private void saveCurrentSettings() {
+            CsvImportConfig config;
+            try {
+                config = buildConfig();
+                CsvImportService.validateConfig(null, config);
+            } catch (RuntimeException e) {
+                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Cannot save import settings",
+                        JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            Object input = JOptionPane.showInputDialog(dialog, "Settings name:", "Save import settings",
+                    JOptionPane.QUESTION_MESSAGE, null, null, currentSettingsName);
+            if (input == null) {
+                return;
+            }
+            String name = input.toString().trim();
+            if (name.isEmpty()) {
+                JOptionPane.showMessageDialog(dialog, "Enter a name for the settings.",
+                        "Save import settings", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            if (CsvImportSettingsStore.findPreset(context.settingsStore(), name).isPresent()) {
+                int overwrite = JOptionPane.showConfirmDialog(dialog,
+                        "Settings named \"" + name + "\" already exist. Replace them?",
+                        "Save import settings", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+                if (overwrite != JOptionPane.YES_OPTION) {
+                    return;
+                }
+            }
+            try {
+                CsvImportSettingsStore.savePreset(context.settingsStore(), name, config);
+                currentSettingsName = name;
+                hintLabel.setText("Saved import settings \"" + name + "\"");
+            } catch (RuntimeException e) {
+                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Could not save import settings",
+                        JOptionPane.WARNING_MESSAGE);
+            }
+        }
+
+        private void loadNamedSettings() {
+            List<CsvImportSettingsStore.SavedPreset> presets =
+                    CsvImportSettingsStore.listPresets(context.settingsStore());
+            if (presets.isEmpty()) {
+                JOptionPane.showMessageDialog(dialog, "No named import settings have been saved yet.",
+                        "Load import settings", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            String[] labels = presets.stream().map(CsvImportSettingsStore.SavedPreset::name)
+                    .toArray(String[]::new);
+            JList<String> list = new JList<>(labels);
+            list.setSelectedIndex(0);
+            list.setVisibleRowCount(Math.min(10, labels.length));
+            JPanel panel = new JPanel(new BorderLayout(0, 6));
+            panel.add(new JLabel("Choose saved import settings to apply to this file:"), BorderLayout.NORTH);
+            panel.add(new JScrollPane(list), BorderLayout.CENTER);
+            int choice = JOptionPane.showOptionDialog(dialog, panel, "Load import settings",
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
+                    new Object[]{"Apply", "Cancel"}, "Apply");
+            if (choice != 0 || list.getSelectedIndex() < 0) {
+                return;
+            }
+            CsvImportSettingsStore.SavedPreset chosen = presets.get(list.getSelectedIndex());
+            CsvImportConfig p = chosen.settings();
+            CsvImportConfig withFile = new CsvImportConfig(analysis.file(), p.charset(), p.delimiter(),
+                    p.quote(), p.backslashEscape(), p.hasHeader(), p.columns(), p.targetTableName(),
+                    p.append(), p.targetColumns(), p.trimHeader(), p.trimColumns(), p.uppercaseSnake(),
+                    p.numberFormat());
+            applyLoadedSettings(withFile);
+            currentSettingsName = chosen.name();
+            hintLabel.setText("Loaded import settings \"" + chosen.name() + "\"");
         }
 
         private void stopCharsetDebounce() {
@@ -665,6 +961,8 @@ public final class CsvWizardDialog {
                 }
                 config = buildConfig();
                 CsvImportService.validateConfig(context.workspace(), config);
+                CsvImportSettingsStore.recordApplied(context.settingsStore(), config.file(),
+                        currentSettingsName, config);
             } catch (RuntimeException e) {
                 JOptionPane.showMessageDialog(dialog, e.getMessage(), "Invalid import configuration",
                         JOptionPane.WARNING_MESSAGE);
@@ -708,6 +1006,10 @@ public final class CsvWizardDialog {
             trimHeaderCheck.setEnabled(enabled);
             trimColumnsCheck.setEnabled(enabled);
             uppercaseSnakeCheck.setEnabled(enabled);
+            decimalCombo.setEnabled(enabled);
+            thousandsCombo.setEnabled(enabled);
+            saveSettingsButton.setEnabled(enabled);
+            loadSettingsButton.setEnabled(enabled);
             targetField.setEnabled(enabled && !appendCheck.isSelected());
             appendCheck.setEnabled(enabled);
             appendTableCombo.setEnabled(enabled && appendCheck.isSelected());
@@ -716,8 +1018,8 @@ public final class CsvWizardDialog {
         }
 
         private final class ColumnModel extends AbstractTableModel {
-            private static final String[] NAMES = {"Name", "Type", "Format pattern (DATE/TIME/TIMESTAMP)",
-                    "Target column (append)"};
+            private static final String[] NAMES = {"Name", "Type", "Nullable", "Primary key", "Identity",
+                    "Format pattern (DATE/TIME/TIMESTAMP)", "Target column (append)"};
             private final List<CsvColumnConfig> columns = new ArrayList<>();
             private final List<String> targetNames = new ArrayList<>();
             private final java.util.Map<Integer, String> invalidTypes = new java.util.LinkedHashMap<>();
@@ -779,6 +1081,17 @@ public final class CsvWizardDialog {
                 return List.copyOf(columns);
             }
 
+            void setTargetMappings(List<String> mappings) {
+                if (mappings == null || mappings.size() != columns.size()) {
+                    return;
+                }
+                targetNames.clear();
+                for (String mapping : mappings) {
+                    targetNames.add(mapping == null ? "" : mapping);
+                }
+                fireTableDataChanged();
+            }
+
             List<String> validationErrors() {
                 List<String> errors = new ArrayList<>();
                 for (java.util.Map.Entry<Integer, String> entry : invalidTypes.entrySet()) {
@@ -805,8 +1118,20 @@ public final class CsvWizardDialog {
             }
 
             @Override
+            public Class<?> getColumnClass(int columnIndex) {
+                return switch (columnIndex) {
+                    case 2, 3, 4 -> Boolean.class;
+                    default -> String.class;
+                };
+            }
+
+            @Override
             public boolean isCellEditable(int rowIndex, int columnIndex) {
-                return columnIndex != 3 || appendMode;
+                return switch (columnIndex) {
+                    case 2, 3, 4 -> !appendMode;
+                    case 6 -> appendMode;
+                    default -> true;
+                };
             }
 
             @Override
@@ -816,7 +1141,10 @@ public final class CsvWizardDialog {
                     case 0 -> column.name();
                     case 1 -> invalidTypes.containsKey(rowIndex)
                             ? invalidTypes.get(rowIndex) : column.type().sql();
-                    case 2 -> column.formatPattern();
+                    case 2 -> column.nullable();
+                    case 3 -> column.primaryKey();
+                    case 4 -> column.identity();
+                    case 5 -> column.formatPattern();
                     default -> {
                         String target = rowIndex < targetNames.size() ? targetNames.get(rowIndex) : "";
                         yield target.isBlank() ? "(skip)" : target;
@@ -850,6 +1178,26 @@ public final class CsvWizardDialog {
                         }
                     }
                     case 2 -> {
+                        columns.set(rowIndex, column.withNullable(Boolean.TRUE.equals(aValue)));
+                        if (column.primaryKey() || column.identity()) {
+                            hintLabel.setText("Primary key and identity columns are always NOT NULL");
+                        }
+                        fireTableRowsUpdated(rowIndex, rowIndex);
+                    }
+                    case 3 -> {
+                        columns.set(rowIndex, column.withPrimaryKey(Boolean.TRUE.equals(aValue)));
+                        fireTableRowsUpdated(rowIndex, rowIndex);
+                    }
+                    case 4 -> {
+                        boolean identity = Boolean.TRUE.equals(aValue);
+                        if (identity && !CsvColumnConfig.supportsIdentity(column.type())) {
+                            hintLabel.setText("Identity requires SMALLINT, INTEGER or BIGINT");
+                        } else {
+                            columns.set(rowIndex, column.withIdentity(identity));
+                        }
+                        fireTableRowsUpdated(rowIndex, rowIndex);
+                    }
+                    case 5 -> {
                         columns.set(rowIndex, column.withFormatPattern(value));
                         fireTableRowsUpdated(rowIndex, rowIndex);
                         previewModel.fireTableDataChanged();
@@ -870,6 +1218,12 @@ public final class CsvWizardDialog {
             private List<List<CsvField>> rows = List.of();
             private List<CsvColumnConfig> columns = List.of();
             private boolean trimColumns;
+            private CsvNumberFormat numberFormat = CsvNumberFormat.defaults();
+
+            void setNumberFormat(CsvNumberFormat numberFormat) {
+                this.numberFormat = numberFormat == null ? CsvNumberFormat.defaults() : numberFormat;
+                fireTableDataChanged();
+            }
 
             void setTrimColumns(boolean trimColumns) {
                 if (this.trimColumns != trimColumns) {
@@ -914,7 +1268,7 @@ public final class CsvWizardDialog {
                 if (trimColumns) {
                     field = new CsvField(field.value().trim(), field.quoted());
                 }
-                return CsvValueConverter.previewText(field, columns.get(columnIndex));
+                return CsvValueConverter.previewText(field, columns.get(columnIndex), numberFormat);
             }
 
             @Override

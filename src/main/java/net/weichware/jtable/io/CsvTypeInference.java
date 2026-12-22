@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * Column type inference over up to the first 1,000 data rows (empty fields ignored):
+ * Column type inference over up to the first 10,000 data rows (empty fields ignored):
  * BOOLEAN, BIGINT, DECIMAL(p,s), DOUBLE for scientific/overflow, strict ISO DATE/TIME/
  * TIMESTAMP, otherwise VARCHAR. Mixed categories become VARCHAR.
  */
@@ -28,6 +28,11 @@ public final class CsvTypeInference {
     }
 
     public static CsvTypeSpec infer(List<String> values, int maxRows) {
+        return infer(values, maxRows, CsvNumberFormat.defaults());
+    }
+
+    public static CsvTypeSpec infer(List<String> values, int maxRows, CsvNumberFormat numberFormat) {
+        CsvNumberFormat format = numberFormat == null ? CsvNumberFormat.defaults() : numberFormat;
         int limit = Math.min(maxRows, values.size());
         boolean allBoolean = true;
         boolean allInteger = true;
@@ -52,19 +57,20 @@ public final class CsvTypeInference {
             if (!(s.equalsIgnoreCase("true") || s.equalsIgnoreCase("false"))) {
                 allBoolean = false;
             }
-            boolean integerSyntax = INTEGER.matcher(s).matches();
-            boolean isInteger = integerSyntax && fitsLong(s);
+            String numeric = format.normalizeOrNull(s);
+            boolean integerSyntax = numeric != null && INTEGER.matcher(numeric).matches();
+            boolean isInteger = integerSyntax && fitsLong(numeric);
             if (!isInteger) {
                 allInteger = false;
             }
             if (integerSyntax && !isInteger) {
                 anyIntegerOverflow = true;
             }
-            boolean isDecimal = DECIMAL.matcher(s).matches();
+            boolean isDecimal = numeric != null && DECIMAL.matcher(numeric).matches();
             if (!isInteger && !isDecimal) {
                 allDecimal = false;
             }
-            boolean isScientific = SCIENTIFIC.matcher(s).matches();
+            boolean isScientific = numeric != null && SCIENTIFIC.matcher(numeric).matches();
             if (!isScientific && !isInteger && !isDecimal) {
                 allScientificOrOverflow = false;
             }
@@ -72,7 +78,8 @@ public final class CsvTypeInference {
                 anyScientific = true;
             }
             if (isInteger || isDecimal) {
-                String unsigned = s.startsWith("+") || s.startsWith("-") ? s.substring(1) : s;
+                String unsigned = numeric.startsWith("+") || numeric.startsWith("-")
+                        ? numeric.substring(1) : numeric;
                 int dot = unsigned.indexOf('.');
                 String intPart = dot < 0 ? unsigned : unsigned.substring(0, dot);
                 String fracPart = dot < 0 ? "" : unsigned.substring(dot + 1);
@@ -100,7 +107,10 @@ public final class CsvTypeInference {
             return CsvTypeSpec.of(CsvTypeSpec.Base.BIGINT);
         }
         if (allDecimal && !anyScientific && !anyIntegerOverflow) {
-            int precision = Math.max(1, maxIntegerDigits + maxFractionDigits);
+            // Numbers written without a leading zero (for example ".123456") still need room
+            // for an integer digit, otherwise DECIMAL(6,6) cannot accept a later value like 1.02.
+            int integerDigits = maxIntegerDigits == 0 && maxFractionDigits > 0 ? 1 : maxIntegerDigits;
+            int precision = Math.max(1, integerDigits + maxFractionDigits);
             if (precision <= MAX_DECIMAL_PRECISION) {
                 return CsvTypeSpec.of(CsvTypeSpec.Base.DECIMAL, 0, precision, maxFractionDigits);
             }

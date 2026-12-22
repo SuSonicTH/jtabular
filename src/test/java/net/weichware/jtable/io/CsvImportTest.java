@@ -142,6 +142,10 @@ class CsvImportTest {
                 .isEqualTo(CsvTypeSpec.parse("DECIMAL(6,3)"));
         assertThat(CsvTypeInference.infer(List.of("1.0", "2.00"), 1000))
                 .isEqualTo(CsvTypeSpec.parse("DECIMAL(3,2)"));
+        assertThat(CsvTypeInference.infer(List.of(".123456", ".000000"), 1000))
+                .isEqualTo(CsvTypeSpec.parse("DECIMAL(7,6)"));
+        assertThat(CsvTypeInference.infer(List.of(".123456", "1.02"), 1000))
+                .isEqualTo(CsvTypeSpec.parse("DECIMAL(7,6)"));
         assertThat(CsvTypeInference.infer(List.of("2024-01-01", "2024-02-29"), 1000))
                 .isEqualTo(CsvTypeSpec.parse("DATE"));
         // Invalid date is not a DATE; mixed with a valid date becomes VARCHAR.
@@ -555,7 +559,174 @@ class CsvImportTest {
         assertThat(CsvTypeSpec.parse("double precision").sql()).isEqualTo("DOUBLE PRECISION");
         assertThatThrownBy(() -> CsvTypeSpec.parse("DECIMAL(2,5)"))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> CsvTypeSpec.parse("DECIMAL(100001,2)"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(CsvTypeSpec.parse("DECIMAL(37,11)").sql()).isEqualTo("DECIMAL(37,11)");
         assertThatThrownBy(() -> CsvTypeSpec.parse("BOGUS"))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void numberSeparatorsDriveParsingInferenceAndImport(@TempDir Path root) throws Exception {
+        CsvNumberFormat english = CsvNumberFormat.defaults();
+        assertThat(english.normalize("1,234.50")).isEqualTo("1234.50");
+        assertThat(english.normalize("1234.5")).isEqualTo("1234.5");
+        assertThat(english.normalize("-1,000")).isEqualTo("-1000");
+        assertThat(english.normalize("1,234.5e2")).isEqualTo("1234.5e2");
+        assertThat(english.normalizeOrNull("1,23.50")).isNull();
+        assertThat(english.normalizeOrNull("1,234.5.6")).isNull();
+        assertThat(english.normalizeOrNull("1,234,56")).isNull();
+
+        CsvNumberFormat german = new CsvNumberFormat(',', '.');
+        assertThat(german.normalize("1.234,50")).isEqualTo("1234.50");
+        assertThat(german.normalize("1234,5")).isEqualTo("1234.5");
+        assertThat(german.normalizeOrNull("1.23,50")).isNull();
+        assertThat(german.normalizeOrNull("1.234.567,89")).isEqualTo("1234567.89");
+
+        CsvNumberFormat ungrouped = new CsvNumberFormat('.', CsvNumberFormat.NO_THOUSANDS_SEPARATOR);
+        assertThat(ungrouped.normalize("1234.50")).isEqualTo("1234.50");
+        assertThat(ungrouped.normalizeOrNull("1,234.50")).isNull();
+        CsvNumberFormat space = new CsvNumberFormat(',', ' ');
+        assertThat(space.normalize("1 234,50")).isEqualTo("1234.50");
+        assertThatThrownBy(() -> new CsvNumberFormat(',', ','))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(CsvTypeInference.infer(List.of("1.234,50", "2,5"), 1000, german))
+                .isEqualTo(CsvTypeSpec.parse("DECIMAL(6,2)"));
+        assertThat(CsvTypeInference.infer(List.of("1,234.50", "2.5"), 1000, english))
+                .isEqualTo(CsvTypeSpec.parse("DECIMAL(6,2)"));
+        assertThat(CsvTypeInference.infer(List.of("1,234.50", "2.5"), 1000, ungrouped))
+                .isEqualTo(CsvTypeSpec.parse("VARCHAR"));
+
+        ConfigLocator locator = TestSupport.locator(root);
+        SettingsStore store = new SettingsStore(locator);
+        store.initialize();
+        try (Workspace ws = Workspace.createInMemory(locator, store)) {
+            Path file = root.resolve("german.csv");
+            Files.writeString(file, "qty;amount\n1.000;1.234,50\n", StandardCharsets.UTF_8);
+            CsvImportConfig config = new CsvImportConfig(file, StandardCharsets.UTF_8, ';', '"', false, true,
+                    List.of(new CsvColumnConfig("qty", CsvTypeSpec.parse("BIGINT"), ""),
+                            new CsvColumnConfig("amount", CsvTypeSpec.parse("DECIMAL(8,2)"), "")),
+                    "localized").withNumberFormat(german);
+            CsvImportService.importCsv(ws, config, null, () -> false);
+            ws.withConnection(c -> {
+                try (Statement st = c.createStatement();
+                     ResultSet rs = st.executeQuery("SELECT \"qty\", \"amount\" FROM "
+                             + net.weichware.jtable.storage.SqlIdentifiers.qualified("PUBLIC", "localized"))) {
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getLong(1)).isEqualTo(1000L);
+                    assertThat(rs.getBigDecimal(2)).isEqualByComparingTo("1234.50");
+                }
+                return null;
+            });
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    void columnConstraintsIdentityAndCustomDecimalImport(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        SettingsStore store = new SettingsStore(locator);
+        store.initialize();
+        try (Workspace ws = Workspace.createInMemory(locator, store)) {
+            Path file = root.resolve("constrained.csv");
+            Files.writeString(file, "id;code;name;amount\n"
+                    + ";A;Alice;1.234,50\n"
+                    + "7;B;Bob;2,00\n", StandardCharsets.UTF_8);
+            List<CsvColumnConfig> columns = List.of(
+                    new CsvColumnConfig("id", CsvTypeSpec.parse("INTEGER"), "")
+                            .withConstraints(false, true, true),
+                    new CsvColumnConfig("code", CsvTypeSpec.parse("VARCHAR(4)"), "")
+                            .withConstraints(false, true, false),
+                    new CsvColumnConfig("name", CsvTypeSpec.parse("VARCHAR(40)"), "")
+                            .withConstraints(false, false, false),
+                    new CsvColumnConfig("amount", CsvTypeSpec.parse("DECIMAL(12,3)"), ""));
+            CsvImportConfig config = new CsvImportConfig(file, StandardCharsets.UTF_8, ';', '"', false, true,
+                    columns, "constrained").withNumberFormat(new CsvNumberFormat(',', '.'));
+            CsvImportService.importCsv(ws, config, null, () -> false);
+
+            TableRef ref = new TableRef("PUBLIC", "constrained");
+            var meta = ws.loadTable(ref);
+            var id = meta.column("id");
+            var code = meta.column("code");
+            var name = meta.column("name");
+            assertThat(id.identity()).isTrue();
+            assertThat(id.primaryKey()).isTrue();
+            assertThat(id.nullable()).isFalse();
+            assertThat(code.primaryKey()).isTrue();
+            assertThat(code.pkPosition()).isEqualTo(2);
+            assertThat(name.nullable()).isFalse();
+            assertThat(meta.column("amount").size()).isEqualTo(12);
+            assertThat(meta.column("amount").decimalDigits()).isEqualTo(3);
+
+            ws.withConnection(c -> {
+                try (Statement st = c.createStatement();
+                     ResultSet rs = st.executeQuery("SELECT \"id\", \"code\", \"name\", \"amount\" FROM "
+                             + net.weichware.jtable.storage.SqlIdentifiers.qualified("PUBLIC", "constrained")
+                             + " ORDER BY \"id\"")) {
+                    assertThat(rs.next()).isTrue();
+                    long generated = rs.getLong(1);
+                    assertThat(generated).isPositive();
+                    assertThat(rs.getString(2)).isEqualTo("A");
+                    assertThat(rs.getString(3)).isEqualTo("Alice");
+                    assertThat(rs.getBigDecimal(4)).isEqualByComparingTo("1234.500");
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getLong(1)).isEqualTo(7L);
+                    assertThat(rs.getString(2)).isEqualTo("B");
+                    assertThat(rs.next()).isFalse();
+                }
+                return null;
+            });
+
+            Path appendFile = root.resolve("append_identity.csv");
+            Files.writeString(appendFile, "id;code;name;amount\n;C;Carol;3,00\n", StandardCharsets.UTF_8);
+            CsvImportConfig appendConfig = new CsvImportConfig(appendFile, StandardCharsets.UTF_8, ';', '"',
+                    false, true, List.of(
+                            new CsvColumnConfig("id", CsvTypeSpec.parse("INTEGER"), ""),
+                            new CsvColumnConfig("code", CsvTypeSpec.parse("VARCHAR"), ""),
+                            new CsvColumnConfig("name", CsvTypeSpec.parse("VARCHAR"), ""),
+                            new CsvColumnConfig("amount", CsvTypeSpec.parse("DECIMAL(12,3)"), "")),
+                    "constrained", true, List.of("id", "code", "name", "amount"))
+                    .withNumberFormat(new CsvNumberFormat(',', '.'));
+            CsvImportService.importCsv(ws, appendConfig, null, () -> false);
+            ws.withConnection(c -> {
+                try (Statement st = c.createStatement();
+                     ResultSet rs = st.executeQuery("SELECT \"id\", \"code\", \"name\", \"amount\" FROM "
+                             + net.weichware.jtable.storage.SqlIdentifiers.qualified("PUBLIC", "constrained")
+                             + " WHERE \"code\" = 'C'")) {
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getLong(1)).isPositive();
+                    assertThat(rs.getString(2)).isEqualTo("C");
+                    assertThat(rs.getString(3)).isEqualTo("Carol");
+                    assertThat(rs.getBigDecimal(4)).isEqualByComparingTo("3.000");
+                }
+                return null;
+            });
+
+            Path missing = root.resolve("missing_not_null.csv");
+            Files.writeString(missing, "id;code;name;amount\n;A;;1,00\n", StandardCharsets.UTF_8);
+            CsvImportConfig bad = new CsvImportConfig(missing, StandardCharsets.UTF_8, ';', '"', false, true,
+                    columns, "missing_not_null").withNumberFormat(new CsvNumberFormat(',', '.'));
+            assertThatThrownBy(() -> CsvImportService.importCsv(ws, bad, null, () -> false))
+                    .isInstanceOf(CsvImportException.class)
+                    .hasMessageContaining("Row 1")
+                    .hasMessageContaining("name")
+                    .hasMessageContaining("NOT NULL");
+            assertThat(ws.listTables()).noneMatch(r -> r.name().equals("missing_not_null"));
+
+            Path duplicateIdentity = root.resolve("two_identities.csv");
+            Files.writeString(duplicateIdentity, "a;b\n1;2\n", StandardCharsets.UTF_8);
+            List<CsvColumnConfig> twoIdentities = List.of(
+                    new CsvColumnConfig("a", CsvTypeSpec.parse("INTEGER"), "").withIdentity(true),
+                    new CsvColumnConfig("b", CsvTypeSpec.parse("INTEGER"), "").withIdentity(true));
+            assertThatThrownBy(() -> CsvImportService.importCsv(ws,
+                    new CsvImportConfig(duplicateIdentity, StandardCharsets.UTF_8, ';', '"', false, true,
+                            twoIdentities, "two_identities"), null, () -> false))
+                    .isInstanceOf(CsvImportException.class)
+                    .hasMessageContaining("At most one identity");
+        } finally {
+            store.close();
+        }
     }
 }
