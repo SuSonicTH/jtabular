@@ -71,6 +71,11 @@ public final class ExportDialog {
         JTextField fileField = new JTextField(32);
         JButton browseButton = new JButton("Browse…");
         JCheckBox headerCheck = new JCheckBox("Include header row", true);
+        JCheckBox selectedOnlyCheck = new JCheckBox("Selected rows only");
+        selectedOnlyCheck.setEnabled(tab.hasSelectedRows());
+        selectedOnlyCheck.setToolTipText(tab.hasSelectedRows()
+                ? "Export only the rows currently selected in the grid"
+                : "Select one or more rows in the grid to enable this option");
         JTextField delimiterField = new JTextField(",", 3);
         JTextField quoteField = new JTextField("\"", 3);
         JComboBox<String> charsetCombo = new JComboBox<>(new String[]{"UTF-8", "UTF-16", "ISO-8859-1",
@@ -90,6 +95,7 @@ public final class ExportDialog {
         int row = 0;
         add(panel, gc, row++, 0, "Format:", formatCombo, 3);
         add(panel, gc, row++, 0, "Source:", sourceCombo, 3);
+        add(panel, gc, row++, 0, "Selection:", selectedOnlyCheck, 3);
         JPanel filePanel = new JPanel(new BorderLayout(4, 0));
         filePanel.add(fileField, BorderLayout.CENTER);
         filePanel.add(browseButton, BorderLayout.EAST);
@@ -120,9 +126,11 @@ public final class ExportDialog {
         gc.gridwidth = 4;
         panel.add(hintLabel, gc);
 
+        JButton copyButton = new JButton("Export to clipboard");
         JButton exportButton = new JButton("Export");
         JButton cancelButton = new JButton("Cancel");
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        buttons.add(copyButton);
         buttons.add(exportButton);
         buttons.add(cancelButton);
         JPanel south = new JPanel(new BorderLayout());
@@ -133,6 +141,8 @@ public final class ExportDialog {
         dialog.getContentPane().add(panel, BorderLayout.CENTER);
         dialog.getContentPane().add(south, BorderLayout.SOUTH);
 
+        int[] savedSourceSelection = {sourceCombo.getSelectedIndex()};
+        boolean[] sourceForcedBySelection = {false};
         Runnable syncOptions = () -> {
             ExportFormat format = (ExportFormat) formatCombo.getSelectedItem();
             boolean delimited = format == ExportFormat.CSV || format == ExportFormat.TSV;
@@ -144,6 +154,24 @@ public final class ExportDialog {
             headerCheck.setEnabled(!sql);
             sheetField.setEnabled(xlsx);
             formattedCheck.setEnabled(!sql);
+            copyButton.setEnabled(!xlsx);
+            copyButton.setToolTipText(xlsx ? "Clipboard export is available for text formats only"
+                    : "Copy the export to the clipboard instead of writing a file");
+            boolean selectedOnly = selectedOnlyCheck.isSelected();
+            if (selectedOnly) {
+                if (!sourceForcedBySelection[0]) {
+                    savedSourceSelection[0] = sourceCombo.getSelectedIndex();
+                    sourceForcedBySelection[0] = true;
+                }
+                sourceCombo.setEnabled(false);
+                sourceCombo.setSelectedIndex(0);
+            } else {
+                sourceCombo.setEnabled(true);
+                if (sourceForcedBySelection[0]) {
+                    sourceForcedBySelection[0] = false;
+                    sourceCombo.setSelectedIndex(savedSourceSelection[0]);
+                }
+            }
             if (sql) {
                 formattedCheck.setSelected(false);
             }
@@ -161,6 +189,7 @@ public final class ExportDialog {
             }
         };
         formatCombo.addActionListener(e -> syncOptions.run());
+        selectedOnlyCheck.addActionListener(e -> syncOptions.run());
         syncOptions.run();
         browseButton.addActionListener(e -> {
             ExportFormat format = (ExportFormat) formatCombo.getSelectedItem();
@@ -181,6 +210,109 @@ public final class ExportDialog {
             }
         });
         cancelButton.addActionListener(e -> dialog.dispose());
+
+        copyButton.addActionListener(e -> {
+            ExportFormat format = (ExportFormat) formatCombo.getSelectedItem();
+            if (format == ExportFormat.XLSX) {
+                JOptionPane.showMessageDialog(dialog, "Clipboard export is not available for XLSX.",
+                        "Export to clipboard", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            char delimiter;
+            char quote;
+            Charset charset;
+            try {
+                delimiter = parseChar(delimiterField.getText(), "Delimiter");
+                quote = parseChar(quoteField.getText(), "Quote character");
+                charset = Charset.forName(((String) charsetCombo.getSelectedItem()).trim());
+            } catch (RuntimeException ex) {
+                JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Invalid export options",
+                        JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            if (format == ExportFormat.SQL && formattedCheck.isSelected()) {
+                JOptionPane.showMessageDialog(dialog,
+                        "Formatted values are not supported for SQL export; use raw values.",
+                        "Invalid export options", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            boolean selectedOnly = selectedOnlyCheck.isSelected();
+            if (selectedOnly && !tab.hasSelectedRows()) {
+                JOptionPane.showMessageDialog(dialog, "No rows are selected in the grid.",
+                        "Export to clipboard", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            ExportSource source;
+            try {
+                source = tab.exportSource(selectedOnly || sourceCombo.getSelectedIndex() == 0);
+                if (selectedOnly) {
+                    source = ExportSource.selected(source, tab.selectedDisplayRows());
+                }
+            } catch (RuntimeException ex) {
+                JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Cannot export",
+                        JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            ExportRequest request = new ExportRequest(null, format, source, headerCheck.isSelected(),
+                    charset, delimiter, quote, nullField.getText(), formattedCheck.isSelected(),
+                    sheetField.getText(), tab.displayLayout(), tab.formats());
+            AtomicBoolean cancelled = new AtomicBoolean();
+            JDialog progressDialog = new JDialog(dialog, "Export to clipboard",
+                    JDialog.ModalityType.APPLICATION_MODAL);
+            progressDialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+            JProgressBar progressBar = new JProgressBar();
+            progressBar.setIndeterminate(true);
+            progressBar.setStringPainted(true);
+            progressBar.setString("Preparing clipboard export…");
+            JButton cancelExport = new JButton("Cancel");
+            cancelExport.addActionListener(a -> {
+                cancelled.set(true);
+                cancelExport.setEnabled(false);
+                progressBar.setString("Cancelling…");
+            });
+            JPanel progressPanel = new JPanel(new BorderLayout(8, 8));
+            progressPanel.setBorder(BorderFactory.createEmptyBorder(12, 12, 8, 12));
+            progressPanel.add(progressBar, BorderLayout.CENTER);
+            JPanel progressButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+            progressButtons.add(cancelExport);
+            progressPanel.add(progressButtons, BorderLayout.SOUTH);
+            progressDialog.getContentPane().add(progressPanel);
+            progressDialog.pack();
+            progressDialog.setLocationRelativeTo(dialog);
+            boolean[] finished = {false};
+            context.exportTextAsync(request, cancelled::get, rows -> {
+                progressBar.setIndeterminate(false);
+                progressBar.setMaximum(1000);
+                progressBar.setString(rows + " row(s) prepared");
+            }, result -> {
+                finished[0] = true;
+                progressDialog.dispose();
+                try {
+                    java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+                            .setContents(new java.awt.datatransfer.StringSelection(result.text()), null);
+                    context.status("Copied " + result.rowCount() + " row(s) to clipboard");
+                    dialog.dispose();
+                } catch (RuntimeException ex) {
+                    exportButton.setEnabled(true);
+                    hintLabel.setText("Could not copy to clipboard: " + ex.getMessage());
+                    JOptionPane.showMessageDialog(dialog, "Could not copy to clipboard: " + ex.getMessage(),
+                            "Export to clipboard", JOptionPane.ERROR_MESSAGE);
+                }
+            }, error -> {
+                finished[0] = true;
+                progressDialog.dispose();
+                exportButton.setEnabled(true);
+                if (!error.toLowerCase(java.util.Locale.ROOT).contains("cancel")) {
+                    JOptionPane.showMessageDialog(dialog, error, "Export to clipboard failed",
+                            JOptionPane.ERROR_MESSAGE);
+                } else {
+                    hintLabel.setText("Clipboard export cancelled");
+                }
+            });
+            if (!finished[0]) {
+                progressDialog.setVisible(true);
+            }
+        });
 
         exportButton.addActionListener(e -> {
             ExportFormat format = (ExportFormat) formatCombo.getSelectedItem();
@@ -215,9 +347,18 @@ public final class ExportDialog {
                         JOptionPane.WARNING_MESSAGE);
                 return;
             }
+            boolean selectedOnly = selectedOnlyCheck.isSelected();
+            if (selectedOnly && !tab.hasSelectedRows()) {
+                JOptionPane.showMessageDialog(dialog, "No rows are selected in the grid.",
+                        "Export", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
             ExportSource source;
             try {
-                source = tab.exportSource(sourceCombo.getSelectedIndex() == 0);
+                source = tab.exportSource(selectedOnly || sourceCombo.getSelectedIndex() == 0);
+                if (selectedOnly) {
+                    source = ExportSource.selected(source, tab.selectedDisplayRows());
+                }
             } catch (RuntimeException ex) {
                 JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Cannot export",
                         JOptionPane.WARNING_MESSAGE);

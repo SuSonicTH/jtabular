@@ -108,7 +108,7 @@ public final class TableTab {
     private final JPanel centerArea = new JPanel(new BorderLayout());
     private final JScrollPane scrollPane;
     private final JLabel brokenLabel = new JLabel();
-    private final JTable table;
+    private final GridTable table;
     private VirtualTableModel model;
     private EditCoordinator editCoordinator;
     private GridCellEditor cellEditor;
@@ -136,6 +136,8 @@ public final class TableTab {
     private long insertBaselineCount = -1;
     private boolean insertRefreshPending;
     private ContextClick lastContextClick;
+    private int activeRow = -1;
+    private int activeViewColumn = -1;
     private boolean disposed;
     private boolean broken;
     private String brokenMessage = "";
@@ -210,7 +212,7 @@ public final class TableTab {
         }
 
         this.model = createModel();
-        this.table = new JTable(model);
+        this.table = new GridTable(model);
         this.scrollPane = new JScrollPane(table);
         this.columnPersistTimer = new Timer(COLUMN_PERSIST_DELAY_MS, e -> persistPendingColumnSettings());
         this.columnPersistTimer.setRepeats(false);
@@ -220,13 +222,14 @@ public final class TableTab {
         table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
         table.setFillsViewportHeight(true);
         table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
-        table.setCellSelectionEnabled(true);
         table.setRowSelectionAllowed(true);
+        table.setColumnSelectionAllowed(false);
         table.setRowHeight(Math.max(22, table.getFontMetrics(table.getFont()).getHeight() + 8));
         table.setDefaultRenderer(Object.class, new GridCellRenderer());
 
         this.cellEditor = new GridCellEditor(message -> JOptionPane.showMessageDialog(table, message,
                 "Invalid value", JOptionPane.WARNING_MESSAGE));
+        this.cellEditor.setNavigation(this::moveEditAfterCommit);
 
         this.headerRenderer = new HeaderRenderer(new HeaderRenderer.StateProvider() {
             @Override
@@ -279,6 +282,12 @@ public final class TableTab {
         table.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
+                int row = table.rowAtPoint(e.getPoint());
+                int viewColumn = table.columnAtPoint(e.getPoint());
+                if (row >= 0 && viewColumn >= 0) {
+                    activeRow = row;
+                    activeViewColumn = viewColumn;
+                }
                 maybeShowPopup(e);
             }
 
@@ -287,7 +296,18 @@ public final class TableTab {
                 maybeShowPopup(e);
             }
         });
-        table.getSelectionModel().addListSelectionListener(e -> updateToolbar());
+        table.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                int lead = table.getSelectionModel().getLeadSelectionIndex();
+                if (lead >= 0 && lead < table.getRowCount() && table.isRowSelected(lead)) {
+                    activeRow = lead;
+                } else if (activeRow < 0 || activeRow >= table.getRowCount()
+                        || !table.isRowSelected(activeRow)) {
+                    activeRow = -1;
+                }
+            }
+            updateToolbar();
+        });
         table.getColumnModel().getSelectionModel().addListSelectionListener(e -> updateToolbar());
 
         installColumnModelListener();
@@ -452,6 +472,7 @@ public final class TableTab {
                 startEditingSelectedCell();
             }
         });
+        input.put(KeyStroke.getKeyStroke(KeyEvent.VK_F2, 0), "jtabStartEdit");
         input.put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "jtabDeleteRows");
         actions.put("jtabDeleteRows", new AbstractAction() {
             @Override
@@ -1379,10 +1400,7 @@ public final class TableTab {
 
     /** Column name of the current cell/column selection (or the first column). */
     public String selectedColumnName() {
-        int viewCol = table.getSelectedColumn();
-        if (viewCol < 0 && table.getColumnCount() > 0) {
-            viewCol = 0;
-        }
+        int viewCol = activeViewColumn();
         if (viewCol < 0) {
             return null;
         }
@@ -1416,6 +1434,98 @@ public final class TableTab {
     }
 
     /** True when the active tab content can be exported right now. */
+    private int activeRow() {
+        if (activeRow >= 0 && activeRow < table.getRowCount() && table.isRowSelected(activeRow)) {
+            return activeRow;
+        }
+        int lead = table.getSelectionModel().getLeadSelectionIndex();
+        if (lead >= 0 && lead < table.getRowCount() && table.isRowSelected(lead)) {
+            return lead;
+        }
+        int[] selected = table.getSelectedRows();
+        return selected.length == 0 ? -1 : selected[selected.length - 1];
+    }
+
+    private int activeViewColumn() {
+        if (activeViewColumn >= 0 && activeViewColumn < table.getColumnCount()) {
+            return activeViewColumn;
+        }
+        int requested = table.activeColumn();
+        if (requested >= 0 && requested < table.getColumnCount()) {
+            return requested;
+        }
+        return table.getColumnCount() > 0 ? 0 : -1;
+    }
+
+    private void moveEditAfterCommit(int rowDelta, int columnDelta) {
+        SwingUtilities.invokeLater(() -> {
+            if (disposed || broken || viewBroken || viewLoading || context.isLifecycleBusy()) {
+                return;
+            }
+            int rowCount = table.getRowCount();
+            int columnCount = table.getColumnCount();
+            if (rowCount <= 0 || columnCount <= 0) {
+                return;
+            }
+            int row = activeRow();
+            int viewColumn = activeViewColumn();
+            if (row < 0 || viewColumn < 0) {
+                return;
+            }
+            if (columnDelta != 0) {
+                int nextColumn = viewColumn + columnDelta;
+                if (nextColumn >= columnCount) {
+                    nextColumn = 0;
+                    row = Math.min(rowCount - 1, row + 1);
+                } else if (nextColumn < 0) {
+                    nextColumn = columnCount - 1;
+                    row = Math.max(0, row - 1);
+                }
+                viewColumn = nextColumn;
+            } else if (rowDelta != 0) {
+                int nextRow = row + rowDelta;
+                if (nextRow < 0 || nextRow >= rowCount) {
+                    table.requestFocusInWindow();
+                    return;
+                }
+                row = nextRow;
+            }
+            focusCell(row, viewColumn, true);
+        });
+    }
+
+    private void focusCell(int row, int viewColumn, boolean startEditing) {
+        if (row < 0 || row >= table.getRowCount() || viewColumn < 0
+                || viewColumn >= table.getColumnCount()) {
+            return;
+        }
+        table.changeSelection(row, viewColumn, false, false);
+        activeRow = row;
+        activeViewColumn = viewColumn;
+        java.awt.Rectangle cell = table.getCellRect(row, viewColumn, true);
+        if (cell != null) {
+            table.scrollRectToVisible(cell);
+        }
+        if (startEditing && !table.isEditing() && model.isCellEditable(row,
+                table.convertColumnIndexToModel(viewColumn)) && table.editCellAt(row, viewColumn)) {
+            Component editor = table.getEditorComponent();
+            if (editor != null) {
+                editor.requestFocusInWindow();
+            }
+        } else {
+            table.requestFocusInWindow();
+        }
+    }
+
+    /** Copy of the selected display row indices (ascending), for selection-only export. */
+    public int[] selectedDisplayRows() {
+        return table.getSelectedRows();
+    }
+
+    public boolean hasSelectedRows() {
+        return table.getSelectedRowCount() > 0;
+    }
+
     public boolean canExport() {
         if (disposed || broken || viewBroken || viewLoading) {
             return false;
@@ -1496,10 +1606,7 @@ public final class TableTab {
         if (viewLoading && (meta == null || model == null)) {
             return "Loading view…";
         }
-        int viewCol = table.getSelectedColumn();
-        if (viewCol < 0) {
-            viewCol = table.getColumnCount() > 0 ? 0 : -1;
-        }
+        int viewCol = activeViewColumn();
         if (viewCol < 0) {
             return "No columns";
         }
@@ -1727,12 +1834,15 @@ public final class TableTab {
         if (context.isLifecycleBusy() || table.isEditing()) {
             return;
         }
-        int row = table.getSelectedRow();
-        int viewColumn = table.getSelectedColumn();
+        int row = activeRow();
+        int viewColumn = activeViewColumn();
         if (row < 0 || viewColumn < 0) {
             if (table.getRowCount() > 0 && table.getColumnCount() > 0) {
                 row = 0;
                 viewColumn = 0;
+                table.changeSelection(row, viewColumn, false, false);
+                activeRow = row;
+                activeViewColumn = viewColumn;
             } else {
                 return;
             }
@@ -1740,6 +1850,8 @@ public final class TableTab {
         int modelColumn = table.convertColumnIndexToModel(viewColumn);
         if (model.isCellEditable(row, modelColumn)) {
             if (table.editCellAt(row, viewColumn)) {
+                activeRow = row;
+                activeViewColumn = viewColumn;
                 Component editor = table.getEditorComponent();
                 if (editor != null) {
                     editor.requestFocusInWindow();
@@ -1779,8 +1891,8 @@ public final class TableTab {
         if (context.isLifecycleBusy() || pendingOperations > 0 || editCoordinator == null) {
             return;
         }
-        int row = table.getSelectedRow();
-        int viewColumn = table.getSelectedColumn();
+        int row = activeRow();
+        int viewColumn = activeViewColumn();
         if (row < 0 || viewColumn < 0) {
             return;
         }
@@ -1961,6 +2073,8 @@ public final class TableTab {
             if (!table.isRowSelected(row)) {
                 table.changeSelection(row, viewCol, false, false);
             }
+            activeRow = row;
+            activeViewColumn = viewCol;
             lastContextClick = new ContextClick(row, viewCol);
         } else {
             lastContextClick = null;
@@ -1978,6 +2092,8 @@ public final class TableTab {
         setNull.addActionListener(e2 -> {
             if (lastContextClick != null) {
                 table.changeSelection(lastContextClick.row, lastContextClick.viewColumn, false, false);
+                activeRow = lastContextClick.row;
+                activeViewColumn = lastContextClick.viewColumn;
                 setSelectedCellNull();
             }
         });
@@ -2430,8 +2546,9 @@ public final class TableTab {
             setOpaque(true);
             setHorizontalAlignment(alignmentFor(display, column));
             int fontStyle = pending ? Font.ITALIC : Font.PLAIN;
-            Color bg = isSelected ? table.getSelectionBackground() : table.getBackground();
-            Color fg = isSelected ? table.getSelectionForeground() : table.getForeground();
+            boolean rowSelected = isSelected || table.isRowSelected(row);
+            Color bg = rowSelected ? table.getSelectionBackground() : table.getBackground();
+            Color fg = rowSelected ? table.getSelectionForeground() : table.getForeground();
             if (pending) {
                 bg = mix(bg, UIManager.getColor("Component.accentColor") != null
                         ? UIManager.getColor("Component.accentColor") : new Color(42, 120, 200));

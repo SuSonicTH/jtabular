@@ -29,9 +29,15 @@ public final class GridCellEditor extends AbstractCellEditor implements javax.sw
         void report(String message);
     }
 
+    /** Navigation callback invoked after a successful commit (row/column deltas). */
+    public interface Navigation {
+        void move(int rowDelta, int columnDelta);
+    }
+
     private final JTextField textField = new JTextField();
     private final JCheckBox checkBox = new JCheckBox();
     private final ErrorReporter errorReporter;
+    private Navigation navigation;
     private JComponent activeComponent;
     private JTable activeTable;
     private ColumnMeta column;
@@ -41,6 +47,7 @@ public final class GridCellEditor extends AbstractCellEditor implements javax.sw
 
     public GridCellEditor(ErrorReporter errorReporter) {
         this.errorReporter = errorReporter;
+        textField.setFocusTraversalKeysEnabled(false);
         textField.setBorder(javax.swing.BorderFactory.createEmptyBorder(0, 3, 0, 3));
         checkBox.setHorizontalAlignment(JCheckBox.CENTER);
         textField.addActionListener(e -> {
@@ -63,6 +70,52 @@ public final class GridCellEditor extends AbstractCellEditor implements javax.sw
         });
         installEscapeKey(textField);
         installEscapeKey(checkBox);
+        installNavigationKeys(textField);
+        installNavigationKeys(checkBox);
+    }
+
+    /** Installs Tab/Shift+Tab and Enter navigation used while a cell is being edited. */
+    public void setNavigation(Navigation navigation) {
+        this.navigation = navigation;
+    }
+
+    private void installNavigationKeys(JComponent component) {
+        javax.swing.InputMap input = component.getInputMap(JComponent.WHEN_FOCUSED);
+        javax.swing.ActionMap actions = component.getActionMap();
+        input.put(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0), "jtabEditNextColumn");
+        actions.put("jtabEditNextColumn", new javax.swing.AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                finishEditAndMove(0, 1);
+            }
+        });
+        input.put(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, java.awt.event.InputEvent.SHIFT_DOWN_MASK),
+                "jtabEditPreviousColumn");
+        actions.put("jtabEditPreviousColumn", new javax.swing.AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                finishEditAndMove(0, -1);
+            }
+        });
+        input.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "jtabEditNextRow");
+        actions.put("jtabEditNextRow", new javax.swing.AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                finishEditAndMove(1, 0);
+            }
+        });
+    }
+
+    private void finishEditAndMove(int rowDelta, int columnDelta) {
+        if (!stopCellEditing()) {
+            return;
+        }
+        if (navigation != null) {
+            navigation.move(rowDelta, columnDelta);
+        } else if (activeTable != null) {
+            JTable table = activeTable;
+            SwingUtilities.invokeLater(table::requestFocusInWindow);
+        }
     }
 
     private void installEscapeKey(JComponent component) {

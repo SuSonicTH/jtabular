@@ -8,7 +8,8 @@ in read-only tabs.
 - Choose **View → SQL Console**, or
 - Press **Ctrl/Cmd+Backquote**.
 
-The console opens as a dock below the table area. Toggle it again to hide it.
+The console opens as a dock below the table area. Toggle it again to hide it, or click its
+top-right **×** button to hide it.
 
 ## Run statements
 
@@ -22,7 +23,8 @@ Execution stops at the first error by default. The status area shows statement r
 counts, timing, and error position. Transaction-control statements are rejected.
 
 Use **Cancel** to interrupt a running statement or result streaming, and **Clear** to clear the
-editor. The history dropdown lists recent SQL; **Clear History** removes it.
+editor. The history dropdown lists recent SQL without duplicates; re-running an older
+statement moves it to the top. **Clear History** removes it.
 
 Dollar-quoted blocks (`$$...$$`) and nested block comments are still recognized when splitting
 and executing statements, but the editor's built-in SQL lexer may not color their bodies as

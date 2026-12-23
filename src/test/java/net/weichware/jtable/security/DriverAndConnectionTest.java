@@ -85,9 +85,10 @@ class DriverAndConnectionTest {
     @Test
     void catalogPinsCoordinatesLicensesAndBuildsUrls() {
         assertThat(DriverCatalog.bundled()).extracting(DriverCatalog.DriverEntry::id)
-                .containsExactly("h2", "postgresql", "sqlite", "mariadb");
+                .containsExactly("h2", "postgresql", "sqlite");
         assertThat(DriverCatalog.downloadable()).extracting(DriverCatalog.DriverEntry::id)
-                .contains("mysql", "sqlserver", "duckdb");
+                .contains("mariadb", "mysql", "sqlserver", "duckdb", "oracle", "db2", "snowflake",
+                        "firebird", "hsqldb");
         for (DriverCatalog.DriverEntry entry : DriverCatalog.all()) {
             assertThat(entry.sha256()).matches("[0-9a-f]{64}");
             assertThat(entry.licenseName()).isNotBlank();
@@ -108,7 +109,32 @@ class DriverAndConnectionTest {
                 .contains("jdbc:sqlserver://host:1433;databaseName=db");
         assertThat(DriverCatalog.findByProduct("PostgreSQL 16")).isPresent();
         assertThat(DriverCatalog.findByProduct("MySQL")).isPresent();
+        assertThat(DriverCatalog.findByProduct("Oracle Database 23ai")).hasValueSatisfying(
+                entry -> assertThat(entry.id()).isEqualTo("oracle"));
+        assertThat(DriverCatalog.findByProduct("DB2/LINUXX8664")).hasValueSatisfying(
+                entry -> assertThat(entry.id()).isEqualTo("db2"));
+        assertThat(DriverCatalog.findByProduct("Snowflake")).hasValueSatisfying(
+                entry -> assertThat(entry.id()).isEqualTo("snowflake"));
+        assertThat(DriverCatalog.findByProduct("Firebird 5.0")).hasValueSatisfying(
+                entry -> assertThat(entry.id()).isEqualTo("firebird"));
+        assertThat(DriverCatalog.findByProduct("HSQL Database Engine")).hasValueSatisfying(
+                entry -> assertThat(entry.id()).isEqualTo("hsqldb"));
         assertThat(DriverCatalog.findByProduct("unknown")).isEmpty();
+
+        DriverCatalog.DriverEntry oracle = DriverCatalog.find("oracle").orElseThrow();
+        assertThat(DriverCatalog.buildUrl(oracle, "", "db.example", "", "orcl"))
+                .isEqualTo("jdbc:oracle:thin:@//db.example:1521/orcl");
+        assertThat(oracle.driverClass()).isEqualTo("oracle.jdbc.OracleDriver");
+        assertThat(oracle.bundled()).isFalse();
+        assertThat(DriverCatalog.find("mariadb").orElseThrow().bundled()).isFalse();
+        assertThat(DriverCatalog.buildUrl(DriverCatalog.find("db2").orElseThrow(), "", "h", "", "d"))
+                .isEqualTo("jdbc:db2://h:50000/d");
+        assertThat(DriverCatalog.buildUrl(DriverCatalog.find("snowflake").orElseThrow(), "", "acct", "", "d"))
+                .isEqualTo("jdbc:snowflake://acct/?db=d");
+        assertThat(DriverCatalog.buildUrl(DriverCatalog.find("firebird").orElseThrow(), "", "h", "", "d"))
+                .isEqualTo("jdbc:firebirdsql://h:3050/d");
+        assertThat(DriverCatalog.buildUrl(DriverCatalog.find("hsqldb").orElseThrow(), "", "h", "", "d"))
+                .isEqualTo("jdbc:hsqldb:hsql://h:9001/d");
     }
 
     @Test

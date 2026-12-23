@@ -212,6 +212,11 @@ public final class ConnectionProfileRepository {
                 if ((type == DriverCatalog.DatabaseType.POSTGRESQL || type == DriverCatalog.DatabaseType.MARIADB
                         || type == DriverCatalog.DatabaseType.MYSQL
                         || type == DriverCatalog.DatabaseType.SQLSERVER
+                        || type == DriverCatalog.DatabaseType.ORACLE
+                        || type == DriverCatalog.DatabaseType.DB2
+                        || type == DriverCatalog.DatabaseType.SNOWFLAKE
+                        || type == DriverCatalog.DatabaseType.FIREBIRD
+                        || type == DriverCatalog.DatabaseType.HSQLDB
                         || type == DriverCatalog.DatabaseType.H2)
                         && profile.host().isBlank()
                         && type != DriverCatalog.DatabaseType.H2) {

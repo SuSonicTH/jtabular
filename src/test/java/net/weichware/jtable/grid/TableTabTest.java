@@ -86,6 +86,51 @@ class TableTabTest {
     }
 
     @Test
+    void gridUsesWholeRowMultiSelectionActiveColumnAndHighlightsSelectedRows(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        AppContext context = AppContext.start(locator);
+        try {
+            context.workspace().withConnection(c -> {
+                TableDdl.createTable(c, new TableDdl.NewTableSpec("sel", List.of(
+                        new TableDdl.NewColumn("id", TableDdl.NewColumnType.INTEGER, 0, 0, 0, false, true, true),
+                        new TableDdl.NewColumn("v", TableDdl.NewColumnType.VARCHAR, 30, 0, 0, true, false, false))));
+                try (Statement st = c.createStatement()) {
+                    st.execute("INSERT INTO \"PUBLIC\".\"sel\"(\"v\") VALUES ('a'), ('b')");
+                }
+                return null;
+            });
+            TableSource source = TableSource.load(context.workspace(), new TableRef("PUBLIC", "sel"));
+            AtomicReference<TableTab> tabRef = new AtomicReference<>();
+            SwingUtilities.invokeAndWait(() -> tabRef.set(new TableTab(context, source, DisplayFormats.defaults())));
+            TableTab tab = tabRef.get();
+            await(() -> tab.model().controller().isReady() && !tab.model().controller().isLoading()
+                    && tab.model().getValueAt(0, 1) != null && tab.model().getValueAt(1, 1) != null);
+            SwingUtilities.invokeAndWait(() -> {
+                assertThat(tab.table().getCellSelectionEnabled()).isFalse();
+                assertThat(tab.table().getRowSelectionAllowed()).isTrue();
+                assertThat(tab.table().getSelectionModel().getSelectionMode())
+                        .isEqualTo(javax.swing.ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+                tab.table().setRowSelectionInterval(0, 0);
+                tab.table().addRowSelectionInterval(1, 1);
+                assertThat(tab.table().getSelectedRowCount()).isEqualTo(2);
+                tab.table().changeSelection(0, 1, false, false);
+                assertThat(tab.selectedColumnName()).isEqualTo("v");
+                assertThat(tab.selectedColumnInfo()).contains("CHARACTER VARYING(30)");
+                assertThat(tab.table().getInputMap(javax.swing.JComponent.WHEN_FOCUSED)
+                        .get(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_F2, 0)))
+                        .isEqualTo("jtabStartEdit");
+                java.awt.Component rendered = tab.table().getCellRenderer(0, 1)
+                        .getTableCellRendererComponent(tab.table(), null, false, false, 0, 1);
+                assertThat(rendered.getBackground()).isEqualTo(tab.table().getSelectionBackground());
+            });
+            SwingUtilities.invokeAndWait(tab::dispose);
+        } finally {
+            context.workspace().close();
+            context.settingsStore().close();
+        }
+    }
+
+    @Test
     void deletingSelectionWithUnloadedRowsAbortsInsteadOfPartialDelete(@TempDir Path root) throws Exception {
         ConfigLocator locator = TestSupport.locator(root);
         AppContext context = AppContext.start(locator);

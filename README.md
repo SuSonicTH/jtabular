@@ -14,8 +14,9 @@ everything since the last successful Save while the original file remains untouc
   private working copy. **Save** atomically replaces the file, closing without saving discards
   changes, and file locks, recent files and dirty-state prompts protect your data.
 - **Large-table grid**: a virtual SQL-backed grid with background loading, multi-column sorting
-  and Excel-style header filters. Edit cells inline, add or delete rows, set NULL values, and
-  copy selected cells as TSV.
+  and Excel-style header filters. Select whole rows with Ctrl/Cmd-click and Shift-click, edit
+  cells by double-click (or Enter/F2), and move between editable cells with Tab/Shift+Tab/Enter.
+  Add or delete rows, set NULL values, and copy selected rows as TSV.
 - **Saved views and visual builder**: create reusable SQL or builder-based views per table,
   including INNER/LEFT/RIGHT/FULL/CROSS joins, filters, output aliases, ordering, default views
   and read-only view results; save a SQL console result as a named view.
@@ -23,12 +24,17 @@ everything since the last successful Save while the original file remains untouc
   width, alignment and number/date formats per table or view. Add ordered conditional style
   rules with colors, bold/italic and live previews.
 - **Import and export**: CSV/TSV, JSON/NDJSON, XLSX and SQL scripts, with preview, type
-  inference, column mapping and atomic or rollback-safe writes. Export from the current
-  filtered/sorted view to CSV, TSV, JSON, NDJSON, XLSX or SQL.
-- **Foreign databases**: manage JDBC connection profiles, bundled or downloadable drivers and
+  inference, column mapping and atomic or rollback-safe writes. XLSX import shares the CSV
+  column panel (constraints, nullable, primary key, identity), saves presets and per-sheet
+  history, and suggests saved settings when switching sheets. Export from the current
+  filtered/sorted view or selected rows to CSV, TSV, JSON, NDJSON, XLSX or SQL, or copy text
+  formats to the clipboard.
+- **Foreign databases**: manage JDBC connection profiles, bundled or downloadable drivers
+  (including Oracle, Db2, Snowflake, Firebird, HSQLDB, MariaDB and others) and
   encrypted saved passwords, then browse and import remote tables into a project.
-- **SQL console**: run scripts and selections in a dockable editor with history, timing,
-  cancellation, materialized result tabs and recovery from destructive SQL.
+- **SQL console**: run scripts and selections in a dockable editor with de-duplicated history
+  (re-running an older statement moves it to the top), timing, cancellation, materialized
+  result tabs and recovery from destructive SQL.
 - **Table and index management**: modify tables through a safe copy/swap flow that preserves
   constraints and metadata, or rename/delete tables and manage user indexes.
 - **Desktop integration**: explorer tree, closable tabs, light/dark themes, configurable global
@@ -72,8 +78,11 @@ The config directory holds `settings.db` and `logs/jtabular.log` (rolling 10 MB 
 | Run SQL (all statements) | Ctrl/Cmd+Enter in the SQL editor |
 | Run SQL selection (or all when empty) | Ctrl/Cmd+Shift+Enter in the SQL editor |
 | Copy selected cells as TSV | Ctrl/Cmd+C or Table → Copy Cells |
-| Start editing selected cell | Enter or F2 (or double-click) |
+| Start editing selected cell | Double-click or Enter or F2 |
 | Commit / cancel cell edit | Enter / Esc |
+| Next / previous column while editing | Tab / Shift+Tab |
+| Next row while editing | Enter |
+| Extend / toggle row selection | Shift-click / Ctrl-click |
 | Set selected cell to NULL | Ctrl/Cmd+0 or context menu |
 | Add row / delete selected rows | Insert / Delete or toolbar buttons |
 | Sort header | Click header (Shift-click for multi-sort priority) |
@@ -81,6 +90,7 @@ The config directory holds `settings.db` and `logs/jtabular.log` (rolling 10 MB 
 | Manage views | Table → Manage Views… (or toolbar Views… on a table tab) |
 | New / manage pivots | Pivot menu or toolbar Pivot… on a table/view tab |
 | View picker | Toolbar View combo: Table or any saved view for that table |
+| Export / copy to clipboard | File → Export… / Export to clipboard button (text formats) |
 
 ## How-to guides
 

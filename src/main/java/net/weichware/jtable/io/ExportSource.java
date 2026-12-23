@@ -54,6 +54,74 @@ public interface ExportSource {
                 sorts == null ? List.of() : List.copyOf(sorts));
     }
 
+    /**
+     * Restricts any source in its current stream order to the selected zero-based row
+     * indices. Selected indices are sorted and de-duplicated; streaming stops after the last
+     * selected row.
+     */
+    static ExportSource selected(ExportSource delegate, int[] displayRows) {
+        int[] sorted = java.util.Arrays.stream(displayRows == null ? new int[0] : displayRows)
+                .filter(index -> index >= 0)
+                .distinct()
+                .sorted()
+                .toArray();
+        return new SelectedSource(delegate, sorted);
+    }
+
+    final class SelectedSource implements ExportSource {
+        private final ExportSource delegate;
+        private final int[] displayRows;
+
+        SelectedSource(ExportSource delegate, int[] displayRows) {
+            this.delegate = delegate;
+            this.displayRows = displayRows;
+        }
+
+        @Override
+        public List<ColumnMeta> columns() {
+            return delegate.columns();
+        }
+
+        @Override
+        public String suggestedTableName() {
+            return delegate.suggestedTableName();
+        }
+
+        @Override
+        public void stream(Workspace workspace, BooleanSupplier cancelled, RowConsumer consumer)
+                throws Exception {
+            if (displayRows.length == 0) {
+                return;
+            }
+            class Exhausted extends RuntimeException {
+            }
+            int[] next = {0};
+            long[] ordinal = {0};
+            try {
+                delegate.stream(workspace, cancelled, values -> {
+                    long index = ordinal[0]++;
+                    while (next[0] < displayRows.length && displayRows[next[0]] < index) {
+                        next[0]++;
+                    }
+                    if (next[0] < displayRows.length && displayRows[next[0]] == index) {
+                        next[0]++;
+                        consumer.accept(values);
+                        if (next[0] >= displayRows.length) {
+                            throw new Exhausted();
+                        }
+                    }
+                });
+            } catch (Exhausted ignored) {
+                // All selected rows have been consumed.
+            }
+        }
+
+        @Override
+        public void close() {
+            delegate.close();
+        }
+    }
+
     final class BaseTableSource implements ExportSource {
         private final Workspace workspace;
         private final TableMeta meta;

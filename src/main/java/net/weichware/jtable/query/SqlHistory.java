@@ -40,10 +40,16 @@ public final class SqlHistory {
                 return List.of();
             }
             List<String> entries = MAPPER.readValue(raw.get(), LIST_TYPE);
-            return entries == null ? List.of() : entries.stream()
-                    .filter(entry -> entry != null && !entry.isBlank())
-                    .limit(MAX_ENTRIES)
-                    .toList();
+            if (entries == null) {
+                return List.of();
+            }
+            java.util.LinkedHashSet<String> unique = new java.util.LinkedHashSet<>();
+            for (String entry : entries) {
+                if (entry != null && !entry.isBlank()) {
+                    unique.add(entry);
+                }
+            }
+            return unique.stream().limit(MAX_ENTRIES).toList();
         } catch (SettingsStore.SettingsException e) {
             LOG.warn("SQL history could not be read: {}", e.getMessage());
             return List.of();
@@ -61,7 +67,11 @@ public final class SqlHistory {
         try {
             List<String> entries = new ArrayList<>();
             entries.add(sql);
-            entries.addAll(load(store));
+            for (String existing : load(store)) {
+                if (!existing.equals(sql)) {
+                    entries.add(existing);
+                }
+            }
             if (entries.size() > MAX_ENTRIES) {
                 entries = new ArrayList<>(entries.subList(0, MAX_ENTRIES));
             }

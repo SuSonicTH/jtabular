@@ -381,6 +381,14 @@ class FileFormatsTest {
                         null, null), null, () -> false);
                 assertThat(exported.rowCount()).isEqualTo(1);
                 assertThat(Files.readString(resultFile)).isEqualTo("[{\"ID\":2,\"NAME\":\"Bob, \\\"B\\\"\\nX\"}]");
+
+                ExportSource selected = ExportSource.selected(
+                        ExportSource.materialized(result, FilterSet.empty(), List.of()), new int[]{1});
+                ExportService.TextExportResult selectedText = ExportService.exportText(ws,
+                        new ExportRequest(null, ExportFormat.JSON, selected, true, StandardCharsets.UTF_8, ',', '"',
+                                "", false, "Export", null, null), null, () -> false);
+                assertThat(selectedText.rowCount()).isEqualTo(1);
+                assertThat(selectedText.text()).isEqualTo("[{\"ID\":2,\"NAME\":\"Bob, \\\"B\\\"\\nX\"}]");
             } finally {
                 result.close();
             }
@@ -825,6 +833,59 @@ class FileFormatsTest {
         } finally {
             context.workspace().close();
             context.settingsStore().close();
+        }
+    }
+
+    @Test
+    void exportsSelectedRowsAndRendersTextExportsInMemory(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        try (SettingsStore store = new SettingsStore(locator); Workspace ws = workspaceWithData(locator, store)) {
+            ExportSource selected = ExportSource.selected(base(ws), new int[]{2, 0, 2});
+            ExportService.TextExportResult csv = ExportService.exportText(ws,
+                    new ExportRequest(null, ExportFormat.CSV, selected, true, StandardCharsets.UTF_8, ',', '"',
+                            "NULL", false, "Export", null, DisplayFormats.defaults()), null, () -> false);
+            assertThat(csv.rowCount()).isEqualTo(2);
+            assertThat(csv.text()).startsWith("ID,NAME,AMOUNT,ACTIVE,D_DAY,NOTE\n")
+                    .contains("1,Alice,1234.50,true,2024-01-02,NULL\n")
+                    .contains("3,Céline,0.00,true,2024-03-04,\"\"\n")
+                    .doesNotContain("Bob");
+            assertThat(csv.text().lines().count()).isEqualTo(3);
+
+            // Selection uses the source's streaming order (here sorted descending by ID).
+            ExportSource sorted = ExportSource.selected(ExportSource.baseTable(ws, meta(ws), FilterSet.empty(),
+                    List.of(new SortKey("ID", SortDirection.DESC))), new int[]{0, 2});
+            ExportService.TextExportResult tsv = ExportService.exportText(ws,
+                    new ExportRequest(null, ExportFormat.TSV, sorted, false, StandardCharsets.UTF_8, '\t', '"',
+                            "", false, "Export", null, null), null, () -> false);
+            assertThat(tsv.text()).isEqualTo("3\tCéline\t0.00\ttrue\t2024-03-04\t\"\"\n"
+                    + "1\tAlice\t1234.50\ttrue\t2024-01-02\t\n");
+
+            ExportService.TextExportResult json = ExportService.exportText(ws,
+                    new ExportRequest(null, ExportFormat.JSON, selected, true, StandardCharsets.UTF_8, ',', '"',
+                            "", false, "Export", null, null), null, () -> false);
+            assertThat(json.text()).startsWith("[").contains("\"ID\":1").contains("\"ID\":3")
+                    .doesNotContain("\"ID\":2");
+            ExportService.TextExportResult ndjson = ExportService.exportText(ws,
+                    new ExportRequest(null, ExportFormat.NDJSON, selected, false, StandardCharsets.UTF_8, ',', '"',
+                            "", false, "Export", null, null), null, () -> false);
+            assertThat(ndjson.text().lines().count()).isEqualTo(2);
+            ExportService.TextExportResult sql = ExportService.exportText(ws,
+                    new ExportRequest(null, ExportFormat.SQL, selected, true, StandardCharsets.UTF_8, ',', '"',
+                            "", false, "Export", null, null), null, () -> false);
+            assertThat(sql.text()).contains("CREATE TABLE \"DATA\"").contains("-- jtabular SQL export")
+                    .contains("INSERT INTO \"DATA\"").doesNotContain("Bob");
+
+            assertThatThrownBy(() -> ExportService.exportText(ws,
+                    new ExportRequest(null, ExportFormat.XLSX, selected, true, StandardCharsets.UTF_8, ',', '"',
+                            "", false, "Export", null, null), null, () -> false))
+                    .isInstanceOf(ExportException.class).hasMessageContaining("XLSX");
+
+            // An empty selection produces only the optional header.
+            ExportService.TextExportResult empty = ExportService.exportText(ws,
+                    new ExportRequest(null, ExportFormat.CSV, ExportSource.selected(base(ws), new int[0]), true,
+                            StandardCharsets.UTF_8, ',', '"', "", false, "Export", null, null), null, () -> false);
+            assertThat(empty.rowCount()).isZero();
+            assertThat(empty.text()).isEqualTo("ID,NAME,AMOUNT,ACTIVE,D_DAY,NOTE\n");
         }
     }
 

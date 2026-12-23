@@ -57,21 +57,23 @@ public final class ExportService {
     public record ExportResult(Path file, long rowCount, long elapsedMillis) {
     }
 
+    public record TextExportResult(String text, long rowCount, long elapsedMillis) {
+    }
+
     private static final JsonFactory JSON_FACTORY = new JsonFactory();
 
     private ExportService() {
     }
 
-    public static ExportResult export(Workspace workspace, ExportRequest request,
-                                      ProgressListener progress, BooleanSupplier cancelled) {
+    private static void validateRequest(ExportRequest request) {
         if (request == null) {
             throw new ExportException("No export request");
         }
-        if (request.file() == null) {
-            throw new ExportException("Export file path is required");
-        }
         if (request.source() == null) {
             throw new ExportException("Export source is required");
+        }
+        if (request.format() == null) {
+            throw new ExportException("Export format is required");
         }
         if (request.format() == ExportFormat.CSV || request.format() == ExportFormat.TSV) {
             if (request.delimiter() == '\r' || request.delimiter() == '\n') {
@@ -86,6 +88,49 @@ public final class ExportService {
         }
         if (request.format() == ExportFormat.SQL && request.formattedValues()) {
             throw new ExportException("Formatted values are not supported for SQL export; use raw values");
+        }
+    }
+
+    /** Renders a text-based export (CSV/TSV/JSON/NDJSON/SQL) into memory for clipboard use. */
+    public static TextExportResult exportText(Workspace workspace, ExportRequest request,
+                                              ProgressListener progress, BooleanSupplier cancelled) {
+        validateRequest(request);
+        if (request.format() == ExportFormat.XLSX) {
+            throw new ExportException("Clipboard export is not supported for XLSX");
+        }
+        long started = System.nanoTime();
+        java.io.StringWriter writer = new java.io.StringWriter();
+        Counter counter = new Counter(progress);
+        try {
+            switch (request.format()) {
+                case CSV, TSV -> writeDelimitedTo(writer, workspace, request, counter, cancelled);
+                case JSON, NDJSON -> {
+                    try (JsonGenerator generator = JSON_FACTORY.createGenerator(writer)) {
+                        writeJsonTo(generator, workspace, request, counter, cancelled,
+                                request.format() == ExportFormat.NDJSON);
+                        generator.flush();
+                    }
+                }
+                case SQL -> writeSqlTo(writer, workspace, request, counter, cancelled);
+                default -> throw new ExportException("Unsupported clipboard export format: " + request.format());
+            }
+            writer.flush();
+        } catch (ExportCancelledException | ExportException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ExportException("Clipboard export failed: " + messageOf(e), e);
+        } finally {
+            counter.finish();
+        }
+        long elapsed = Math.max(0, (System.nanoTime() - started) / 1_000_000L);
+        return new TextExportResult(writer.toString(), counter.rows, elapsed);
+    }
+
+    public static ExportResult export(Workspace workspace, ExportRequest request,
+                                      ProgressListener progress, BooleanSupplier cancelled) {
+        validateRequest(request);
+        if (request.file() == null) {
+            throw new ExportException("Export file path is required");
         }
         Path file = request.file().toAbsolutePath().normalize();
         Path temp = null;
@@ -248,33 +293,38 @@ public final class ExportService {
 
     private static void writeDelimited(Workspace workspace, ExportRequest request, Path file,
                                        Counter counter, BooleanSupplier cancelled) throws Exception {
-        List<ColumnRef> columns = orderedColumns(request);
         try (Writer writer = new BufferedWriter(new OutputStreamWriter(
                 Files.newOutputStream(file), request.charset()))) {
-            if (request.includeHeader()) {
-                List<DelimitedCell> cells = new ArrayList<>();
-                for (ColumnRef ref : columns) {
-                    cells.add(new DelimitedCell(ref.column().name(), false));
-                }
-                writer.write(delimitedRow(cells, request.delimiter(), request.quote(),
-                        request.nullRepresentation()));
-            }
-            request.source().stream(workspace, cancelled, values -> {
-                List<DelimitedCell> cells = new ArrayList<>(columns.size());
-                for (ColumnRef ref : columns) {
-                    String text = textValue(request, ref.column(), values[ref.sourceIndex()]);
-                    if (text == null) {
-                        cells.add(new DelimitedCell(request.nullRepresentation(), true));
-                    } else {
-                        cells.add(new DelimitedCell(text, false));
-                    }
-                }
-                writer.write(delimitedRow(cells, request.delimiter(), request.quote(),
-                        request.nullRepresentation()));
-                counter.increment();
-            });
-            writer.flush();
+            writeDelimitedTo(writer, workspace, request, counter, cancelled);
         }
+    }
+
+    private static void writeDelimitedTo(Writer writer, Workspace workspace, ExportRequest request,
+                                         Counter counter, BooleanSupplier cancelled) throws Exception {
+        List<ColumnRef> columns = orderedColumns(request);
+        if (request.includeHeader()) {
+            List<DelimitedCell> cells = new ArrayList<>();
+            for (ColumnRef ref : columns) {
+                cells.add(new DelimitedCell(ref.column().name(), false));
+            }
+            writer.write(delimitedRow(cells, request.delimiter(), request.quote(),
+                    request.nullRepresentation()));
+        }
+        request.source().stream(workspace, cancelled, values -> {
+            List<DelimitedCell> cells = new ArrayList<>(columns.size());
+            for (ColumnRef ref : columns) {
+                String text = textValue(request, ref.column(), values[ref.sourceIndex()]);
+                if (text == null) {
+                    cells.add(new DelimitedCell(request.nullRepresentation(), true));
+                } else {
+                    cells.add(new DelimitedCell(text, false));
+                }
+            }
+            writer.write(delimitedRow(cells, request.delimiter(), request.quote(),
+                    request.nullRepresentation()));
+            counter.increment();
+        });
+        writer.flush();
     }
 
     private static String delimitedRow(List<DelimitedCell> cells, char delimiter, char quote,
@@ -314,34 +364,39 @@ public final class ExportService {
     private static void writeJson(Workspace workspace, ExportRequest request, Path file,
                                   Counter counter, BooleanSupplier cancelled, boolean ndjson)
             throws Exception {
-        List<ColumnRef> columns = orderedColumns(request);
         Charset charset = request.charset() == null ? java.nio.charset.StandardCharsets.UTF_8 : request.charset();
-        try (OutputStream out = Files.newOutputStream(file);
-             Writer writer = new BufferedWriter(new OutputStreamWriter(out, charset));
+        try (Writer writer = new BufferedWriter(new OutputStreamWriter(Files.newOutputStream(file), charset));
              JsonGenerator generator = JSON_FACTORY.createGenerator(writer)) {
-            if (!ndjson) {
-                generator.writeStartArray();
-            }
-            request.source().stream(workspace, cancelled, values -> {
-                if (ndjson && counter.rows > 0) {
-                    generator.writeRaw('\n');
-                }
-                generator.writeStartObject();
-                for (ColumnRef ref : columns) {
-                    generator.writeFieldName(ref.column().name());
-                    Object value = jsonValue(request, ref.column(), values[ref.sourceIndex()]);
-                    writeJsonValue(generator, value);
-                }
-                generator.writeEndObject();
-                if (ndjson) {
-                    generator.flush();
-                }
-                counter.increment();
-            });
-            if (!ndjson) {
-                generator.writeEndArray();
-            }
+            writeJsonTo(generator, workspace, request, counter, cancelled, ndjson);
             generator.flush();
+        }
+    }
+
+    private static void writeJsonTo(JsonGenerator generator, Workspace workspace, ExportRequest request,
+                                    Counter counter, BooleanSupplier cancelled, boolean ndjson)
+            throws Exception {
+        List<ColumnRef> columns = orderedColumns(request);
+        if (!ndjson) {
+            generator.writeStartArray();
+        }
+        request.source().stream(workspace, cancelled, values -> {
+            if (ndjson && counter.rows > 0) {
+                generator.writeRaw('\n');
+            }
+            generator.writeStartObject();
+            for (ColumnRef ref : columns) {
+                generator.writeFieldName(ref.column().name());
+                Object value = jsonValue(request, ref.column(), values[ref.sourceIndex()]);
+                writeJsonValue(generator, value);
+            }
+            generator.writeEndObject();
+            if (ndjson) {
+                generator.flush();
+            }
+            counter.increment();
+        });
+        if (!ndjson) {
+            generator.writeEndArray();
         }
     }
 
@@ -488,6 +543,14 @@ public final class ExportService {
 
     private static void writeSql(Workspace workspace, ExportRequest request, Path file,
                                  Counter counter, BooleanSupplier cancelled) throws Exception {
+        try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
+                Files.newOutputStream(file), request.charset()))) {
+            writeSqlTo(writer, workspace, request, counter, cancelled);
+        }
+    }
+
+    private static void writeSqlTo(Writer writer, Workspace workspace, ExportRequest request,
+                                   Counter counter, BooleanSupplier cancelled) throws Exception {
         List<ColumnRef> columns = orderedColumns(request);
         String table = CsvTableNames.sanitize(request.source().suggestedTableName());
         List<String> definitions = new ArrayList<>();
@@ -498,33 +561,30 @@ public final class ExportService {
             names.add(SqlIdentifiers.quote(ref.column().name()));
             placeholders.add("?");
         }
-        try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
-                Files.newOutputStream(file), request.charset()))) {
-            writer.write("-- jtabular SQL export\n");
-            writer.write("CREATE TABLE " + SqlIdentifiers.quote(table) + " (\n  "
-                    + String.join(",\n  ", definitions) + "\n);\n");
-            String insertPrefix = "INSERT INTO " + SqlIdentifiers.quote(table) + " ("
-                    + String.join(", ", names) + ") VALUES (";
-            request.source().stream(workspace, cancelled, values -> {
-                List<String> literals = new ArrayList<>(columns.size());
-                for (ColumnRef ref : columns) {
-                    Object raw = values[ref.sourceIndex()];
-                    if (request.formattedValues()) {
-                        if (raw == null) {
-                            literals.add("NULL");
-                        } else {
-                            literals.add(sqlString(TypeConverter.formatForDisplay(raw, ref.column(),
-                                    formatsFor(request, ref.column()))));
-                        }
+        writer.write("-- jtabular SQL export\n");
+        writer.write("CREATE TABLE " + SqlIdentifiers.quote(table) + " (\n  "
+                + String.join(",\n  ", definitions) + "\n);\n");
+        String insertPrefix = "INSERT INTO " + SqlIdentifiers.quote(table) + " ("
+                + String.join(", ", names) + ") VALUES (";
+        request.source().stream(workspace, cancelled, values -> {
+            List<String> literals = new ArrayList<>(columns.size());
+            for (ColumnRef ref : columns) {
+                Object raw = values[ref.sourceIndex()];
+                if (request.formattedValues()) {
+                    if (raw == null) {
+                        literals.add("NULL");
                     } else {
-                        literals.add(sqlLiteral(raw, ref.column()));
+                        literals.add(sqlString(TypeConverter.formatForDisplay(raw, ref.column(),
+                                formatsFor(request, ref.column()))));
                     }
+                } else {
+                    literals.add(sqlLiteral(raw, ref.column()));
                 }
-                writer.write(insertPrefix + String.join(", ", literals) + ");\n");
-                counter.increment();
-            });
-            writer.flush();
-        }
+            }
+            writer.write(insertPrefix + String.join(", ", literals) + ");\n");
+            counter.increment();
+        });
+        writer.flush();
     }
 
     private static String sqlLiteral(Object raw, ColumnMeta column) {

@@ -36,10 +36,6 @@ Bundled runtime dependencies (pinned in pom.xml):
   https://github.com/xerial/sqlite-jdbc
   Bundles SQLite (public domain) and Zentus-licensed code (BSD-style;
   see bundled LICENSE.zentus)
-- MariaDB Connector/J 4.0.0 — GNU LGPL 2.1 or later
-  https://mariadb.com/kb/en/mariadb-connector-j/
-  (used as the bundled MySQL-compatible driver; MySQL Connector/J is NOT bundled
-  and is offered as an M5 download-only catalog driver)
 - Lombok 1.18.48 — MIT License (compile-time only, provided scope, not bundled)
   https://projectlombok.org/license
 

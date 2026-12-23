@@ -368,8 +368,7 @@ public final class MainWindow extends JFrame {
             if (updatingUi) {
                 return;
             }
-            leftPanelContainer.setVisible(leftPanelItem.isSelected());
-            context.saveUiState(UI_LEFT, Boolean.toString(leftPanelItem.isSelected()));
+            setLeftPanelVisible(leftPanelItem.isSelected(), true);
             revalidate();
         });
         viewMenu.add(leftPanelItem);
@@ -419,6 +418,7 @@ public final class MainWindow extends JFrame {
     private JComponent createMainContent() {
         JPanel center = createCenter();
         sqlConsolePanel = new SqlConsolePanel(context, this::executeSqlFromConsole);
+        sqlConsolePanel.setCloseAction(() -> setSqlDockVisible(false, true));
         verticalSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, center, sqlConsolePanel);
         verticalSplit.setResizeWeight(0.72);
         verticalSplit.setContinuousLayout(true);
@@ -464,11 +464,39 @@ public final class MainWindow extends JFrame {
         return center;
     }
 
+    private void setLeftPanelVisible(boolean show, boolean persist) {
+        leftPanelContainer.setVisible(show);
+        if (leftPanelItem != null && leftPanelItem.isSelected() != show) {
+            updatingUi = true;
+            try {
+                leftPanelItem.setSelected(show);
+            } finally {
+                updatingUi = false;
+            }
+        }
+        if (persist) {
+            context.saveUiState(UI_LEFT, Boolean.toString(show));
+        }
+        revalidate();
+        repaint();
+    }
+
     private JPanel createSidePanel(String title, java.awt.Component content) {
         JPanel panel = new JPanel(new BorderLayout());
-        JLabel header = new JLabel(title);
-        header.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
-        header.setFont(header.getFont().deriveFont(Font.BOLD));
+        JLabel headerLabel = new JLabel(title);
+        headerLabel.setFont(headerLabel.getFont().deriveFont(Font.BOLD));
+        JButton closeButton = new JButton("×");
+        closeButton.setToolTipText("Hide " + title);
+        closeButton.setFocusable(false);
+        closeButton.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 4));
+        closeButton.setContentAreaFilled(false);
+        closeButton.setOpaque(false);
+        closeButton.setMargin(new java.awt.Insets(0, 0, 0, 0));
+        closeButton.addActionListener(e -> setLeftPanelVisible(false, true));
+        JPanel header = new JPanel(new BorderLayout());
+        header.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 4));
+        header.add(headerLabel, BorderLayout.CENTER);
+        header.add(closeButton, BorderLayout.EAST);
         panel.add(header, BorderLayout.NORTH);
         panel.add(content, BorderLayout.CENTER);
         return panel;
@@ -592,8 +620,7 @@ public final class MainWindow extends JFrame {
         updatingUi = true;
         try {
             boolean left = !"false".equalsIgnoreCase(context.uiState(UI_LEFT, "true"));
-            leftPanelContainer.setVisible(left);
-            leftPanelItem.setSelected(left);
+            setLeftPanelVisible(left, false);
             if (darkThemeItem != null) {
                 darkThemeItem.setSelected(darkTheme);
             }

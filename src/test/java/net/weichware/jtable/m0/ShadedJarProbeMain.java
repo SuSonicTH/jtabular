@@ -15,7 +15,6 @@ public final class ShadedJarProbeMain {
         System.out.println("driver.h2=" + DriverManager.getDriver("jdbc:h2:mem:probe").getClass().getName());
         System.out.println("driver.pg=" + DriverManager.getDriver("jdbc:postgresql://localhost/db").getClass().getName());
         System.out.println("driver.sqlite=" + DriverManager.getDriver("jdbc:sqlite::memory:").getClass().getName());
-        System.out.println("driver.mariadb=" + DriverManager.getDriver("jdbc:mariadb://localhost/db").getClass().getName());
 
         try (Connection c = DriverManager.getConnection(
                 "jdbc:h2:mem:shaded;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE", "sa", "");

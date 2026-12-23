@@ -33,11 +33,15 @@ You can also create tables by importing a file; see [Importing and exporting dat
 - Open a table by double-clicking it in the Explorer.
 - Use the toolbar above the grid for **Add Row**, **Delete Rows**, **Clear Filters**, and
   **Clear Sort**.
+- Click a row to select it; the full row is highlighted. Use **Ctrl/Cmd-click** to toggle rows
+  and **Shift-click** to extend the selection to a range of rows.
 - Press **Insert** to add a row and **Delete** to delete selected rows.
-- Edit a cell by double-clicking it or pressing **Enter** or **F2**.
-- Press **Enter** to commit an edit and **Esc** to cancel it.
-- Press **Ctrl/Cmd+0** (or use the context menu) to set the selected cell to NULL.
-- Use **Ctrl/Cmd+C** to copy selected cells as TSV text.
+- Edit a cell by double-clicking it, or press **Enter** or **F2** on the active cell.
+- While editing, **Tab** moves to the next column, **Shift+Tab** to the previous column, and
+  **Enter** commits and moves to the next row. **Esc** cancels the edit.
+- Press **Ctrl/Cmd+0** (or use the context menu) to set the active cell to NULL.
+- Use **Ctrl/Cmd+C** to copy selected rows as TSV text.
+- Hide the Explorer panel with its **×** button or toggle **View → Left Panel**.
 
 ## Sort and filter
 

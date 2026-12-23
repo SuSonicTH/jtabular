@@ -48,8 +48,13 @@ table intact.
 
 1. Choose **File → Import XLSX…**.
 2. Select the workbook and choose the worksheet to import.
-3. Review the header detection, preview, and inferred column types.
-4. Edit column names or types if needed, then confirm the import.
+3. Review the header detection, preview, and inferred column types. The column table matches
+   CSV import: edit names, types, format patterns, nullable, primary key and identity (integer
+   columns only). Primary-key and identity columns are always `NOT NULL`.
+4. Use **Save settings…** / **Load settings…** to store named XLSX import presets (columns,
+   header flag and target table). Applied settings are also recorded per workbook and sheet;
+   opening a workbook or selecting another sheet offers that sheet's previous settings.
+5. Choose the target table (suggested from the file and sheet name) and confirm the import.
 
 ## Import a SQL script
 
@@ -75,9 +80,14 @@ importing tables.
 2. Choose **File → Export…**.
 3. Choose the format: CSV, TSV, JSON array, NDJSON, XLSX, or H2 SQL script.
 4. Choose whether to export the current filtered/sorted state or the raw data.
-5. Set format options such as header row, delimiter, quote character, encoding, NULL text, and
+5. Enable **Selected rows only** to export just the rows currently selected in the grid;
+   selection export uses the current filtered/sorted display order. **Include header row**
+   still controls headers.
+6. Set format options such as header row, delimiter, quote character, encoding, NULL text, and
    whether to use formatted display values.
-6. Choose the output file and click **Export**.
+7. Choose the output file and click **Export**. Alternatively, for text formats (CSV, TSV,
+   JSON, NDJSON, SQL), click **Export to clipboard** to copy the same output without writing a
+   file. Clipboard export is disabled for XLSX.
 
 Exports write to a temporary file and atomically replace the target on success. If you cancel or
 an error occurs, the existing target file is preserved.

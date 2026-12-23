@@ -331,6 +331,11 @@ class SqlConsoleTest {
             assertThat(history.get(0)).isEqualTo("SELECT 59");
             assertThat(SqlHistory.record(store, "SELECT 'multi\nline'")).isTrue();
             assertThat(SqlHistory.load(store).get(0)).isEqualTo("SELECT 'multi\nline'");
+            assertThat(SqlHistory.record(store, "SELECT 59")).isTrue();
+            List<String> deduplicated = SqlHistory.load(store);
+            assertThat(deduplicated).hasSize(SqlHistory.MAX_ENTRIES);
+            assertThat(deduplicated.get(0)).isEqualTo("SELECT 59");
+            assertThat(deduplicated).doesNotHaveDuplicates();
             String raw = store.get(SqlHistory.SCOPE, SqlHistory.OWNER, SqlHistory.KEY).orElse("");
             assertThat(raw).doesNotContain("PREPARE").startsWith("[");
             assertThat(SqlHistory.clear(store)).isTrue();

@@ -47,28 +47,7 @@ public final class TabularImportService {
         } catch (IllegalArgumentException e) {
             throw new CsvImportException(e.getMessage());
         }
-        if (config.columns().isEmpty()) {
-            throw new CsvImportException("At least one column is required");
-        }
-        Set<String> names = new HashSet<>();
-        for (int i = 0; i < config.columns().size(); i++) {
-            CsvColumnConfig column = config.columns().get(i);
-            String label = "Column " + (i + 1);
-            if (column.name().isBlank()) {
-                throw new CsvImportException(label + ": column name is required");
-            }
-            if (SchemaIntrospector.isInternalName(column.name())) {
-                throw new CsvImportException(label + ": names starting with _jtabular_ are reserved");
-            }
-            if (!names.add(column.name())) {
-                throw new CsvImportException(label + ": duplicate column name \"" + column.name() + "\"");
-            }
-            try {
-                CsvValueConverter.validateFormatPattern(column);
-            } catch (IllegalArgumentException e) {
-                throw new CsvImportException(label + " (\"" + column.name() + "\"): " + e.getMessage());
-            }
-        }
+        CsvImportService.validateColumns(config.columns(), true);
         if (workspace != null) {
             try {
                 workspace.withConnection(connection -> {
@@ -133,9 +112,21 @@ public final class TabularImportService {
                 statement.executeUpdate(CsvImportService.createTableSql(target, config.columns()));
             }
             createdTable = true;
+            int identityIndex = -1;
+            for (int i = 0; i < config.columns().size(); i++) {
+                if (config.columns().get(i).identity()) {
+                    identityIndex = i;
+                    break;
+                }
+            }
             String insertSql = CsvImportService.insertSql(target, config.columns());
-            try (PreparedStatement insert = connection.prepareStatement(insertSql)) {
-                RowInserter inserter = new RowInserter(insert, config.columns(), progress, cancelled);
+            try (PreparedStatement insert = connection.prepareStatement(insertSql);
+                 PreparedStatement insertWithoutIdentity = identityIndex >= 0
+                         ? connection.prepareStatement(
+                                 CsvImportService.insertSqlExcept(target, config.columns(), identityIndex))
+                         : null) {
+                RowInserter inserter = new RowInserter(insert, insertWithoutIdentity, identityIndex,
+                        config.columns(), progress, cancelled);
                 activeInserter = inserter;
                 if (config.format() == ImportFormat.XLSX) {
                     importXlsx(config, inserter);
@@ -206,15 +197,20 @@ public final class TabularImportService {
 
     private static final class RowInserter {
         private final PreparedStatement insert;
+        private final PreparedStatement insertWithoutIdentity;
+        private final int identityIndex;
         private final List<CsvColumnConfig> columns;
         private final ProgressListener progress;
         private final BooleanSupplier cancelled;
+        private PreparedStatement activeInsert;
         private int batch;
         private long rows;
 
-        RowInserter(PreparedStatement insert, List<CsvColumnConfig> columns, ProgressListener progress,
-                    BooleanSupplier cancelled) {
+        RowInserter(PreparedStatement insert, PreparedStatement insertWithoutIdentity, int identityIndex,
+                    List<CsvColumnConfig> columns, ProgressListener progress, BooleanSupplier cancelled) {
             this.insert = insert;
+            this.insertWithoutIdentity = insertWithoutIdentity;
+            this.identityIndex = identityIndex;
             this.columns = columns;
             this.progress = progress;
             this.cancelled = cancelled;
@@ -227,6 +223,7 @@ public final class TabularImportService {
                 throw new CsvImportException("Row " + rows + ": expected " + columns.size()
                         + " field(s) but found " + row.size());
             }
+            Object[] values = new Object[columns.size()];
             for (int col = 0; col < columns.size(); col++) {
                 CsvColumnConfig column = columns.get(col);
                 CsvField field = col < row.size() ? row.get(col) : new CsvField("", false);
@@ -238,9 +235,27 @@ public final class TabularImportService {
                             + e.getMessage() + " (value: \"" + abbreviate(field.value()) + "\", expected "
                             + column.type().sql() + ")");
                 }
-                insert.setObject(col + 1, value);
+                if (value == null && !column.nullable() && !column.identity()) {
+                    throw new CsvImportException("Row " + rows + ", column \"" + column.name()
+                            + "\": NULL is not allowed for NOT NULL column " + column.type().sql());
+                }
+                values[col] = value;
             }
-            insert.addBatch();
+            boolean generateIdentity = identityIndex >= 0 && values[identityIndex] == null
+                    && insertWithoutIdentity != null;
+            PreparedStatement target = generateIdentity ? insertWithoutIdentity : insert;
+            if (activeInsert != null && activeInsert != target && batch > 0) {
+                flush();
+            }
+            activeInsert = target;
+            int parameter = 1;
+            for (int col = 0; col < values.length; col++) {
+                if (generateIdentity && col == identityIndex) {
+                    continue;
+                }
+                target.setObject(parameter++, values[col]);
+            }
+            target.addBatch();
             batch++;
             if (batch >= net.weichware.jtable.grid.GridTuning.CSV_IMPORT_BATCH_SIZE) {
                 flush();
@@ -249,7 +264,9 @@ public final class TabularImportService {
 
         void flush() throws SQLException {
             CsvImportService.checkCancelled(cancelled);
-            insert.executeBatch();
+            if (batch > 0 && activeInsert != null) {
+                activeInsert.executeBatch();
+            }
             batch = 0;
             if (progress != null) {
                 progress.onProgress(rows);

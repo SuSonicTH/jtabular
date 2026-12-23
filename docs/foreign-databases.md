@@ -5,8 +5,9 @@ You can connect to supported external databases and import tables into the curre
 ## Manage drivers
 
 1. Open **File → Settings…** and select the **Drivers** tab.
-2. Review bundled drivers (H2, PostgreSQL, SQLite, MariaDB) and available downloadable drivers
-   (MySQL Connector/J, SQL Server JDBC, DuckDB).
+2. Review bundled drivers (H2, PostgreSQL, SQLite) and available downloadable drivers
+   (MariaDB, MySQL, SQL Server, DuckDB, Oracle, IBM Db2, Snowflake, Firebird and HSQLDB).
+   Bundled drivers cannot be removed; all others are downloaded on demand.
 3. For a downloadable driver, confirm the license and start the download. jtabular verifies the
    SHA-256 checksum and installs it atomically.
 4. Use **Remove** to delete a downloaded driver.

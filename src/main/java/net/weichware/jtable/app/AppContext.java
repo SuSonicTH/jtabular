@@ -991,6 +991,67 @@ public final class AppContext {
         }
     }
 
+    /** Renders a text export on the long-op executor for clipboard use; callbacks run on EDT. */
+    public void exportTextAsync(ExportRequest request, BooleanSupplier cancelled, LongConsumer progress,
+                                Consumer<ExportService.TextExportResult> onSuccess,
+                                Consumer<String> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        Workspace ws = workspace;
+        setLifecycleBusy(true);
+        status("Preparing clipboard export…");
+        try {
+            ws.submitLong(() -> {
+                ExportService.TextExportResult result = null;
+                String error = null;
+                try {
+                    result = ExportService.exportText(ws, request, rows -> {
+                        if (progress != null) {
+                            SwingUtilities.invokeLater(() -> {
+                                if (ws == workspace) {
+                                    progress.accept(rows);
+                                }
+                            });
+                        }
+                    }, cancelled);
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                }
+                final ExportService.TextExportResult exported = result;
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    setLifecycleBusy(false);
+                    MainWindow current = window;
+                    if (current != null) {
+                        current.onLifecycleBusyChanged();
+                    }
+                    if (ws != workspace) {
+                        if (failure != null) {
+                            onError.accept(failure);
+                        }
+                        return;
+                    }
+                    if (failure != null) {
+                        status(failure.toLowerCase(java.util.Locale.ROOT).contains("cancel")
+                                ? "Export cancelled" : failure);
+                        onError.accept(failure);
+                    } else {
+                        status("Prepared " + exported.rowCount() + " row(s) for clipboard");
+                        if (onSuccess != null) {
+                            onSuccess.accept(exported);
+                        }
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(messageOf(e));
+        }
+    }
+
     /** Runs JSON/NDJSON/XLSX import on the long-op executor with progress/cancel. */
     public void importTableAsync(TabularImportConfig config, BooleanSupplier cancelled,
                                  LongConsumer progress, Runnable onSuccess, Consumer<String> onError) {

@@ -144,7 +144,7 @@ public final class CsvWizardDialog {
         private final JButton saveSettingsButton = new JButton("Save settings…");
         private final JButton loadSettingsButton = new JButton("Load settings…");
         private String currentSettingsName;
-        private final ColumnModel columnModel = new ColumnModel();
+        private final ImportColumnTableModel columnModel = new ImportColumnTableModel();
         private final PreviewModel previewModel = new PreviewModel();
         private final JTable previewTable = new JTable(previewModel);
         private final JTable columnsTable = new JTable(columnModel);
@@ -164,6 +164,9 @@ public final class CsvWizardDialog {
             this.dialog = new JDialog(owner, "Import CSV / TSV", JDialog.ModalityType.APPLICATION_MODAL);
             this.dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
             this.thousandsCombo.setSelectedIndex(1); // English default: comma grouping
+            this.columnModel.setHintHandler(hintLabel::setText);
+            this.columnModel.setPreviewCallbacks(previewModel::columnsChanged,
+                    previewModel::fireTableDataChanged);
         }
 
         private static String[] charsetItems() {
@@ -444,7 +447,9 @@ public final class CsvWizardDialog {
             columnsTable.getColumnModel().getColumn(3).setPreferredWidth(75);
             columnsTable.getColumnModel().getColumn(4).setPreferredWidth(60);
             columnsTable.getColumnModel().getColumn(5).setPreferredWidth(190);
-            columnsTable.getColumnModel().getColumn(6).setPreferredWidth(140);
+            if (columnsTable.getColumnCount() > 6) {
+                columnsTable.getColumnModel().getColumn(6).setPreferredWidth(140);
+            }
             columnsTable.getColumnModel().getColumn(1).setCellEditor(new SqlTypeCellEditor(false));
             JScrollPane columnsScroll = new JScrollPane(columnsTable);
             columnsScroll.setBorder(BorderFactory.createTitledBorder(
@@ -1015,203 +1020,6 @@ public final class CsvWizardDialog {
             appendTableCombo.setEnabled(enabled && appendCheck.isSelected());
             columnsTable.setEnabled(enabled);
             importButton.setEnabled(enabled);
-        }
-
-        private final class ColumnModel extends AbstractTableModel {
-            private static final String[] NAMES = {"Name", "Type", "Nullable", "Primary key", "Identity",
-                    "Format pattern (DATE/TIME/TIMESTAMP)", "Target column (append)"};
-            private final List<CsvColumnConfig> columns = new ArrayList<>();
-            private final List<String> targetNames = new ArrayList<>();
-            private final java.util.Map<Integer, String> invalidTypes = new java.util.LinkedHashMap<>();
-            private boolean appendMode;
-
-            void setColumns(List<CsvColumnConfig> newColumns) {
-                columns.clear();
-                columns.addAll(newColumns);
-                targetNames.clear();
-                for (CsvColumnConfig column : newColumns) {
-                    targetNames.add("");
-                }
-                invalidTypes.clear();
-                autoMapTargets();
-                fireTableDataChanged();
-            }
-
-            void setAppendMode(boolean append) {
-                appendMode = append;
-                fireTableStructureChanged();
-            }
-
-            void setTargetColumns(List<String> targetColumns) {
-                this.availableTargets = targetColumns == null ? List.of() : List.copyOf(targetColumns);
-                if (appendMode && !columns.isEmpty()) {
-                    autoMapTargets();
-                }
-                fireTableDataChanged();
-            }
-
-            private List<String> availableTargets = List.of();
-
-            private void autoMapTargets() {
-                if (!appendMode) {
-                    return;
-                }
-                for (int i = 0; i < columns.size(); i++) {
-                    String sourceName = columns.get(i).name();
-                    String matched = "";
-                    for (String target : availableTargets) {
-                        if (target.equalsIgnoreCase(sourceName)) {
-                            matched = target;
-                            break;
-                        }
-                    }
-                    targetNames.set(i, matched);
-                }
-            }
-
-            List<String> targetColumns() {
-                List<String> result = new ArrayList<>(columns.size());
-                for (int i = 0; i < columns.size(); i++) {
-                    result.add(i < targetNames.size() ? targetNames.get(i) : "");
-                }
-                return result;
-            }
-
-            List<CsvColumnConfig> columns() {
-                return List.copyOf(columns);
-            }
-
-            void setTargetMappings(List<String> mappings) {
-                if (mappings == null || mappings.size() != columns.size()) {
-                    return;
-                }
-                targetNames.clear();
-                for (String mapping : mappings) {
-                    targetNames.add(mapping == null ? "" : mapping);
-                }
-                fireTableDataChanged();
-            }
-
-            List<String> validationErrors() {
-                List<String> errors = new ArrayList<>();
-                for (java.util.Map.Entry<Integer, String> entry : invalidTypes.entrySet()) {
-                    int row = entry.getKey();
-                    String name = row < columns.size() ? columns.get(row).name() : "column " + (row + 1);
-                    errors.add("Column \"" + name + "\": invalid type \"" + entry.getValue() + "\"");
-                }
-                return errors;
-            }
-
-            @Override
-            public int getRowCount() {
-                return columns.size();
-            }
-
-            @Override
-            public int getColumnCount() {
-                return NAMES.length;
-            }
-
-            @Override
-            public String getColumnName(int column) {
-                return NAMES[column];
-            }
-
-            @Override
-            public Class<?> getColumnClass(int columnIndex) {
-                return switch (columnIndex) {
-                    case 2, 3, 4 -> Boolean.class;
-                    default -> String.class;
-                };
-            }
-
-            @Override
-            public boolean isCellEditable(int rowIndex, int columnIndex) {
-                return switch (columnIndex) {
-                    case 2, 3, 4 -> !appendMode;
-                    case 6 -> appendMode;
-                    default -> true;
-                };
-            }
-
-            @Override
-            public Object getValueAt(int rowIndex, int columnIndex) {
-                CsvColumnConfig column = columns.get(rowIndex);
-                return switch (columnIndex) {
-                    case 0 -> column.name();
-                    case 1 -> invalidTypes.containsKey(rowIndex)
-                            ? invalidTypes.get(rowIndex) : column.type().sql();
-                    case 2 -> column.nullable();
-                    case 3 -> column.primaryKey();
-                    case 4 -> column.identity();
-                    case 5 -> column.formatPattern();
-                    default -> {
-                        String target = rowIndex < targetNames.size() ? targetNames.get(rowIndex) : "";
-                        yield target.isBlank() ? "(skip)" : target;
-                    }
-                };
-            }
-
-            @Override
-            public void setValueAt(Object aValue, int rowIndex, int columnIndex) {
-                CsvColumnConfig column = columns.get(rowIndex);
-                String value = aValue == null ? "" : aValue.toString();
-                switch (columnIndex) {
-                    case 0 -> {
-                        columns.set(rowIndex, column.withName(value.trim()));
-                        fireTableRowsUpdated(rowIndex, rowIndex);
-                        previewModel.columnsChanged();
-                    }
-                    case 1 -> {
-                        try {
-                            CsvTypeSpec parsed = CsvTypeSpec.parse(value);
-                            columns.set(rowIndex, column.withType(parsed));
-                            invalidTypes.remove(rowIndex);
-                            hintLabel.setText(" ");
-                            fireTableRowsUpdated(rowIndex, rowIndex);
-                            previewModel.fireTableDataChanged();
-                        } catch (IllegalArgumentException e) {
-                            invalidTypes.put(rowIndex, value);
-                            hintLabel.setText("Invalid type for column \"" + column.name()
-                                    + "\": " + e.getMessage());
-                            fireTableRowsUpdated(rowIndex, rowIndex);
-                        }
-                    }
-                    case 2 -> {
-                        columns.set(rowIndex, column.withNullable(Boolean.TRUE.equals(aValue)));
-                        if (column.primaryKey() || column.identity()) {
-                            hintLabel.setText("Primary key and identity columns are always NOT NULL");
-                        }
-                        fireTableRowsUpdated(rowIndex, rowIndex);
-                    }
-                    case 3 -> {
-                        columns.set(rowIndex, column.withPrimaryKey(Boolean.TRUE.equals(aValue)));
-                        fireTableRowsUpdated(rowIndex, rowIndex);
-                    }
-                    case 4 -> {
-                        boolean identity = Boolean.TRUE.equals(aValue);
-                        if (identity && !CsvColumnConfig.supportsIdentity(column.type())) {
-                            hintLabel.setText("Identity requires SMALLINT, INTEGER or BIGINT");
-                        } else {
-                            columns.set(rowIndex, column.withIdentity(identity));
-                        }
-                        fireTableRowsUpdated(rowIndex, rowIndex);
-                    }
-                    case 5 -> {
-                        columns.set(rowIndex, column.withFormatPattern(value));
-                        fireTableRowsUpdated(rowIndex, rowIndex);
-                        previewModel.fireTableDataChanged();
-                    }
-                    default -> {
-                        while (targetNames.size() < columns.size()) {
-                            targetNames.add("");
-                        }
-                        String mapped = "(skip)".equals(value.trim()) ? "" : value.trim();
-                        targetNames.set(rowIndex, mapped);
-                        fireTableRowsUpdated(rowIndex, rowIndex);
-                    }
-                }
-            }
         }
 
         private final class PreviewModel extends AbstractTableModel {

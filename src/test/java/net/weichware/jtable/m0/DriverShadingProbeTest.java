@@ -44,8 +44,8 @@ class DriverShadingProbeTest {
         assertThat(names).contains(
                 "org.h2.Driver",
                 "org.postgresql.Driver",
-                "org.sqlite.JDBC",
-                "org.mariadb.jdbc.Driver");
+                "org.sqlite.JDBC")
+                .doesNotContain("org.mariadb.jdbc.Driver");
     }
 
     @Test
@@ -115,7 +115,7 @@ class DriverShadingProbeTest {
                         .map(String::trim).filter(s -> !s.isEmpty()).toList();
             }
             assertThat(drivers).containsExactlyInAnyOrder(
-                    "org.h2.Driver", "org.postgresql.Driver", "org.sqlite.JDBC", "org.mariadb.jdbc.Driver");
+                    "org.h2.Driver", "org.postgresql.Driver", "org.sqlite.JDBC");
 
             List<String> entries = zip.stream().map(ZipEntry::getName).toList();
             assertThat(entries).noneMatch(n -> n.startsWith("META-INF/") && (n.endsWith(".SF")
@@ -138,7 +138,7 @@ class DriverShadingProbeTest {
                 .contains("driver.h2=org.h2.Driver")
                 .contains("driver.pg=org.postgresql.Driver")
                 .contains("driver.sqlite=org.sqlite.JDBC")
-                .contains("driver.mariadb=org.mariadb.jdbc.Driver")
+                .doesNotContain("driver.mariadb=")
                 .contains("h2.result=42")
                 .contains("sqlite.version=");
         M0Reports.write("shaded-jar-probe.txt", result.output());

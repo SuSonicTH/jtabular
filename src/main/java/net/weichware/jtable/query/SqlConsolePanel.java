@@ -57,11 +57,14 @@ public final class SqlConsolePanel extends JPanel {
     private final JButton cancelButton = new JButton("Cancel");
     private final JButton clearButton = new JButton("Clear");
     private final JButton clearHistoryButton = new JButton("Clear History");
+    private final JButton closeButton = new JButton("×");
     private final JComboBox<HistoryItem> historyCombo = new JComboBox<>();
     private final JLabel statusLabel = new JLabel("Ready");
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private boolean historyLoaded;
+    private Runnable closeAction = () -> {
+    };
 
     public SqlConsolePanel(AppContext context, Executor executor) {
         super(new BorderLayout());
@@ -80,7 +83,6 @@ public final class SqlConsolePanel extends JPanel {
         refreshEditorTheme();
 
         JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
-        toolbar.add(new JLabel("SQL Console"));
         toolbar.add(runButton);
         toolbar.add(runSelectionButton);
         toolbar.add(cancelButton);
@@ -93,8 +95,23 @@ public final class SqlConsolePanel extends JPanel {
         toolbar.add(historyCombo);
         toolbar.add(clearHistoryButton);
 
+        JLabel titleLabel = new JLabel("SQL Console");
+        titleLabel.setFont(titleLabel.getFont().deriveFont(Font.BOLD));
+        closeButton.setToolTipText("Hide SQL Console");
+        closeButton.setFocusable(false);
+        closeButton.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 4));
+        closeButton.setContentAreaFilled(false);
+        closeButton.setOpaque(false);
+        closeButton.setMargin(new java.awt.Insets(0, 0, 0, 0));
+        closeButton.addActionListener(e -> closeAction.run());
+        JPanel header = new JPanel(new BorderLayout());
+        header.setBorder(BorderFactory.createEmptyBorder(2, 6, 0, 4));
+        header.add(titleLabel, BorderLayout.CENTER);
+        header.add(closeButton, BorderLayout.EAST);
+
         JPanel north = new JPanel(new BorderLayout());
-        north.add(toolbar, BorderLayout.NORTH);
+        north.add(header, BorderLayout.NORTH);
+        north.add(toolbar, BorderLayout.CENTER);
         north.add(statusLabel, BorderLayout.SOUTH);
         statusLabel.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
 
@@ -129,6 +146,12 @@ public final class SqlConsolePanel extends JPanel {
 
         installShortcuts();
         updateButtons();
+    }
+
+    /** Callback invoked when the panel's close button is clicked. */
+    public void setCloseAction(Runnable closeAction) {
+        this.closeAction = closeAction == null ? () -> {
+        } : closeAction;
     }
 
     /**

@@ -3,8 +3,8 @@ package net.weichware.jtable.ui;
 import net.weichware.jtable.app.AppContext;
 import net.weichware.jtable.io.CsvAnalyzer;
 import net.weichware.jtable.io.CsvColumnConfig;
-import net.weichware.jtable.io.CsvImportCancelledException;
 import net.weichware.jtable.io.CsvField;
+import net.weichware.jtable.io.CsvImportCancelledException;
 import net.weichware.jtable.io.CsvTableNames;
 import net.weichware.jtable.io.CsvTypeSpec;
 import net.weichware.jtable.io.CsvValueConverter;
@@ -12,15 +12,16 @@ import net.weichware.jtable.io.ImportFormat;
 import net.weichware.jtable.io.TabularAnalysis;
 import net.weichware.jtable.io.TabularImportConfig;
 import net.weichware.jtable.io.TabularImportService;
+import net.weichware.jtable.io.XlsxImportSettingsStore;
 import net.weichware.jtable.io.XlsxTableReader;
 
 import javax.swing.BorderFactory;
-import javax.swing.DefaultCellEditor;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
@@ -37,20 +38,19 @@ import java.awt.FlowLayout;
 import java.awt.Window;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Shared wizard for JSON array / NDJSON / XLSX import: preview, inferred/editable columns,
- * XLSX sheet picker, header toggle, target name, progress/cancel and batching import.
+ * Shared wizard for JSON array / NDJSON / XLSX import: preview, inferred/editable columns
+ * with CSV-parity constraints, XLSX sheet picker, header toggle, target name, settings
+ * presets/history for XLSX, progress/cancel and batching import.
  */
 public final class StructuredImportWizardDialog {
-
-    private static final String[] COMMON_TYPES = {"VARCHAR", "CHAR(255)", "INTEGER", "BIGINT", "SMALLINT",
-            "BOOLEAN", "DECIMAL(10,2)", "DOUBLE PRECISION", "DATE", "TIME", "TIMESTAMP", "CLOB", "BLOB"};
 
     private StructuredImportWizardDialog() {
     }
@@ -79,17 +79,22 @@ public final class StructuredImportWizardDialog {
         private final JProgressBar progressBar = new JProgressBar();
         private final JButton importButton = new JButton("Import");
         private final JButton cancelButton = new JButton("Cancel");
-        private final ColumnModel columnModel = new ColumnModel();
+        private final JButton saveSettingsButton = new JButton("Save settings…");
+        private final JButton loadSettingsButton = new JButton("Load settings…");
+        private final ImportColumnTableModel columnModel = new ImportColumnTableModel();
         private final PreviewModel previewModel = new PreviewModel();
         private final JTable previewTable = new JTable(previewModel);
         private final JTable columnsTable = new JTable(columnModel);
         private final AtomicBoolean cancelRequested = new AtomicBoolean();
+        private final Set<String> autoSuggestedSheets = new HashSet<>();
         private boolean updating;
         private boolean importing;
         private boolean analyzing;
         private long analysisRequestId;
-        private java.util.concurrent.atomic.AtomicBoolean analysisCancelled = new java.util.concurrent.atomic.AtomicBoolean();
-        private java.util.concurrent.atomic.AtomicBoolean analysisCancelledRef;
+        private final AtomicBoolean analysisCancelled = new AtomicBoolean();
+        private AtomicBoolean analysisCancelledRef;
+        private String currentSettingsName = "";
+        private String lastAutoTarget = "";
 
         Wizard(Component parent, AppContext context, Path file, ImportFormat requestedFormat) {
             this.parent = parent;
@@ -100,6 +105,9 @@ public final class StructuredImportWizardDialog {
             this.dialog = new JDialog(owner, "Import " + requestedFormat.displayName(),
                     JDialog.ModalityType.APPLICATION_MODAL);
             this.dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+            this.columnModel.setHintHandler(hintLabel::setText);
+            this.columnModel.setPreviewCallbacks(previewModel::columnsChanged,
+                    previewModel::fireTableDataChanged);
         }
 
         void show() {
@@ -113,7 +121,7 @@ public final class StructuredImportWizardDialog {
             bar.setStringPainted(true);
             bar.setString("Analyzing file…");
             JButton cancel = new JButton("Cancel");
-            java.util.concurrent.atomic.AtomicBoolean loadCancelled = new java.util.concurrent.atomic.AtomicBoolean();
+            AtomicBoolean loadCancelled = new AtomicBoolean();
             cancel.addActionListener(e -> {
                 loadCancelled.set(true);
                 cancel.setEnabled(false);
@@ -169,13 +177,21 @@ public final class StructuredImportWizardDialog {
                         return;
                     }
                     analysis = result;
-                    for (String sheet : sheetNames) {
-                        sheetCombo.addItem(sheet);
+                    updating = true;
+                    try {
+                        for (String sheet : sheetNames) {
+                            sheetCombo.addItem(sheet);
+                        }
+                    } finally {
+                        updating = false;
                     }
                     buildUi();
                     loadAnalysis();
                     dialog.setSize(980, 680);
                     dialog.setLocationRelativeTo(parent);
+                    if (requestedFormat == ImportFormat.XLSX) {
+                        SwingUtilities.invokeLater(this::maybeSuggestSavedSettings);
+                    }
                     dialog.setVisible(true);
                 });
             }, "jt-import-analyze");
@@ -210,12 +226,12 @@ public final class StructuredImportWizardDialog {
                 options.add(headerCheck, gc);
                 sheetCombo.addActionListener(e -> {
                     if (!updating) {
-                        reanalyze(null);
+                        reanalyze(null, null, true);
                     }
                 });
                 headerCheck.addActionListener(e -> {
                     if (!updating) {
-                        reanalyze(headerCheck.isSelected());
+                        reanalyze(headerCheck.isSelected(), null, false);
                     }
                 });
             } else {
@@ -238,13 +254,17 @@ public final class StructuredImportWizardDialog {
 
             columnsTable.setRowHeight(24);
             columnsTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-            columnsTable.getColumnModel().getColumn(0).setPreferredWidth(180);
-            columnsTable.getColumnModel().getColumn(1).setPreferredWidth(180);
-            columnsTable.getColumnModel().getColumn(2).setPreferredWidth(200);
+            columnsTable.getColumnModel().getColumn(0).setPreferredWidth(160);
+            columnsTable.getColumnModel().getColumn(1).setPreferredWidth(160);
+            columnsTable.getColumnModel().getColumn(2).setPreferredWidth(60);
+            columnsTable.getColumnModel().getColumn(3).setPreferredWidth(75);
+            columnsTable.getColumnModel().getColumn(4).setPreferredWidth(60);
+            columnsTable.getColumnModel().getColumn(5).setPreferredWidth(190);
+            columnsTable.getColumnModel().getColumn(1).setCellEditor(new SqlTypeCellEditor(false));
             JScrollPane columnsScroll = new JScrollPane(columnsTable);
             columnsScroll.setBorder(BorderFactory.createTitledBorder(
-                    "Column names / types / optional date-time pattern"));
-            columnsScroll.setPreferredSize(new Dimension(900, 150));
+                    "Column names / types / constraints / optional date-time pattern"));
+            columnsScroll.setPreferredSize(new Dimension(900, 170));
 
             JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, previewScroll, columnsScroll);
             split.setResizeWeight(0.72);
@@ -258,6 +278,10 @@ public final class StructuredImportWizardDialog {
             south.setBorder(BorderFactory.createEmptyBorder(6, 8, 8, 8));
             south.add(progressBar, BorderLayout.CENTER);
             JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+            saveSettingsButton.setVisible(requestedFormat == ImportFormat.XLSX);
+            loadSettingsButton.setVisible(requestedFormat == ImportFormat.XLSX);
+            buttons.add(saveSettingsButton);
+            buttons.add(loadSettingsButton);
             buttons.add(importButton);
             buttons.add(cancelButton);
             south.add(buttons, BorderLayout.EAST);
@@ -266,6 +290,8 @@ public final class StructuredImportWizardDialog {
             dialog.add(center, BorderLayout.CENTER);
             dialog.add(south, BorderLayout.SOUTH);
             columnsTable.getModel().addTableModelListener(e -> previewModel.columnsChanged());
+            saveSettingsButton.addActionListener(e -> saveSettings());
+            loadSettingsButton.addActionListener(e -> loadNamedSettings());
             importButton.addActionListener(e -> startImport());
             cancelButton.addActionListener(e -> {
                 if (importing) {
@@ -292,19 +318,51 @@ public final class StructuredImportWizardDialog {
                 }
             });
             if (targetField.getText().isBlank()) {
-                targetField.setText(CsvTableNames.sanitizeFileName(file));
+                lastAutoTarget = suggestedTargetName();
+                targetField.setText(lastAutoTarget);
             }
         }
 
-        private void reanalyze(Boolean headerOverride) {
+        private String selectedSheetName() {
+            if (requestedFormat != ImportFormat.XLSX) {
+                return "";
+            }
+            Object selected = sheetCombo.getSelectedItem();
+            return selected == null ? "" : selected.toString();
+        }
+
+        private String suggestedTargetName() {
+            String base = CsvTableNames.sanitizeFileName(file);
+            if (requestedFormat != ImportFormat.XLSX) {
+                return base;
+            }
+            String sheet = selectedSheetName();
+            return sheet.isBlank() ? base : CsvTableNames.sanitize(base + "_" + sheet);
+        }
+
+        private void updateAutoTargetForCurrentSheet() {
+            if (requestedFormat != ImportFormat.XLSX) {
+                return;
+            }
+            String current = targetField.getText().trim();
+            if (current.isEmpty() || current.equals(lastAutoTarget)) {
+                lastAutoTarget = suggestedTargetName();
+                targetField.setText(lastAutoTarget);
+            }
+        }
+
+        private void reanalyze(Boolean headerOverride, Runnable afterLoad, boolean suggestAfterLoad) {
             if (requestedFormat != ImportFormat.XLSX) {
                 loadAnalysis();
+                if (afterLoad != null) {
+                    afterLoad.run();
+                }
                 return;
             }
             final int sheetIndex = Math.max(0, sheetCombo.getSelectedIndex());
             final long requestId = ++analysisRequestId;
             analysisCancelled.set(true);
-            java.util.concurrent.atomic.AtomicBoolean cancelThis = new java.util.concurrent.atomic.AtomicBoolean();
+            AtomicBoolean cancelThis = new AtomicBoolean();
             analysisCancelledRef = cancelThis;
             setAnalysisBusy(true);
             Thread worker = new Thread(() -> {
@@ -335,6 +393,12 @@ public final class StructuredImportWizardDialog {
                     if (result != null) {
                         analysis = result;
                         loadAnalysis();
+                        if (afterLoad != null) {
+                            afterLoad.run();
+                        }
+                        if (suggestAfterLoad) {
+                            SwingUtilities.invokeLater(this::maybeSuggestSavedSettings);
+                        }
                     }
                 });
             }, "jt-import-reanalyze");
@@ -348,6 +412,8 @@ public final class StructuredImportWizardDialog {
             sheetCombo.setEnabled(!busy && !importing);
             headerCheck.setEnabled(!busy && !importing && requestedFormat == ImportFormat.XLSX);
             columnsTable.setEnabled(!busy && !importing);
+            saveSettingsButton.setEnabled(!busy && !importing && requestedFormat == ImportFormat.XLSX);
+            loadSettingsButton.setEnabled(!busy && !importing && requestedFormat == ImportFormat.XLSX);
             importButton.setEnabled(!busy && !importing);
             if (busy) {
                 hintLabel.setText("Analyzing file…");
@@ -364,6 +430,7 @@ public final class StructuredImportWizardDialog {
                     headerCheck.setSelected(false);
                     headerCheck.setEnabled(false);
                 }
+                updateAutoTargetForCurrentSheet();
             } finally {
                 updating = false;
             }
@@ -379,16 +446,175 @@ public final class StructuredImportWizardDialog {
             if (columnsTable.getColumnCount() < 2) {
                 return;
             }
-            Set<String> typeItems = new LinkedHashSet<>();
-            for (String type : COMMON_TYPES) {
-                typeItems.add(type);
+            columnsTable.getColumnModel().getColumn(1).setCellEditor(new SqlTypeCellEditor(false));
+        }
+
+        private XlsxImportSettingsStore.XlsxImportSettings currentSettings() {
+            return new XlsxImportSettingsStore.XlsxImportSettings(headerCheck.isSelected(),
+                    columnModel.columns(), targetField.getText().trim());
+        }
+
+        private void maybeSuggestSavedSettings() {
+            if (requestedFormat != ImportFormat.XLSX || !dialog.isDisplayable() || analyzing) {
+                return;
             }
-            for (CsvColumnConfig column : columnModel.columns()) {
-                typeItems.add(column.type().sql());
+            String sheet = selectedSheetName();
+            if (sheet.isBlank() || !autoSuggestedSheets.add(sheet)) {
+                return;
             }
-            JComboBox<String> combo = new JComboBox<>(typeItems.toArray(new String[0]));
-            combo.setEditable(true);
-            columnsTable.getColumnModel().getColumn(1).setCellEditor(new DefaultCellEditor(combo));
+            List<XlsxImportSettingsStore.HistoryEntry> history =
+                    XlsxImportSettingsStore.history(context.settingsStore(), file, sheet);
+            if (history.isEmpty()) {
+                return;
+            }
+            XlsxImportSettingsStore.HistoryEntry chosen = chooseHistorySettings(history);
+            if (chosen != null) {
+                applyLoadedSettings(chosen.settings(), chosen.name());
+            }
+        }
+
+        private XlsxImportSettingsStore.HistoryEntry chooseHistorySettings(
+                List<XlsxImportSettingsStore.HistoryEntry> history) {
+            DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                    .withZone(java.time.ZoneId.systemDefault());
+            String[] labels = new String[history.size()];
+            for (int i = 0; i < history.size(); i++) {
+                XlsxImportSettingsStore.HistoryEntry entry = history.get(i);
+                String when = entry.appliedAt().equals(java.time.Instant.EPOCH)
+                        ? "Previously applied" : formatter.format(entry.appliedAt());
+                String name = entry.name().isBlank() ? "" : " — " + entry.name();
+                labels[i] = when + name + " (" + entry.settings().columns().size() + " columns)";
+            }
+            JList<String> list = new JList<>(labels);
+            list.setSelectedIndex(0);
+            list.setVisibleRowCount(Math.min(8, labels.length));
+            JPanel panel = new JPanel(new BorderLayout(0, 6));
+            panel.add(new JLabel("Settings previously applied to \"" + selectedSheetName()
+                    + "\" in " + file.getFileName() + ":"), BorderLayout.NORTH);
+            panel.add(new JScrollPane(list), BorderLayout.CENTER);
+            int choice = JOptionPane.showOptionDialog(dialog, panel, "Apply previous import settings?",
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
+                    new Object[]{"Apply", "Skip"}, "Apply");
+            if (choice != 0 || list.getSelectedIndex() < 0) {
+                return null;
+            }
+            return new XlsxImportSettingsStore.HistoryEntry(history.get(list.getSelectedIndex()).appliedAt(),
+                    history.get(list.getSelectedIndex()).name(),
+                    history.get(list.getSelectedIndex()).settings());
+        }
+
+        private boolean applyLoadedSettings(XlsxImportSettingsStore.XlsxImportSettings settings, String name) {
+            if (settings.columns().size() != analysis.columns().size()) {
+                JOptionPane.showMessageDialog(dialog,
+                        "Saved settings have " + settings.columns().size() + " column(s) but this sheet has "
+                                + analysis.columns().size() + "; settings were not applied.",
+                        "Import settings", JOptionPane.WARNING_MESSAGE);
+                return false;
+            }
+            Runnable apply = () -> {
+                if (settings.columns().size() != analysis.columns().size()) {
+                    return;
+                }
+                columnModel.setColumns(settings.columns());
+                previewModel.setData(analysis.previewRows(), columnModel.columns());
+                previewTable.getTableHeader().revalidate();
+                rebuildColumnEditors();
+                String target = settings.targetTableName().trim();
+                if (!target.isEmpty()) {
+                    targetField.setText(target);
+                    lastAutoTarget = target;
+                }
+                currentSettingsName = name == null ? "" : name;
+                hintLabel.setText("Applied import settings"
+                        + (currentSettingsName.isBlank() ? "" : " \"" + currentSettingsName + "\""));
+            };
+            updating = true;
+            try {
+                headerCheck.setSelected(settings.hasHeader());
+            } finally {
+                updating = false;
+            }
+            if (analysis.hasHeader() != settings.hasHeader()) {
+                reanalyze(settings.hasHeader(), apply, false);
+            } else {
+                apply.run();
+            }
+            return true;
+        }
+
+        private void saveSettings() {
+            if (columnsTable.isEditing()) {
+                columnsTable.getCellEditor().stopCellEditing();
+            }
+            TabularImportConfig config;
+            try {
+                List<String> errors = columnModel.validationErrors();
+                if (!errors.isEmpty()) {
+                    throw new IllegalArgumentException(String.join("\n", errors));
+                }
+                config = new TabularImportConfig(file, analysis.format(), Math.max(0, sheetCombo.getSelectedIndex()),
+                        headerCheck.isSelected(), columnModel.columns(), targetField.getText().trim());
+                TabularImportService.validateConfig(null, config);
+            } catch (RuntimeException e) {
+                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Cannot save import settings",
+                        JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            Object input = JOptionPane.showInputDialog(dialog, "Settings name:", "Save import settings",
+                    JOptionPane.QUESTION_MESSAGE, null, null, currentSettingsName);
+            if (input == null) {
+                return;
+            }
+            String name = input.toString().trim();
+            if (name.isEmpty()) {
+                JOptionPane.showMessageDialog(dialog, "Enter a name for the settings.",
+                        "Save import settings", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            if (XlsxImportSettingsStore.findPreset(context.settingsStore(), name).isPresent()) {
+                int overwrite = JOptionPane.showConfirmDialog(dialog,
+                        "Settings named \"" + name + "\" already exist. Replace them?",
+                        "Save import settings", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+                if (overwrite != JOptionPane.YES_OPTION) {
+                    return;
+                }
+            }
+            try {
+                XlsxImportSettingsStore.savePreset(context.settingsStore(), name,
+                        new XlsxImportSettingsStore.XlsxImportSettings(config.hasHeader(), config.columns(),
+                                config.targetTableName()));
+                currentSettingsName = name;
+                hintLabel.setText("Saved import settings \"" + name + "\"");
+            } catch (RuntimeException e) {
+                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Could not save import settings",
+                        JOptionPane.WARNING_MESSAGE);
+            }
+        }
+
+        private void loadNamedSettings() {
+            List<XlsxImportSettingsStore.SavedPreset> presets =
+                    XlsxImportSettingsStore.listPresets(context.settingsStore());
+            if (presets.isEmpty()) {
+                JOptionPane.showMessageDialog(dialog, "No named XLSX import settings have been saved yet.",
+                        "Load import settings", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            String[] labels = presets.stream().map(XlsxImportSettingsStore.SavedPreset::name)
+                    .toArray(String[]::new);
+            JList<String> list = new JList<>(labels);
+            list.setSelectedIndex(0);
+            list.setVisibleRowCount(Math.min(10, labels.length));
+            JPanel panel = new JPanel(new BorderLayout(0, 6));
+            panel.add(new JLabel("Choose saved XLSX import settings to apply to this sheet:"), BorderLayout.NORTH);
+            panel.add(new JScrollPane(list), BorderLayout.CENTER);
+            int choice = JOptionPane.showOptionDialog(dialog, panel, "Load import settings",
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
+                    new Object[]{"Apply", "Cancel"}, "Apply");
+            if (choice != 0 || list.getSelectedIndex() < 0) {
+                return;
+            }
+            XlsxImportSettingsStore.SavedPreset chosen = presets.get(list.getSelectedIndex());
+            applyLoadedSettings(chosen.settings(), chosen.name());
         }
 
         private void startImport() {
@@ -409,6 +635,11 @@ public final class StructuredImportWizardDialog {
                         requestedFormat == ImportFormat.XLSX && analysis.hasHeader(),
                         columnModel.columns(), targetField.getText().trim());
                 TabularImportService.validateConfig(context.workspace(), config);
+                if (requestedFormat == ImportFormat.XLSX) {
+                    XlsxImportSettingsStore.recordApplied(context.settingsStore(), file, selectedSheetName(),
+                            currentSettingsName, new XlsxImportSettingsStore.XlsxImportSettings(
+                                    config.hasHeader(), config.columns(), config.targetTableName()));
+                }
             } catch (RuntimeException e) {
                 JOptionPane.showMessageDialog(dialog, e.getMessage(), "Invalid import configuration",
                         JOptionPane.WARNING_MESSAGE);
@@ -448,96 +679,9 @@ public final class StructuredImportWizardDialog {
             headerCheck.setEnabled(enabled && requestedFormat == ImportFormat.XLSX);
             targetField.setEnabled(enabled);
             columnsTable.setEnabled(enabled);
+            saveSettingsButton.setEnabled(enabled && requestedFormat == ImportFormat.XLSX);
+            loadSettingsButton.setEnabled(enabled && requestedFormat == ImportFormat.XLSX);
             importButton.setEnabled(enabled);
-        }
-
-        private final class ColumnModel extends AbstractTableModel {
-            private static final String[] NAMES = {"Name", "Type", "Format pattern (DATE/TIME/TIMESTAMP)"};
-            private final List<CsvColumnConfig> columns = new ArrayList<>();
-            private final java.util.Map<Integer, String> invalidTypes = new java.util.LinkedHashMap<>();
-
-            void setColumns(List<CsvColumnConfig> newColumns) {
-                columns.clear();
-                columns.addAll(newColumns);
-                invalidTypes.clear();
-                fireTableDataChanged();
-            }
-
-            List<CsvColumnConfig> columns() {
-                return List.copyOf(columns);
-            }
-
-            List<String> validationErrors() {
-                List<String> errors = new ArrayList<>();
-                for (java.util.Map.Entry<Integer, String> entry : invalidTypes.entrySet()) {
-                    int row = entry.getKey();
-                    String name = row < columns.size() ? columns.get(row).name() : "column " + (row + 1);
-                    errors.add("Column \"" + name + "\": invalid type \"" + entry.getValue() + "\"");
-                }
-                return errors;
-            }
-
-            @Override
-            public int getRowCount() {
-                return columns.size();
-            }
-
-            @Override
-            public int getColumnCount() {
-                return NAMES.length;
-            }
-
-            @Override
-            public String getColumnName(int column) {
-                return NAMES[column];
-            }
-
-            @Override
-            public boolean isCellEditable(int rowIndex, int columnIndex) {
-                return true;
-            }
-
-            @Override
-            public Object getValueAt(int rowIndex, int columnIndex) {
-                CsvColumnConfig column = columns.get(rowIndex);
-                return switch (columnIndex) {
-                    case 0 -> column.name();
-                    case 1 -> invalidTypes.containsKey(rowIndex) ? invalidTypes.get(rowIndex) : column.type().sql();
-                    default -> column.formatPattern();
-                };
-            }
-
-            @Override
-            public void setValueAt(Object aValue, int rowIndex, int columnIndex) {
-                CsvColumnConfig column = columns.get(rowIndex);
-                String value = aValue == null ? "" : aValue.toString();
-                switch (columnIndex) {
-                    case 0 -> {
-                        columns.set(rowIndex, column.withName(value.trim()));
-                        fireTableRowsUpdated(rowIndex, rowIndex);
-                        previewModel.columnsChanged();
-                    }
-                    case 1 -> {
-                        try {
-                            CsvTypeSpec parsed = CsvTypeSpec.parse(value);
-                            columns.set(rowIndex, column.withType(parsed));
-                            invalidTypes.remove(rowIndex);
-                            hintLabel.setText(" ");
-                            fireTableRowsUpdated(rowIndex, rowIndex);
-                            previewModel.fireTableDataChanged();
-                        } catch (IllegalArgumentException e) {
-                            invalidTypes.put(rowIndex, value);
-                            hintLabel.setText("Invalid type for column \"" + column.name() + "\": " + e.getMessage());
-                            fireTableRowsUpdated(rowIndex, rowIndex);
-                        }
-                    }
-                    default -> {
-                        columns.set(rowIndex, column.withFormatPattern(value));
-                        fireTableRowsUpdated(rowIndex, rowIndex);
-                        previewModel.fireTableDataChanged();
-                    }
-                }
-            }
         }
 
         private final class PreviewModel extends AbstractTableModel {

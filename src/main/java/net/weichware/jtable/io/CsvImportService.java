@@ -69,13 +69,31 @@ public final class CsvImportService {
         } catch (IllegalArgumentException e) {
             throw new CsvImportException(e.getMessage());
         }
-        if (cfg.columns().isEmpty()) {
+        validateColumns(cfg.columns(), !cfg.append());
+        if (workspace != null) {
+            try {
+                workspace.withConnection(connection -> {
+                    validateTarget(connection, cfg);
+                    return null;
+                });
+            } catch (StorageException e) {
+                if (e.getCause() instanceof CsvImportException cie) {
+                    throw cie;
+                }
+                throw new CsvImportException("Could not check target table: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    /** Shared column validation for CSV and structured tabular imports. */
+    static void validateColumns(List<CsvColumnConfig> columns, boolean enforceIdentity) {
+        if (columns == null || columns.isEmpty()) {
             throw new CsvImportException("At least one column is required");
         }
         Set<String> names = new HashSet<>();
         int identityCount = 0;
-        for (int i = 0; i < cfg.columns().size(); i++) {
-            CsvColumnConfig column = cfg.columns().get(i);
+        for (int i = 0; i < columns.size(); i++) {
+            CsvColumnConfig column = columns.get(i);
             String label = "Column " + (i + 1);
             if (column.name().isBlank()) {
                 throw new CsvImportException(label + ": column name is required");
@@ -91,7 +109,7 @@ public final class CsvImportService {
             } catch (IllegalArgumentException e) {
                 throw new CsvImportException(label + " (\"" + column.name() + "\"): " + e.getMessage());
             }
-            if (!cfg.append() && column.identity()) {
+            if (enforceIdentity && column.identity()) {
                 identityCount++;
                 if (!CsvColumnConfig.supportsIdentity(column.type())) {
                     throw new CsvImportException(label + " (\"" + column.name()
@@ -99,21 +117,8 @@ public final class CsvImportService {
                 }
             }
         }
-        if (!cfg.append() && identityCount > 1) {
+        if (enforceIdentity && identityCount > 1) {
             throw new CsvImportException("At most one identity column is allowed");
-        }
-        if (workspace != null) {
-            try {
-                workspace.withConnection(connection -> {
-                    validateTarget(connection, cfg);
-                    return null;
-                });
-            } catch (StorageException e) {
-                if (e.getCause() instanceof CsvImportException cie) {
-                    throw cie;
-                }
-                throw new CsvImportException("Could not check target table: " + e.getMessage(), e);
-            }
         }
     }
 
