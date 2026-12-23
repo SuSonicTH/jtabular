@@ -23,9 +23,9 @@ import java.awt.geom.Path2D;
 public final class HeaderRenderer extends JComponent implements TableCellRenderer {
 
     public static final int FILTER_ZONE_WIDTH = 22;
-    private static final int PADDING = 6;
-    private static final int ARROW_AREA = 20;
-    private static final int PRIORITY_AREA = 12;
+    static final int PADDING = 6;
+    static final int ARROW_AREA = 20;
+    static final int PRIORITY_AREA = 12;
 
     public interface StateProvider {
         SortDirection sortDirection(int modelColumn);

@@ -61,6 +61,10 @@ You can also create tables by importing a file; see [Importing and exporting dat
 You can also drag column borders to resize and drag headers to reorder. Changes are persisted to
 the project metadata after a short delay and mark the project as modified.
 
+Click **Fit Columns** above the grid to size columns from the current content. The fit measures
+formatted headers and samples the first, middle, and last 1,000 rows of the filtered and sorted
+grid so very large tables stay responsive.
+
 ## Change themes and defaults
 
 - Choose **View → Dark Theme** to switch between light and dark themes.

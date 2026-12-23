@@ -149,6 +149,11 @@ public final class UiSizing {
         return Math.round(viewPixels / UIScale.getZoomFactor());
     }
 
+    /** Converts view pixels to logical 100% units, rounding up so content is never truncated. */
+    public static int logicalPixelsCeiling(int viewPixels) {
+        return (int) Math.ceil(viewPixels / UIScale.getZoomFactor());
+    }
+
     public static Dimension dimension(int logicalWidth, int logicalHeight) {
         return new Dimension(px(logicalWidth), px(logicalHeight));
     }

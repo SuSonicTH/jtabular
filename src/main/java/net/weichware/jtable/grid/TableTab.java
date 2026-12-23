@@ -58,6 +58,7 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
@@ -121,6 +122,7 @@ public final class TableTab {
     private final JButton deleteButton = new JButton("Delete Rows");
     private final JButton clearFiltersButton = new JButton("Clear Filters");
     private final JButton clearSortButton = new JButton("Clear Sort");
+    private final JButton fitColumnsButton = new JButton("Fit Columns");
     private final JButton displaySettingsButton = new JButton("Display settings…");
     private final JButton viewsButton = new JButton("Views…");
     private final JButton pivotButton = new JButton("Pivot…");
@@ -157,6 +159,11 @@ public final class TableTab {
     private String pendingColumnViewName;
     private boolean refreshWaitCursorActive;
     private boolean viewLoadWaitCursorActive;
+    private long columnFitSequence;
+    private Future<?> columnFitFuture;
+    private QueryCancel columnFitCancel;
+    private boolean columnFitRunning;
+    private boolean columnFitWaitCursorActive;
 
     private final Timer columnPersistTimer;
     private final Map<String, Map<String, String>> pendingColumnSettings = new LinkedHashMap<>();
@@ -335,6 +342,7 @@ public final class TableTab {
         left.add(deleteButton);
         left.add(clearFiltersButton);
         left.add(clearSortButton);
+        left.add(fitColumnsButton);
         left.add(displaySettingsButton);
         saveAsViewButton.setVisible(!baseTab);
         saveAsViewButton.setToolTipText("Save the SELECT statement of this result as a named read-only view");
@@ -347,6 +355,9 @@ public final class TableTab {
         deleteButton.addActionListener(e -> deleteSelectedRows());
         clearFiltersButton.addActionListener(e -> clearFilters());
         clearSortButton.addActionListener(e -> clearSort());
+        fitColumnsButton.setToolTipText("Set column widths from current content"
+                + " (samples the first, middle and last " + GridTuning.COLUMN_WIDTH_SAMPLE_ROWS + " rows)");
+        fitColumnsButton.addActionListener(e -> fitColumnWidths());
         displaySettingsButton.setEnabled(false);
         displaySettingsButton.setToolTipText("Edit label, visibility, order, width, alignment, format override and conditional styles");
         displaySettingsButton.addActionListener(e -> {
@@ -557,6 +568,10 @@ public final class TableTab {
 
     public JButton clearSortButton() {
         return clearSortButton;
+    }
+
+    public JButton fitColumnsButton() {
+        return fitColumnsButton;
     }
 
     public JButton displaySettingsButton() {
@@ -864,6 +879,7 @@ public final class TableTab {
         if (disposed || source == null) {
             return;
         }
+        cancelColumnFit();
         stopViewRetryTimer();
         cancelPendingViewLoad();
         closeViewSource();
@@ -901,6 +917,7 @@ public final class TableTab {
         if (disposed || def == null) {
             return;
         }
+        cancelColumnFit();
         stopViewRetryTimer();
         TableMeta oldMeta = meta;
         FilterSet oldFilters = preserveFiltersSorts ? filters : FilterSet.empty();
@@ -1426,6 +1443,7 @@ public final class TableTab {
         if (disposed) {
             return;
         }
+        cancelColumnFit();
         cancelPendingViewLoad();
         closeViewSource();
         endRefreshWaitCursor();
@@ -2237,6 +2255,180 @@ public final class TableTab {
         }
     }
 
+    /**
+     * Samples the current grid content in the background and sizes columns to fit their
+     * formatted cells and headers. Visible widths are applied in place and persisted for
+     * tables and views.
+     */
+    private void fitColumnWidths() {
+        if (disposed || context.isLifecycleBusy() || broken || viewBroken || viewLoading || columnFitRunning) {
+            return;
+        }
+        GridDataController controller = model.controller();
+        if (controller.isClosed() || !controller.isReady() || controller.isLoading()) {
+            return;
+        }
+        TableMeta capturedMeta = meta;
+        ColumnDisplayLayout capturedLayout = layout;
+        DisplayFormats capturedFormats = formats;
+        SortState capturedSorts = sortState;
+        long capturedToken = controller.contentToken();
+        Font cellFont = table.getFont();
+        Font headerFont = table.getTableHeader().getFont();
+        FontMetrics cellMetrics = table.getFontMetrics(cellFont);
+        FontMetrics headerMetrics = table.getTableHeader().getFontMetrics(headerFont);
+        QueryCancel cancel = new QueryCancel();
+        long sequence = ++columnFitSequence;
+        columnFitCancel = cancel;
+        columnFitRunning = true;
+        beginColumnFitWaitCursor();
+        updateToolbar();
+        context.status("Calculating optimal column widths…");
+        try {
+            columnFitFuture = workspace.submitFetch(() -> {
+                try {
+                    Object[][] sample = controller.fetchSampleRows(capturedToken,
+                            GridTuning.COLUMN_WIDTH_SAMPLE_ROWS, cancel);
+                    int[] widths = ColumnWidthOptimizer.optimalLogicalWidths(capturedMeta, capturedLayout,
+                            capturedFormats, capturedSorts, sample, cellMetrics, headerMetrics);
+                    SwingUtilities.invokeLater(() -> finishColumnFit(sequence, controller, capturedToken,
+                            capturedMeta, widths, sample.length));
+                } catch (CancellationException e) {
+                    SwingUtilities.invokeLater(() -> columnFitCancelled(sequence));
+                } catch (Throwable e) {
+                    String message = messageOf(e);
+                    SwingUtilities.invokeLater(() -> failColumnFit(sequence, message));
+                }
+                return null;
+            });
+        } catch (RuntimeException e) {
+            failColumnFit(sequence, messageOf(e));
+        }
+    }
+
+    private void finishColumnFit(long sequence, GridDataController controller, long contentToken,
+                                 TableMeta expectedMeta, int[] widths, int sampledRows) {
+        if (sequence != columnFitSequence) {
+            return;
+        }
+        clearColumnFitState();
+        if (disposed || broken || viewBroken || viewLoading || meta != expectedMeta
+                || model == null || model.controller() != controller
+                || !controller.isCurrentContent(contentToken)) {
+            updateToolbar();
+            return;
+        }
+        List<ColumnDisplay> displays = new ArrayList<>();
+        List<String> changedColumns = new ArrayList<>();
+        for (ColumnDisplay display : layout.displays()) {
+            int modelIndex = meta.columnIndex(display.columnName());
+            int width = modelIndex >= 0 && modelIndex < widths.length ? widths[modelIndex] : display.width();
+            if (width != display.width()) {
+                changedColumns.add(display.columnName());
+            }
+            displays.add(new ColumnDisplay(display.columnName(), display.label(), display.visible(),
+                    display.order(), width, display.alignment(), display.formatOverride()));
+        }
+        if (changedColumns.isEmpty()) {
+            context.status("Column widths already fit the current content");
+            updateToolbar();
+            return;
+        }
+        layout = new ColumnDisplayLayout(meta, displays);
+        table.putClientProperty(CLIENT_PROP_LAYOUT, layout);
+        updatingColumns = true;
+        try {
+            javax.swing.table.TableColumnModel columnModel = table.getColumnModel();
+            for (int i = 0; i < columnModel.getColumnCount(); i++) {
+                TableColumn column = columnModel.getColumn(i);
+                int modelIndex = column.getModelIndex();
+                if (modelIndex < 0 || modelIndex >= meta.columns().size()) {
+                    continue;
+                }
+                int width = viewWidth(layout.display(meta.columns().get(modelIndex).name()).width());
+                column.setMinWidth(viewWidth(ColumnDisplay.MIN_WIDTH));
+                column.setMaxWidth(viewWidth(ColumnDisplay.MAX_WIDTH));
+                column.setWidth(width);
+                column.setPreferredWidth(width);
+            }
+        } finally {
+            updatingColumns = false;
+        }
+        table.getTableHeader().resizeAndRepaint();
+        table.revalidate();
+        table.repaint();
+
+        boolean persisted = true;
+        if (isDisplaySettingsEditable()) {
+            for (String columnName : changedColumns) {
+                queueColumnSetting(columnName, FileSettings.KEY_WIDTH,
+                        Integer.toString(layout.display(columnName).width()));
+            }
+            persisted = flushColumnPersistence();
+        }
+        String message = sampledRows > 0
+                ? "Column widths fitted from " + sampledRows + " sampled row(s)"
+                : "Column widths fitted from headers";
+        context.status(persisted ? message : message + "; layout could not be saved");
+        updateToolbar();
+    }
+
+    private void columnFitCancelled(long sequence) {
+        if (sequence != columnFitSequence) {
+            return;
+        }
+        clearColumnFitState();
+        if (!disposed) {
+            updateToolbar();
+        }
+    }
+
+    private void failColumnFit(long sequence, String message) {
+        if (sequence != columnFitSequence) {
+            return;
+        }
+        clearColumnFitState();
+        if (!disposed) {
+            context.status("Could not calculate column widths: " + message);
+            updateToolbar();
+        }
+    }
+
+    private void cancelColumnFit() {
+        if (!columnFitRunning && columnFitFuture == null && columnFitCancel == null) {
+            return;
+        }
+        columnFitSequence++;
+        if (columnFitCancel != null) {
+            columnFitCancel.cancel();
+        }
+        if (columnFitFuture != null) {
+            columnFitFuture.cancel(false);
+        }
+        clearColumnFitState();
+    }
+
+    private void clearColumnFitState() {
+        columnFitFuture = null;
+        columnFitCancel = null;
+        columnFitRunning = false;
+        endColumnFitWaitCursor();
+    }
+
+    private void beginColumnFitWaitCursor() {
+        if (!columnFitWaitCursorActive && !disposed) {
+            columnFitWaitCursorActive = true;
+            context.pushWaitCursor();
+        }
+    }
+
+    private void endColumnFitWaitCursor() {
+        if (columnFitWaitCursorActive) {
+            columnFitWaitCursorActive = false;
+            context.popWaitCursor();
+        }
+    }
+
     private void onColumnWidthChanged(TableColumn column) {
         if (updatingColumns || disposed || broken || viewBroken || viewLoading || columnPersistTimer == null) {
             return;
@@ -2890,6 +3082,9 @@ public final class TableTab {
                 && model.controller().isReady());
         clearFiltersButton.setEnabled(!blocked && !filters.isEmpty());
         clearSortButton.setEnabled(!blocked && !sortState.isEmpty());
+        fitColumnsButton.setEnabled(!context.isLifecycleBusy() && !columnFitRunning && !blocked
+                && model != null && !model.controller().isClosed()
+                && model.controller().isReady() && !model.controller().isLoading());
         displaySettingsButton.setEnabled(!context.isLifecycleBusy() && isDisplaySettingsEditable());
         displaySettingsButton.setToolTipText(isDisplaySettingsEditable()
                 ? "Edit label, visibility, order, width, alignment, format override and conditional styles"
@@ -2952,6 +3147,7 @@ public final class TableTab {
         if (disposed || broken) {
             return;
         }
+        cancelColumnFit();
         if (!pendingColumnSettings.isEmpty() && !flushColumnPersistence()) {
             // Do not overwrite the unsaved in-memory layout; still update display formats.
             this.formats = newFormats == null ? DisplayFormats.defaults() : newFormats;
@@ -3054,6 +3250,7 @@ public final class TableTab {
         if (disposed || resultSource != null) {
             return;
         }
+        cancelColumnFit();
         if (refreshedViews != null) {
             views = List.copyOf(refreshedViews);
             rebuildViewPicker(currentView == null ? null : currentView.name());
@@ -3182,6 +3379,7 @@ public final class TableTab {
         if (disposed) {
             return;
         }
+        cancelColumnFit();
         stopViewRetryTimer();
         broken = true;
         brokenMessage = message == null ? "" : message;
@@ -3230,6 +3428,7 @@ public final class TableTab {
             return;
         }
         disposed = true;
+        cancelColumnFit();
         context.zoom().removeListener(zoomListener);
         if (columnPersistTimer != null) {
             columnPersistTimer.stop();

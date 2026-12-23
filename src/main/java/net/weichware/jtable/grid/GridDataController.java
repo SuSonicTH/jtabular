@@ -108,6 +108,93 @@ public final class GridDataController implements AutoCloseable {
         return error;
     }
 
+    /** Marker that changes whenever the view data or sort/filter state is refreshed. */
+    long contentToken() {
+        synchronized (lock) {
+            return token;
+        }
+    }
+
+    /** True when the controller is still showing the data identified by {@code expectedToken}. */
+    boolean isCurrentContent(long expectedToken) {
+        synchronized (lock) {
+            return isCurrentContentLocked(expectedToken);
+        }
+    }
+
+    private boolean isCurrentContentLocked(long expectedToken) {
+        return !closed && expectedToken == token
+                && (backend.ignoresWorkspaceGeneration() || workspace.generation() == workspaceGeneration);
+    }
+
+    /**
+     * Fetches the first, middle and last {@code perRange} rows for content-based column sizing.
+     * Must be called on a background thread; uses the current filters/sorts and active
+     * materialization when present without touching the cached chunks.
+     */
+    public Object[][] fetchSampleRows(long expectedToken, int perRange, QueryCancel cancel) {
+        if (perRange <= 0) {
+            return new Object[0][];
+        }
+        QueryCancel effectiveCancel = cancel == null ? new QueryCancel() : cancel;
+        int capturedRowCount;
+        boolean useMaterialized;
+        MaterializationState state;
+        FilterSet capturedFilters;
+        List<SortKey> capturedSorts;
+        QueryCancel refreshCancel;
+        synchronized (lock) {
+            if (!ready || loading || !isCurrentContentLocked(expectedToken)) {
+                throw new CancellationException("Grid data changed");
+            }
+            capturedRowCount = rowCount;
+            useMaterialized = materialized;
+            state = materializationState;
+            capturedFilters = filters;
+            capturedSorts = sorts;
+            refreshCancel = this.refreshCancel;
+        }
+        if (capturedRowCount <= 0) {
+            return new Object[0][];
+        }
+        List<ColumnWidthOptimizer.RowRange> ranges =
+                ColumnWidthOptimizer.sampleRanges(capturedRowCount, perRange);
+        List<Object[]> collected = new ArrayList<>();
+        MaterializationState acquired = null;
+        try {
+            if (useMaterialized) {
+                acquired = acquireMaterialization(state, expectedToken);
+                if (acquired == null) {
+                    throw new CancellationException("Grid data changed");
+                }
+            }
+            for (ColumnWidthOptimizer.RowRange range : ranges) {
+                if (samplingCancelled(effectiveCancel, refreshCancel, expectedToken)) {
+                    throw new CancellationException("Column width sampling cancelled");
+                }
+                Object[][] page = useMaterialized
+                        ? backend.fetchMaterialized(acquired.materialization, range.offset(), range.limit())
+                        : backend.fetchDirect(capturedFilters, capturedSorts, range.offset(), range.limit(),
+                                capturedRowCount, effectiveCancel);
+                if (page != null) {
+                    collected.addAll(List.of(page));
+                }
+            }
+            if (samplingCancelled(effectiveCancel, refreshCancel, expectedToken)) {
+                throw new CancellationException("Column width sampling cancelled");
+            }
+            return collected.toArray(new Object[0][]);
+        } finally {
+            releaseMaterialization(acquired);
+        }
+    }
+
+    private boolean samplingCancelled(QueryCancel cancel, QueryCancel refreshCancel, long expectedToken) {
+        return cancel.isCancelled() || Thread.currentThread().isInterrupted()
+                || (refreshCancel != null && refreshCancel.isCancelled())
+                || !isCurrentContent(expectedToken);
+    }
+
     public FilterSet filters() {
         return filters;
     }

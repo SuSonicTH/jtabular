@@ -24,6 +24,9 @@ public final class GridTuning {
     /** Maximum bound parameters per {@code IN (...)} predicate chunk. */
     public static final int IN_CLAUSE_CHUNK_SIZE = 500;
 
+    /** Rows sampled from each of the first, middle and last ranges when fitting column widths. */
+    public static final int COLUMN_WIDTH_SAMPLE_ROWS = 1_000;
+
     /** Rows per JDBC batch during CSV import. */
     public static final int CSV_IMPORT_BATCH_SIZE = 5_000;
 
