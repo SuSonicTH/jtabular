@@ -1,6 +1,5 @@
 package net.weichware.jtable.grid;
 
-import com.formdev.flatlaf.util.UIScale;
 import net.weichware.jtable.ui.UiSizing;
 
 import javax.swing.JComponent;
@@ -128,7 +127,7 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
             g2.drawString(shown, textLeft, baseline);
 
             if (sortDirection != null) {
-                float s = UIScale.scale(1f);
+                float s = UiSizing.px(1f);
                 int arrowX = filterLeft - UiSizing.px(ARROW_AREA)
                         - (sortPriority > 0 ? UiSizing.px(PRIORITY_AREA) : 0) + UiSizing.px(4);
                 int cx = arrowX + UiSizing.px(6);
@@ -147,8 +146,8 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
                 g2.fillPolygon(triangle);
                 if (sortPriority > 0) {
                     String number = Integer.toString(sortPriority);
-                    Font small = getFont().deriveFont(Math.max(UIScale.scale(9f),
-                            getFont().getSize2D() - UIScale.scale(3f)));
+                    Font small = getFont().deriveFont(Math.max(UiSizing.px(9f),
+                            getFont().getSize2D() - UiSizing.px(3f)));
                     g2.setFont(small);
                     FontMetrics sfm = g2.getFontMetrics(small);
                     int nx = arrowX + UiSizing.px(12);
@@ -166,7 +165,7 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
         int w = right - left;
         int cx = left + w / 2;
         int cy = height / 2;
-        double s = UIScale.scale(1f);
+        double s = UiSizing.px(1f);
         Path2D funnel = new Path2D.Double();
         funnel.moveTo(cx - 6 * s, cy - 6 * s);
         funnel.lineTo(cx + 6 * s, cy - 6 * s);
@@ -179,7 +178,7 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
         if (filled) {
             g2.fill(funnel);
         } else {
-            g2.setStroke(new java.awt.BasicStroke(UIScale.scale(1.4f)));
+            g2.setStroke(new java.awt.BasicStroke(UiSizing.px(1.4f)));
             g2.draw(funnel);
         }
     }

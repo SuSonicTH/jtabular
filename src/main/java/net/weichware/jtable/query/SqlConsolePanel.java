@@ -92,8 +92,8 @@ public final class SqlConsolePanel extends JPanel {
         historyCombo.setPrototypeDisplayValue(new HistoryItem("", "(history)"));
         Dimension historySize = historyCombo.getPreferredSize();
         UiSizing.setPreferredSize(historyCombo,
-                com.formdev.flatlaf.util.UIScale.unscale(historySize.width * 3),
-                com.formdev.flatlaf.util.UIScale.unscale(historySize.height));
+                UiSizing.logicalPixels(historySize.width * 3),
+                UiSizing.logicalPixels(historySize.height));
         historyCombo.setMaximumRowCount(12);
         toolbar.add(historyCombo);
         toolbar.add(clearHistoryButton);

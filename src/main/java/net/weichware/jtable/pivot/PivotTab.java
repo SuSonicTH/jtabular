@@ -97,8 +97,8 @@ public final class PivotTab {
     private final PivotViewState viewState = new PivotViewState();
     private DisplayFormats formats;
     private PivotDataset lastDataset;
-    private PivotResult result;
-    private List<DisplayColumn> displayColumns = List.of();
+    private volatile PivotResult result;
+    private volatile List<DisplayColumn> displayColumns = List.of();
     private ColumnDisplayLayout displayLayout;
     private List<StyleRule> styleRules = List.of();
     private boolean disposed;
@@ -527,16 +527,15 @@ public final class PivotTab {
             showError(messageOf(e));
             return;
         }
-        result = newResult;
         errorLabel.setText(" ");
         noticeLabel.setText(" ");
         if (pivotName != null) {
             PivotDefinition newDefinition = new PivotDefinition(source.table(), pivotName, source.viewName(),
                     querySpec);
             boolean specChanged = !querySpec.equals(persistedSpec);
-            List<String> outputKeys = result.isEmpty() ? knownColumnKeys
-                    : outputColumnKeys(dataset, freshSource, querySpec, queryFormats, result);
-            boolean keysChanged = !result.isEmpty() && !outputKeys.equals(knownColumnKeys);
+            List<String> outputKeys = newResult.isEmpty() ? knownColumnKeys
+                    : outputColumnKeys(dataset, freshSource, querySpec, queryFormats, newResult);
+            boolean keysChanged = !newResult.isEmpty() && !outputKeys.equals(knownColumnKeys);
             if (specChanged || keysChanged) {
                 List<String> newKeys = outputKeys;
                 try {
@@ -544,7 +543,7 @@ public final class PivotTab {
                             knownColumnKeys, newKeys);
                     definition = saved.pivot();
                     persistedSpec = querySpec;
-                    if (!result.isEmpty()) {
+                    if (!newResult.isEmpty()) {
                         knownColumnKeys = new ArrayList<>(newKeys);
                     }
                     if (saved.reconciliation().changed() && !saved.reconciliation().warningMessage().isBlank()) {
@@ -555,14 +554,14 @@ public final class PivotTab {
                     }
                 } catch (PivotService.PivotException e) {
                     showError(e.getMessage());
-                    applyResultToGrid();
+                    applyResultToGrid(newResult);
                     return;
                 }
             } else {
                 definition = newDefinition;
             }
         }
-        applyResultToGrid();
+        applyResultToGrid(newResult);
         if (context != null) {
             context.status("Pivot refreshed: " + result.rows().size() + " row(s), "
                     + result.columns().size() + " column(s)");
@@ -580,19 +579,23 @@ public final class PivotTab {
     }
 
     private void applyEmptyState() {
-        result = PivotResult.empty(source.meta(), spec);
         displayColumns = List.of();
+        result = PivotResult.empty(source.meta(), spec);
         buildTableColumns();
         updateStatus();
         updateToolbarState();
     }
 
     private void applyResultToGrid() {
+        applyResultToGrid(result);
+    }
+
+    private void applyResultToGrid(PivotResult newResult) {
         displayLayout = null;
         styleRules = List.of();
-        if (pivotName != null && result != null && !result.isEmpty()) {
+        if (pivotName != null && newResult != null && !newResult.isEmpty()) {
             try {
-                TableMeta displayMeta = displayMeta();
+                TableMeta displayMeta = displayMeta(newResult);
                 displayLayout = workspace.loadPivotColumnLayout(source.table(), pivotName, displayMeta);
                 styleRules = workspace.effectiveStyleRules(StyleRuleValidator.SCOPE_PIVOT,
                         FileSettingsOwner.owner(source.table(), pivotName));
@@ -601,7 +604,11 @@ public final class PivotTab {
                 styleRules = List.of();
             }
         }
-        displayColumns = buildDisplayColumns();
+        List<DisplayColumn> newDisplayColumns = buildDisplayColumns(newResult);
+        // Publish the display columns before the result so observers waiting for a non-empty
+        // result never read stale columns from a previous layout.
+        displayColumns = newDisplayColumns;
+        result = newResult;
         buildTableColumns();
         if (errorLabel.getText() == null || errorLabel.getText().isBlank()
                 || errorLabel.getText().equals(" ")) {
@@ -618,15 +625,19 @@ public final class PivotTab {
     }
 
     private TableMeta displayMeta() {
+        return displayMeta(result);
+    }
+
+    private TableMeta displayMeta(PivotResult pivotResult) {
         List<ColumnMeta> columns = new ArrayList<>();
-        for (PivotResult.Column column : result.columns()) {
+        for (PivotResult.Column column : pivotResult.columns()) {
             columns.add(column.meta());
         }
         return new TableMeta(new TableRef("RESULT", "PIVOT"), columns);
     }
 
-    private List<DisplayColumn> buildDisplayColumns() {
-        if (result == null || result.columns().isEmpty()) {
+    private List<DisplayColumn> buildDisplayColumns(PivotResult pivotResult) {
+        if (pivotResult == null || pivotResult.columns().isEmpty()) {
             return List.of();
         }
         Map<String, ColumnDisplay> byKey = new LinkedHashMap<>();
@@ -637,8 +648,8 @@ public final class PivotTab {
         }
         List<ColumnDisplay> ordered = new ArrayList<>();
         Map<String, Integer> originalIndex = new LinkedHashMap<>();
-        for (int i = 0; i < result.columns().size(); i++) {
-            PivotResult.Column column = result.columns().get(i);
+        for (int i = 0; i < pivotResult.columns().size(); i++) {
+            PivotResult.Column column = pivotResult.columns().get(i);
             originalIndex.put(column.key(), i);
             ColumnDisplay display = byKey.get(column.key());
             if (display == null) {
@@ -665,7 +676,7 @@ public final class PivotTab {
             if (idx == null) {
                 continue;
             }
-            PivotResult.Column column = result.columns().get(idx);
+            PivotResult.Column column = pivotResult.columns().get(idx);
             String defaultLabel = column.title();
             String label = display.label();
             if (label == null || label.isBlank() || label.equals(column.key())) {
@@ -686,7 +697,7 @@ public final class PivotTab {
         }
         // Add collapse/expand indicators to the first displayed column of each column group.
         List<DisplayColumn> withIndicators = new ArrayList<>(built);
-        for (PivotResult.ColumnGroup group : result.columnGroups()) {
+        for (PivotResult.ColumnGroup group : pivotResult.columnGroups()) {
             int firstPos = -1;
             for (int pos = 0; pos < withIndicators.size(); pos++) {
                 DisplayColumn dc = withIndicators.get(pos);

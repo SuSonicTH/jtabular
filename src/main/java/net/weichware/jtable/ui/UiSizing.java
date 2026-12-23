@@ -33,13 +33,13 @@ public final class UiSizing {
 
     private record Size(int width, int height) {
         Dimension scale() {
-            return new Dimension(UIScale.scale(width), UIScale.scale(height));
+            return new Dimension(px(width), px(height));
         }
     }
 
     private record WindowSize(int width, int height, boolean preferred) {
         Dimension scale() {
-            return new Dimension(UIScale.scale(width), UIScale.scale(height));
+            return new Dimension(px(width), px(height));
         }
     }
 
@@ -137,12 +137,16 @@ public final class UiSizing {
     }
 
     public static int px(int logicalPixels) {
-        return UIScale.scale(logicalPixels);
+        return Math.round(logicalPixels * UIScale.getZoomFactor());
+    }
+
+    public static float px(float logicalPixels) {
+        return logicalPixels * UIScale.getZoomFactor();
     }
 
     /** Converts a displayed pixel measurement back to logical 100% units. */
     public static int logicalPixels(int viewPixels) {
-        return UIScale.unscale(viewPixels);
+        return Math.round(viewPixels / UIScale.getZoomFactor());
     }
 
     public static Dimension dimension(int logicalWidth, int logicalHeight) {
