@@ -4,6 +4,7 @@ import net.weichware.jtable.app.AppContext;
 import net.weichware.jtable.security.DriverCatalog;
 import net.weichware.jtable.security.DriverDownloadManager;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JDialog;
@@ -43,14 +44,14 @@ public final class DriversPanel extends JPanel {
     public DriversPanel(AppContext context) {
         super(new BorderLayout(0, 6));
         this.context = context;
-        setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        setBorder(UiSizing.emptyBorder(8, 8, 8, 8));
         table.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
-        table.setRowHeight(22);
-        table.getColumnModel().getColumn(0).setPreferredWidth(220);
-        table.getColumnModel().getColumn(1).setPreferredWidth(110);
-        table.getColumnModel().getColumn(2).setPreferredWidth(80);
-        table.getColumnModel().getColumn(3).setPreferredWidth(230);
-        table.getColumnModel().getColumn(4).setPreferredWidth(160);
+        UiSizing.setRowHeight(table, 22);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(0), 220);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(1), 110);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(2), 80);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(3), 230);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(4), 160);
         add(new JScrollPane(table), BorderLayout.CENTER);
         JPanel south = new JPanel(new BorderLayout(6, 4));
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
@@ -161,7 +162,7 @@ public final class DriversPanel extends JPanel {
             bar.setString("Cancelling…");
         });
         JPanel panel = new JPanel(new BorderLayout(8, 8));
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 8, 12));
+        panel.setBorder(UiSizing.emptyBorder(12, 12, 8, 12));
         panel.add(bar, BorderLayout.CENTER);
         JPanel bp = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         bp.add(cancel);

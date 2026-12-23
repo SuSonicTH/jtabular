@@ -34,7 +34,7 @@ public final class StyleRuleEditorDialog {
         JLabel hint = new JLabel("<html>These default rules apply to any table or view whose own rule list is "
                 + "empty. Rules are evaluated in order; first match wins. Column is matched by source name or "
                 + "display label; literal values are parsed using the target column type.</html>");
-        hint.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
+        hint.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
         JButton ok = new JButton("OK");
         JButton cancel = new JButton("Cancel");
         final List<StyleRule>[] result = new List[1];

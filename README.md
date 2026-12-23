@@ -75,6 +75,8 @@ The config directory holds `settings.db` and `logs/jtabular.log` (rolling 10 MB 
 | New Table / Import CSV | Table → New Table… / File → Import CSV/TSV… |
 | Settings… | Ctrl/Cmd+, |
 | Toggle SQL console dock | Ctrl/Cmd+Backquote |
+| Zoom UI in / out | Ctrl+mouse wheel up/down, Ctrl+numpad +/−, or View → Zoom |
+| Select an exact zoom level (50%–200%) | View → Zoom |
 | Run SQL (all statements) | Ctrl/Cmd+Enter in the SQL editor |
 | Run SQL selection (or all when empty) | Ctrl/Cmd+Shift+Enter in the SQL editor |
 | Copy selected cells as TSV | Ctrl/Cmd+C or Table → Copy Cells |

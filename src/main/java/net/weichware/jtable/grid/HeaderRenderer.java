@@ -1,5 +1,8 @@
 package net.weichware.jtable.grid;
 
+import com.formdev.flatlaf.util.UIScale;
+import net.weichware.jtable.ui.UiSizing;
+
 import javax.swing.JComponent;
 import javax.swing.JTable;
 import javax.swing.UIManager;
@@ -56,7 +59,7 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
     @Override
     public Dimension getPreferredSize() {
         FontMetrics fm = getFontMetrics(getFont());
-        return new Dimension(80, Math.max(26, fm.getHeight() + 8));
+        return new Dimension(UiSizing.px(80), Math.max(UiSizing.px(26), fm.getHeight() + UiSizing.px(8)));
     }
 
     @Override
@@ -106,16 +109,16 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
             Color accent = color("Component.accentColor", "TableHeader.selectionForeground", new Color(42, 120, 200));
 
             int right = getWidth();
-            int filterLeft = right - FILTER_ZONE_WIDTH;
+            int filterLeft = right - UiSizing.px(FILTER_ZONE_WIDTH);
             g2.setColor(muted);
             g2.drawLine(right - 1, 0, right - 1, getHeight() - 1);
             g2.drawLine(0, getHeight() - 1, right, getHeight() - 1);
 
-            int textRight = filterLeft - PADDING;
+            int textRight = filterLeft - UiSizing.px(PADDING);
             if (sortDirection != null) {
-                textRight -= ARROW_AREA + (sortPriority > 0 ? PRIORITY_AREA : 0);
+                textRight -= UiSizing.px(ARROW_AREA) + (sortPriority > 0 ? UiSizing.px(PRIORITY_AREA) : 0);
             }
-            int textLeft = PADDING;
+            int textLeft = UiSizing.px(PADDING);
             int available = Math.max(0, textRight - textLeft);
             FontMetrics fm = g2.getFontMetrics(getFont());
             String shown = elide(label, fm, available);
@@ -125,28 +128,31 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
             g2.drawString(shown, textLeft, baseline);
 
             if (sortDirection != null) {
-                int arrowX = filterLeft - ARROW_AREA - (sortPriority > 0 ? PRIORITY_AREA : 0) + 4;
-                int cx = arrowX + 6;
+                float s = UIScale.scale(1f);
+                int arrowX = filterLeft - UiSizing.px(ARROW_AREA)
+                        - (sortPriority > 0 ? UiSizing.px(PRIORITY_AREA) : 0) + UiSizing.px(4);
+                int cx = arrowX + UiSizing.px(6);
                 int cy = getHeight() / 2;
                 g2.setColor(accent);
                 Polygon triangle = new Polygon();
                 if (sortDirection == SortDirection.ASC) {
-                    triangle.addPoint(cx, cy - 5);
-                    triangle.addPoint(cx - 5, cy + 4);
-                    triangle.addPoint(cx + 5, cy + 4);
+                    triangle.addPoint(cx, cy - Math.round(5 * s));
+                    triangle.addPoint(cx - Math.round(5 * s), cy + Math.round(4 * s));
+                    triangle.addPoint(cx + Math.round(5 * s), cy + Math.round(4 * s));
                 } else {
-                    triangle.addPoint(cx, cy + 5);
-                    triangle.addPoint(cx - 5, cy - 4);
-                    triangle.addPoint(cx + 5, cy - 4);
+                    triangle.addPoint(cx, cy + Math.round(5 * s));
+                    triangle.addPoint(cx - Math.round(5 * s), cy - Math.round(4 * s));
+                    triangle.addPoint(cx + Math.round(5 * s), cy - Math.round(4 * s));
                 }
                 g2.fillPolygon(triangle);
                 if (sortPriority > 0) {
                     String number = Integer.toString(sortPriority);
-                    Font small = getFont().deriveFont(Math.max(9f, getFont().getSize2D() - 3f));
+                    Font small = getFont().deriveFont(Math.max(UIScale.scale(9f),
+                            getFont().getSize2D() - UIScale.scale(3f)));
                     g2.setFont(small);
                     FontMetrics sfm = g2.getFontMetrics(small);
-                    int nx = arrowX + 12;
-                    g2.drawString(number, nx, cy + sfm.getAscent() / 2 - 1);
+                    int nx = arrowX + UiSizing.px(12);
+                    g2.drawString(number, nx, cy + sfm.getAscent() / 2 - UiSizing.px(1));
                 }
             }
 
@@ -160,7 +166,7 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
         int w = right - left;
         int cx = left + w / 2;
         int cy = height / 2;
-        double s = 1.0;
+        double s = UIScale.scale(1f);
         Path2D funnel = new Path2D.Double();
         funnel.moveTo(cx - 6 * s, cy - 6 * s);
         funnel.lineTo(cx + 6 * s, cy - 6 * s);
@@ -173,7 +179,7 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
         if (filled) {
             g2.fill(funnel);
         } else {
-            g2.setStroke(new java.awt.BasicStroke(1.4f));
+            g2.setStroke(new java.awt.BasicStroke(UIScale.scale(1.4f)));
             g2.draw(funnel);
         }
     }
@@ -211,6 +217,6 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
 
     /** Vector funnel hit zone is always the rightmost 22 px of a header column. */
     public static boolean isFilterHit(int columnWidth, int xWithinColumn) {
-        return xWithinColumn >= Math.max(0, columnWidth - FILTER_ZONE_WIDTH);
+        return xWithinColumn >= Math.max(0, columnWidth - UiSizing.px(FILTER_ZONE_WIDTH));
     }
 }

@@ -5,6 +5,7 @@ import net.weichware.jtable.app.MainWindow;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.storage.Workspace;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
@@ -52,7 +53,7 @@ public final class PivotManagerDialog {
         });
         JLabel hint = new JLabel("<html>Saved pivots live in this project's working copy; changes are written "
                 + "to the project on Save. Double-click a pivot to open it.</html>");
-        hint.setBorder(BorderFactory.createEmptyBorder(6, 8, 4, 8));
+        hint.setBorder(UiSizing.emptyBorder(6, 8, 4, 8));
 
         Runnable refresh = () -> {
             try {
@@ -238,12 +239,12 @@ public final class PivotManagerDialog {
         selectRow.add(renameButton);
         selectRow.add(deleteButton);
         JPanel buttons = new JPanel(new BorderLayout());
-        buttons.setBorder(BorderFactory.createEmptyBorder(4, 8, 8, 8));
+        buttons.setBorder(UiSizing.emptyBorder(4, 8, 8, 8));
         buttons.add(selectRow, BorderLayout.WEST);
         buttons.add(closeButton, BorderLayout.EAST);
 
         JScrollPane scroll = new JScrollPane(list);
-        scroll.setPreferredSize(new Dimension(520, 260));
+        UiSizing.setPreferredSize(scroll, 520, 260);
         JPanel content = new JPanel(new BorderLayout());
         content.add(hint, BorderLayout.NORTH);
         content.add(scroll, BorderLayout.CENTER);

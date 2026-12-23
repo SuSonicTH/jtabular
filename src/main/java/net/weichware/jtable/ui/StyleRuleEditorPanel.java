@@ -139,7 +139,7 @@ public final class StyleRuleEditorPanel extends JPanel {
 
     private void buildUi() {
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        table.setRowHeight(Math.max(24, table.getRowHeight() + 4));
+        UiSizing.setFontBasedRowHeight(table, 24, 4);
         table.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting() && !updatingTable) {
                 loadEditorFromSelection();
@@ -188,7 +188,7 @@ public final class StyleRuleEditorPanel extends JPanel {
         JPanel editor = new JPanel(new GridBagLayout());
         editor.setBorder(BorderFactory.createTitledBorder("Selected rule"));
         GridBagConstraints c = new GridBagConstraints();
-        c.insets = new Insets(2, 4, 2, 4);
+        UiSizing.setInsets(c, 2, 4, 2, 4);
         c.anchor = GridBagConstraints.WEST;
         c.fill = GridBagConstraints.HORIZONTAL;
         int row = 0;
@@ -210,7 +210,7 @@ public final class StyleRuleEditorPanel extends JPanel {
         addRow(editor, c, row++, "Italic", italicCombo);
         JPanel previewPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 4));
         previewLabel.setOpaque(true);
-        previewLabel.setBorder(BorderFactory.createEmptyBorder(4, 10, 4, 10));
+        previewLabel.setBorder(UiSizing.emptyBorder(4, 10, 4, 10));
         previewPanel.add(new JLabel("Preview:"));
         previewPanel.add(previewLabel);
         c.gridx = 0;
@@ -258,7 +258,7 @@ public final class StyleRuleEditorPanel extends JPanel {
         center.add(listPanel, BorderLayout.CENTER);
         center.add(editor, BorderLayout.EAST);
         add(center, BorderLayout.CENTER);
-        setPreferredSize(new Dimension(880, 420));
+        UiSizing.setPreferredSize(this, 880, 420);
         updateOperatorFields();
         updatePreview();
     }

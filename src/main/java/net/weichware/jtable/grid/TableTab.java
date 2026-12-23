@@ -30,6 +30,7 @@ import net.weichware.jtable.views.ViewMetadata;
 import net.weichware.jtable.views.ViewService;
 import net.weichware.jtable.views.ViewSource;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -89,6 +90,7 @@ public final class TableTab {
     private static final int COLUMN_PERSIST_DELAY_MS = 350;
 
     private final AppContext context;
+    private final Runnable zoomListener = this::refreshZoomSizes;
     private final Workspace workspace;
     private final TableRef ref;
     private TableSource source;
@@ -224,7 +226,7 @@ public final class TableTab {
         table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         table.setRowSelectionAllowed(true);
         table.setColumnSelectionAllowed(false);
-        table.setRowHeight(Math.max(22, table.getFontMetrics(table.getFont()).getHeight() + 8));
+        UiSizing.setFontBasedRowHeight(table, 22, 8);
         table.setDefaultRenderer(Object.class, new GridCellRenderer());
 
         this.cellEditor = new GridCellEditor(message -> JOptionPane.showMessageDialog(table, message,
@@ -399,6 +401,7 @@ public final class TableTab {
             }
         }
         applyColumnLayout();
+        context.zoom().addListener(zoomListener);
         updateColumnInteractionEnabled();
         updateToolbar();
         model.controller().refresh(filters, sortState.keys());
@@ -1214,7 +1217,7 @@ public final class TableTab {
 
     private void showLoadingPanel(String message) {
         JLabel loading = new JLabel(message);
-        loading.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        loading.setBorder(UiSizing.emptyBorder(16, 16, 16, 16));
         loading.setVerticalAlignment(JLabel.TOP);
         centerArea.removeAll();
         centerArea.add(loading, BorderLayout.CENTER);
@@ -1237,7 +1240,7 @@ public final class TableTab {
         String title = (def == null ? "View" : "View \"" + def.name() + "\"") + " on " + ref.displayName();
         JLabel label = new JLabel("<html><b>" + escapeHtml(title) + "</b><br>Unavailable: "
                 + escapeHtml(viewBrokenMessage) + "</html>");
-        label.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        label.setBorder(UiSizing.emptyBorder(16, 16, 16, 16));
         label.setVerticalAlignment(JLabel.TOP);
         JButton editButton = new JButton("Edit view…");
         editButton.addActionListener(e -> {
@@ -2168,12 +2171,13 @@ public final class TableTab {
                 if (modelIndex < 0) {
                     continue;
                 }
-                int width = Math.max(ColumnDisplay.MIN_WIDTH,
+                int logicalWidth = Math.max(ColumnDisplay.MIN_WIDTH,
                         Math.min(ColumnDisplay.MAX_WIDTH, display.width()));
+                int width = viewWidth(logicalWidth);
                 TableColumn column = new TableColumn(modelIndex, width);
                 column.setHeaderValue(display.label());
-                column.setMinWidth(ColumnDisplay.MIN_WIDTH);
-                column.setMaxWidth(ColumnDisplay.MAX_WIDTH);
+                column.setMinWidth(viewWidth(ColumnDisplay.MIN_WIDTH));
+                column.setMaxWidth(viewWidth(ColumnDisplay.MAX_WIDTH));
                 column.setWidth(width);
                 column.setPreferredWidth(width);
                 column.setCellEditor(cellEditor);
@@ -2194,6 +2198,45 @@ public final class TableTab {
         }
     }
 
+    private int viewWidth(int logicalWidth) {
+        return UiSizing.px(logicalWidth);
+    }
+
+    private int logicalColumnWidth(int viewWidth) {
+        return UiSizing.logicalPixels(viewWidth);
+    }
+
+    /** Rescales interactive column widths without rebuilding columns or losing selection. */
+    private void refreshZoomSizes() {
+        if (disposed) {
+            return;
+        }
+        updatingColumns = true;
+        try {
+            javax.swing.table.TableColumnModel columnModel = table.getColumnModel();
+            for (int i = 0; i < columnModel.getColumnCount(); i++) {
+                TableColumn column = columnModel.getColumn(i);
+                int modelIndex = column.getModelIndex();
+                if (modelIndex < 0 || modelIndex >= meta.columns().size()) {
+                    continue;
+                }
+                ColumnDisplay display = layout.display(meta.columns().get(modelIndex).name());
+                int logicalWidth = Math.max(ColumnDisplay.MIN_WIDTH,
+                        Math.min(ColumnDisplay.MAX_WIDTH, display.width()));
+                int width = viewWidth(logicalWidth);
+                column.setMinWidth(viewWidth(ColumnDisplay.MIN_WIDTH));
+                column.setMaxWidth(viewWidth(ColumnDisplay.MAX_WIDTH));
+                column.setWidth(width);
+                column.setPreferredWidth(width);
+            }
+            table.getTableHeader().resizeAndRepaint();
+            table.revalidate();
+            table.repaint();
+        } finally {
+            updatingColumns = false;
+        }
+    }
+
     private void onColumnWidthChanged(TableColumn column) {
         if (updatingColumns || disposed || broken || viewBroken || viewLoading || columnPersistTimer == null) {
             return;
@@ -2204,7 +2247,7 @@ public final class TableTab {
         }
         String columnName = meta.columns().get(modelIndex).name();
         if (context.isLifecycleBusy()) {
-            int revertWidth = layout.display(columnName).width();
+            int revertWidth = viewWidth(layout.display(columnName).width());
             if (column.getWidth() != revertWidth) {
                 updatingColumns = true;
                 try {
@@ -2219,7 +2262,7 @@ public final class TableTab {
             return;
         }
         int width = Math.max(ColumnDisplay.MIN_WIDTH,
-                Math.min(ColumnDisplay.MAX_WIDTH, column.getWidth()));
+                Math.min(ColumnDisplay.MAX_WIDTH, logicalColumnWidth(column.getWidth())));
         if (width <= 0) {
             return;
         }
@@ -2518,7 +2561,7 @@ public final class TableTab {
     }
 
     private final class GridCellRenderer extends DefaultTableCellRenderer {
-        private static final javax.swing.border.Border CELL_BORDER = BorderFactory.createEmptyBorder(0, 4, 0, 4);
+        private static final javax.swing.border.Border CELL_BORDER = UiSizing.emptyBorder(0, 4, 0, 4);
         private Font cachedFontBase;
         private Font cachedFontPlain;
         private Font cachedFontBold;
@@ -3157,7 +3200,7 @@ public final class TableTab {
         model.close();
         brokenLabel.setText("<html><b>" + escapeHtml(displayTitle()) + "</b><br>Unavailable: "
                 + escapeHtml(brokenMessage) + "</html>");
-        brokenLabel.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        brokenLabel.setBorder(UiSizing.emptyBorder(16, 16, 16, 16));
         brokenLabel.setVerticalAlignment(JLabel.TOP);
         JButton closeButton = new JButton("Close Tab");
         closeButton.addActionListener(e -> {
@@ -3187,6 +3230,7 @@ public final class TableTab {
             return;
         }
         disposed = true;
+        context.zoom().removeListener(zoomListener);
         if (columnPersistTimer != null) {
             columnPersistTimer.stop();
         }

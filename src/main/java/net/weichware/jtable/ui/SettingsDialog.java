@@ -48,9 +48,9 @@ public final class SettingsDialog {
 
         ScopePanel(Map<String, String> values, List<StyleRule> initialRules) {
             super(new GridBagLayout());
-            setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+            setBorder(UiSizing.emptyBorder(10, 10, 10, 10));
             GridBagConstraints c = new GridBagConstraints();
-            c.insets = new Insets(3, 4, 3, 4);
+            UiSizing.setInsets(c, 3, 4, 3, 4);
             c.anchor = GridBagConstraints.WEST;
             c.fill = GridBagConstraints.HORIZONTAL;
             int row = 0;

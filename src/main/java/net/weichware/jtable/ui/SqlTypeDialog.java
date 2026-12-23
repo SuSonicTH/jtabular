@@ -107,9 +107,9 @@ final class SqlTypeDialog {
         syncFields.run();
 
         JPanel form = new JPanel(new GridBagLayout());
-        form.setBorder(BorderFactory.createEmptyBorder(10, 10, 4, 10));
+        form.setBorder(UiSizing.emptyBorder(10, 10, 4, 10));
         GridBagConstraints gc = new GridBagConstraints();
-        gc.insets = new Insets(3, 4, 3, 4);
+        UiSizing.setInsets(gc, 3, 4, 3, 4);
         gc.anchor = GridBagConstraints.WEST;
         gc.gridx = 0;
         gc.gridy = 0;
@@ -176,7 +176,7 @@ final class SqlTypeDialog {
         ok.addActionListener(e -> accept.run());
         cancel.addActionListener(e -> dialog.dispose());
         dialog.getRootPane().setDefaultButton(ok);
-        dialog.setSize(420, 230);
+        UiSizing.setWindowSize(dialog, 420, 230);
         dialog.setResizable(false);
         dialog.setLocationRelativeTo(parent);
         dialog.setVisible(true);

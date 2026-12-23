@@ -1,5 +1,6 @@
 package net.weichware.jtable.pivot;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
@@ -65,9 +66,9 @@ public final class PivotAxisSortDialog {
         enable.run();
 
         JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 6, 10));
+        panel.setBorder(UiSizing.emptyBorder(10, 10, 6, 10));
         GridBagConstraints gc = new GridBagConstraints();
-        gc.insets = new Insets(3, 4, 3, 4);
+        UiSizing.setInsets(gc, 3, 4, 3, 4);
         gc.anchor = GridBagConstraints.WEST;
         gc.gridx = 0;
         gc.gridy = 0;

@@ -3,6 +3,7 @@ package net.weichware.jtable.ui;
 import net.weichware.jtable.app.AppContext;
 import net.weichware.jtable.model.TableDdl;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultCellEditor;
 import javax.swing.JButton;
@@ -49,7 +50,7 @@ public final class NewTableDialog {
         ColumnTableModel model = new ColumnTableModel();
         JTable table = new JTable(model);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        table.setRowHeight(Math.max(24, table.getFontMetrics(table.getFont()).getHeight() + 8));
+        UiSizing.setFontBasedRowHeight(table, 24, 8);
         table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
         TableColumn typeColumn = table.getColumnModel().getColumn(1);
         JComboBox<TableDdl.NewColumnType> typeCombo = new JComboBox<>(TableDdl.NewColumnType.values());
@@ -64,14 +65,14 @@ public final class NewTableDialog {
         });
         typeColumn.setCellEditor(new DefaultCellEditor(typeCombo));
         TableColumn nameCol = table.getColumnModel().getColumn(0);
-        nameCol.setPreferredWidth(140);
-        typeColumn.setPreferredWidth(130);
-        table.getColumnModel().getColumn(2).setPreferredWidth(60);
-        table.getColumnModel().getColumn(3).setPreferredWidth(65);
-        table.getColumnModel().getColumn(4).setPreferredWidth(55);
-        table.getColumnModel().getColumn(5).setPreferredWidth(70);
-        table.getColumnModel().getColumn(6).setPreferredWidth(80);
-        table.getColumnModel().getColumn(7).setPreferredWidth(65);
+        UiSizing.setColumnPreferredWidth(nameCol, 140);
+        UiSizing.setColumnPreferredWidth(typeColumn, 130);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(2), 60);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(3), 65);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(4), 55);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(5), 70);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(6), 80);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(7), 65);
 
         JButton addColumn = new JButton("Add Column");
         JButton removeColumn = new JButton("Remove");
@@ -111,14 +112,14 @@ public final class NewTableDialog {
             }
         });
         JPanel side = new JPanel(new GridLayout(4, 1, 4, 4));
-        side.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 0));
+        side.setBorder(UiSizing.emptyBorder(0, 6, 0, 0));
         side.add(addColumn);
         side.add(removeColumn);
         side.add(up);
         side.add(down);
 
         JPanel center = new JPanel(new BorderLayout());
-        center.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
+        center.setBorder(UiSizing.emptyBorder(4, 8, 4, 8));
         center.add(new JScrollPane(table), BorderLayout.CENTER);
         center.add(side, BorderLayout.EAST);
 
@@ -157,8 +158,8 @@ public final class NewTableDialog {
         dialog.getContentPane().add(namePanel, BorderLayout.NORTH);
         dialog.getContentPane().add(center, BorderLayout.CENTER);
         dialog.getContentPane().add(buttons, BorderLayout.SOUTH);
-        dialog.setMinimumSize(new Dimension(700, 420));
-        dialog.setSize(780, 500);
+        UiSizing.setWindowMinimumSize(dialog, 700, 420);
+        UiSizing.setWindowSize(dialog, 780, 500);
         dialog.setLocationRelativeTo(parent);
         dialog.setVisible(true);
     }

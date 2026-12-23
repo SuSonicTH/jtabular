@@ -37,6 +37,7 @@ import net.weichware.jtable.query.SqlHistory;
 import net.weichware.jtable.storage.ProjectFiles;
 import net.weichware.jtable.storage.StorageException;
 import net.weichware.jtable.storage.Workspace;
+import net.weichware.jtable.ui.UiZoom;
 import net.weichware.jtable.ui.WaitCursor;
 import net.weichware.jtable.views.ViewDefinition;
 import org.slf4j.Logger;
@@ -81,6 +82,7 @@ public final class AppContext {
     private final ConnectionProfileRepository connectionProfiles;
     private final DriverDownloadManager driverDownloads;
     private final JdbcConnectionFactory jdbcConnections;
+    private final UiZoom zoom;
 
     private AppContext(ConfigLocator config, SettingsStore settingsStore, GlobalSettings globalSettings,
                        List<StyleRule> globalDefaultRules, Workspace workspace,
@@ -97,6 +99,7 @@ public final class AppContext {
         this.connectionProfiles = new ConnectionProfileRepository(settingsStore);
         this.driverDownloads = new DriverDownloadManager(settingsStore, config);
         this.jdbcConnections = new JdbcConnectionFactory(settingsStore, driverDownloads);
+        this.zoom = new UiZoom(this);
         String readWarning = settingsStore.drainReadWarning().orElse(null);
         this.startupWarning = initialWarning != null ? initialWarning : readWarning;
     }
@@ -159,6 +162,10 @@ public final class AppContext {
 
     public JdbcConnectionFactory jdbcConnections() {
         return jdbcConnections;
+    }
+
+    public UiZoom zoom() {
+        return zoom;
     }
 
     public MainWindow window() {

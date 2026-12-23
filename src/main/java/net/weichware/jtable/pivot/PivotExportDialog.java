@@ -13,6 +13,7 @@ import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.storage.Workspace;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -81,9 +82,9 @@ public final class PivotExportDialog {
                 + "expanded/collapsed state.");
 
         JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 6, 10));
+        panel.setBorder(UiSizing.emptyBorder(10, 10, 6, 10));
         GridBagConstraints gc = new GridBagConstraints();
-        gc.insets = new Insets(3, 4, 3, 4);
+        UiSizing.setInsets(gc, 3, 4, 3, 4);
         gc.anchor = GridBagConstraints.WEST;
         gc.fill = GridBagConstraints.HORIZONTAL;
         int row = 0;

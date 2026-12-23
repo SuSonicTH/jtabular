@@ -7,6 +7,7 @@ import net.weichware.jtable.model.IndexInfo;
 import net.weichware.jtable.model.IndexService;
 import net.weichware.jtable.model.TableRef;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -56,11 +57,11 @@ public final class IndexManagerDialog {
         IndexTableModel model = new IndexTableModel();
         JTable table = new JTable(model);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        table.setRowHeight(22);
-        table.getColumnModel().getColumn(0).setPreferredWidth(220);
-        table.getColumnModel().getColumn(1).setPreferredWidth(70);
-        table.getColumnModel().getColumn(2).setPreferredWidth(300);
-        table.getColumnModel().getColumn(3).setPreferredWidth(150);
+        UiSizing.setRowHeight(table, 22);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(0), 220);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(1), 70);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(2), 300);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(3), 150);
         JScrollPane scroll = new JScrollPane(table);
         scroll.setBorder(BorderFactory.createTitledBorder("Indexes on " + ref.displayName()));
         JButton createButton = new JButton("Create…");
@@ -75,11 +76,11 @@ public final class IndexManagerDialog {
         JPanel rightButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 2));
         rightButtons.add(closeButton);
         JPanel south = new JPanel(new BorderLayout());
-        south.setBorder(BorderFactory.createEmptyBorder(4, 8, 8, 8));
+        south.setBorder(UiSizing.emptyBorder(4, 8, 8, 8));
         south.add(buttons, BorderLayout.WEST);
         south.add(rightButtons, BorderLayout.EAST);
         JPanel statusPanel = new JPanel(new BorderLayout());
-        statusPanel.setBorder(BorderFactory.createEmptyBorder(0, 10, 4, 10));
+        statusPanel.setBorder(UiSizing.emptyBorder(0, 10, 4, 10));
         statusPanel.add(statusLabel, BorderLayout.WEST);
 
         java.util.concurrent.atomic.AtomicLong refreshToken = new java.util.concurrent.atomic.AtomicLong();
@@ -138,7 +139,7 @@ public final class IndexManagerDialog {
         dialog.getContentPane().add(south, BorderLayout.SOUTH);
         updateButtons(model, table, dropButton);
         refresh.accept(null);
-        dialog.setSize(new Dimension(760, 420));
+        UiSizing.setWindowSize(dialog, 760, 420);
         dialog.setLocationRelativeTo(parent);
         dialog.setVisible(true);
     }
@@ -203,9 +204,9 @@ public final class IndexManagerDialog {
         JComboBox<String> availableCombo = new JComboBox<>(columnNames.toArray(new String[0]));
         IndexColumnModel columnModel = new IndexColumnModel();
         JTable selectedTable = new JTable(columnModel);
-        selectedTable.setRowHeight(22);
-        selectedTable.getColumnModel().getColumn(0).setPreferredWidth(180);
-        selectedTable.getColumnModel().getColumn(1).setPreferredWidth(70);
+        UiSizing.setRowHeight(selectedTable, 22);
+        UiSizing.setColumnPreferredWidth(selectedTable.getColumnModel().getColumn(0), 180);
+        UiSizing.setColumnPreferredWidth(selectedTable.getColumnModel().getColumn(1), 70);
         JButton addColumn = new JButton("Add →");
         JButton removeColumn = new JButton("Remove");
         JButton upButton = new JButton("Up");
@@ -215,7 +216,7 @@ public final class IndexManagerDialog {
         JLabel hint = new JLabel("Columns are indexed in the order shown; check Desc for descending order.");
 
         JPanel form = new JPanel(new BorderLayout(0, 6));
-        form.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
+        form.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
         JPanel fields = new JPanel(new GridLayout(0, 1, 4, 4));
         fields.add(new JLabel("Index name:"));
         fields.add(nameField);
@@ -246,7 +247,7 @@ public final class IndexManagerDialog {
         buttons.add(saveButton);
         buttons.add(cancelButton);
         JPanel south = new JPanel(new BorderLayout());
-        south.setBorder(BorderFactory.createEmptyBorder(4, 8, 8, 8));
+        south.setBorder(UiSizing.emptyBorder(4, 8, 8, 8));
         south.add(buttons, BorderLayout.EAST);
 
         addColumn.addActionListener(e -> {
@@ -301,7 +302,7 @@ public final class IndexManagerDialog {
         dialog.getContentPane().setLayout(new BorderLayout());
         dialog.getContentPane().add(form, BorderLayout.CENTER);
         dialog.getContentPane().add(south, BorderLayout.SOUTH);
-        dialog.setSize(new Dimension(640, 380));
+        UiSizing.setWindowSize(dialog, 640, 380);
         dialog.setLocationRelativeTo(owner);
         dialog.setVisible(true);
     }

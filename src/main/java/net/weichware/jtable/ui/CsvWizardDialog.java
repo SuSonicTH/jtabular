@@ -14,6 +14,7 @@ import net.weichware.jtable.io.CsvTableNames;
 import net.weichware.jtable.io.CsvTypeSpec;
 import net.weichware.jtable.io.CsvValueConverter;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultCellEditor;
 import javax.swing.JButton;
@@ -204,7 +205,7 @@ public final class CsvWizardDialog {
             } else {
                 loadAnalysisIntoUi();
             }
-            dialog.setSize(980, 680);
+            UiSizing.setWindowSize(dialog, 980, 680);
             dialog.setLocationRelativeTo(parent);
             dialog.addWindowListener(new java.awt.event.WindowAdapter() {
                 @Override
@@ -228,9 +229,9 @@ public final class CsvWizardDialog {
         private JPanel buildOptions() {
             fileLabel.setText("File: " + analysis.file().getFileName());
             JPanel panel = new JPanel(new GridBagLayout());
-            panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
+            panel.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
             GridBagConstraints gc = new GridBagConstraints();
-            gc.insets = new Insets(2, 4, 2, 4);
+            UiSizing.setInsets(gc, 2, 4, 2, 4);
             gc.anchor = GridBagConstraints.WEST;
             gc.gridy = 0;
             gc.gridx = 0;
@@ -432,34 +433,34 @@ public final class CsvWizardDialog {
 
         private JPanel buildTables() {
             previewTable.setDefaultEditor(Object.class, null);
-            previewTable.setRowHeight(22);
+            UiSizing.setRowHeight(previewTable, 22);
             previewTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
             previewTable.getTableHeader().setReorderingAllowed(false);
             JScrollPane previewScroll = new JScrollPane(previewTable);
             previewScroll.setBorder(BorderFactory.createTitledBorder(
                     "Preview (first " + CsvAnalyzer.PREVIEW_ROWS + " data rows, read-only)"));
 
-            columnsTable.setRowHeight(24);
+            UiSizing.setRowHeight(columnsTable, 24);
             columnsTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-            columnsTable.getColumnModel().getColumn(0).setPreferredWidth(160);
-            columnsTable.getColumnModel().getColumn(1).setPreferredWidth(160);
-            columnsTable.getColumnModel().getColumn(2).setPreferredWidth(60);
-            columnsTable.getColumnModel().getColumn(3).setPreferredWidth(75);
-            columnsTable.getColumnModel().getColumn(4).setPreferredWidth(60);
-            columnsTable.getColumnModel().getColumn(5).setPreferredWidth(190);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(0), 160);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(1), 160);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(2), 60);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(3), 75);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(4), 60);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(5), 190);
             if (columnsTable.getColumnCount() > 6) {
-                columnsTable.getColumnModel().getColumn(6).setPreferredWidth(140);
+                UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(6), 140);
             }
             columnsTable.getColumnModel().getColumn(1).setCellEditor(new SqlTypeCellEditor(false));
             JScrollPane columnsScroll = new JScrollPane(columnsTable);
             columnsScroll.setBorder(BorderFactory.createTitledBorder(
                     "Column names / types / constraints / optional date-time pattern"));
-            columnsScroll.setPreferredSize(new Dimension(900, 170));
+            UiSizing.setPreferredSize(columnsScroll, 900, 170);
 
             JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, previewScroll, columnsScroll);
             split.setResizeWeight(0.72);
             JPanel panel = new JPanel(new BorderLayout());
-            panel.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
+            panel.setBorder(UiSizing.emptyBorder(0, 8, 0, 8));
             panel.add(split, BorderLayout.CENTER);
             return panel;
         }
@@ -468,7 +469,7 @@ public final class CsvWizardDialog {
             progressBar.setStringPainted(true);
             progressBar.setString("0 rows");
             JPanel panel = new JPanel(new BorderLayout(8, 4));
-            panel.setBorder(BorderFactory.createEmptyBorder(6, 8, 8, 8));
+            panel.setBorder(UiSizing.emptyBorder(6, 8, 8, 8));
             panel.add(progressBar, BorderLayout.CENTER);
             JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
             buttons.add(saveSettingsButton);

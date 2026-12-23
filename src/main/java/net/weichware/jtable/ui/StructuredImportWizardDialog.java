@@ -15,6 +15,7 @@ import net.weichware.jtable.io.TabularImportService;
 import net.weichware.jtable.io.XlsxImportSettingsStore;
 import net.weichware.jtable.io.XlsxTableReader;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -128,7 +129,7 @@ public final class StructuredImportWizardDialog {
                 bar.setString("Cancelling…");
             });
             JPanel panel = new JPanel(new BorderLayout(8, 8));
-            panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 8, 12));
+            panel.setBorder(UiSizing.emptyBorder(12, 12, 8, 12));
             panel.add(bar, BorderLayout.CENTER);
             JPanel b = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
             b.add(cancel);
@@ -187,7 +188,7 @@ public final class StructuredImportWizardDialog {
                     }
                     buildUi();
                     loadAnalysis();
-                    dialog.setSize(980, 680);
+                    UiSizing.setWindowSize(dialog, 980, 680);
                     dialog.setLocationRelativeTo(parent);
                     if (requestedFormat == ImportFormat.XLSX) {
                         SwingUtilities.invokeLater(this::maybeSuggestSavedSettings);
@@ -205,9 +206,9 @@ public final class StructuredImportWizardDialog {
         private void buildUi() {
             dialog.setLayout(new BorderLayout());
             JPanel options = new JPanel(new java.awt.GridBagLayout());
-            options.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
+            options.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
             java.awt.GridBagConstraints gc = new java.awt.GridBagConstraints();
-            gc.insets = new java.awt.Insets(2, 4, 2, 4);
+            UiSizing.setInsets(gc, 2, 4, 2, 4);
             gc.anchor = java.awt.GridBagConstraints.WEST;
             gc.gridy = 0;
             gc.gridx = 0;
@@ -245,37 +246,37 @@ public final class StructuredImportWizardDialog {
             options.add(targetPanel, gc);
 
             previewTable.setDefaultEditor(Object.class, null);
-            previewTable.setRowHeight(22);
+            UiSizing.setRowHeight(previewTable, 22);
             previewTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
             previewTable.getTableHeader().setReorderingAllowed(false);
             JScrollPane previewScroll = new JScrollPane(previewTable);
             previewScroll.setBorder(BorderFactory.createTitledBorder(
                     "Preview (first " + CsvAnalyzer.PREVIEW_ROWS + " data rows, read-only)"));
 
-            columnsTable.setRowHeight(24);
+            UiSizing.setRowHeight(columnsTable, 24);
             columnsTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-            columnsTable.getColumnModel().getColumn(0).setPreferredWidth(160);
-            columnsTable.getColumnModel().getColumn(1).setPreferredWidth(160);
-            columnsTable.getColumnModel().getColumn(2).setPreferredWidth(60);
-            columnsTable.getColumnModel().getColumn(3).setPreferredWidth(75);
-            columnsTable.getColumnModel().getColumn(4).setPreferredWidth(60);
-            columnsTable.getColumnModel().getColumn(5).setPreferredWidth(190);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(0), 160);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(1), 160);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(2), 60);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(3), 75);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(4), 60);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(5), 190);
             columnsTable.getColumnModel().getColumn(1).setCellEditor(new SqlTypeCellEditor(false));
             JScrollPane columnsScroll = new JScrollPane(columnsTable);
             columnsScroll.setBorder(BorderFactory.createTitledBorder(
                     "Column names / types / constraints / optional date-time pattern"));
-            columnsScroll.setPreferredSize(new Dimension(900, 170));
+            UiSizing.setPreferredSize(columnsScroll, 900, 170);
 
             JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, previewScroll, columnsScroll);
             split.setResizeWeight(0.72);
             JPanel center = new JPanel(new BorderLayout());
-            center.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
+            center.setBorder(UiSizing.emptyBorder(0, 8, 0, 8));
             center.add(split, BorderLayout.CENTER);
 
             progressBar.setStringPainted(true);
             progressBar.setString("0 rows");
             JPanel south = new JPanel(new BorderLayout(8, 4));
-            south.setBorder(BorderFactory.createEmptyBorder(6, 8, 8, 8));
+            south.setBorder(UiSizing.emptyBorder(6, 8, 8, 8));
             south.add(progressBar, BorderLayout.CENTER);
             JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
             saveSettingsButton.setVisible(requestedFormat == ImportFormat.XLSX);

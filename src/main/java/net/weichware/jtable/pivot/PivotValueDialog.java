@@ -4,6 +4,7 @@ import net.weichware.jtable.config.DisplayFormats;
 import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.model.TableMeta;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
@@ -74,9 +75,9 @@ public final class PivotValueDialog {
         formatField.setToolTipText("Optional DecimalFormat pattern; blank uses the default");
 
         JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 6, 10));
+        panel.setBorder(UiSizing.emptyBorder(10, 10, 6, 10));
         GridBagConstraints gc = new GridBagConstraints();
-        gc.insets = new Insets(3, 4, 3, 4);
+        UiSizing.setInsets(gc, 3, 4, 3, 4);
         gc.anchor = GridBagConstraints.WEST;
         gc.fill = GridBagConstraints.HORIZONTAL;
         int row = 0;
@@ -90,7 +91,7 @@ public final class PivotValueDialog {
         add(panel, gc, row++, "Number format:", formatField, 1);
         JLabel hint = new JLabel("<html>Custom expressions support source columns, numbers, + - * /, parentheses, "
                 + "and functions ABS, ROUND, COALESCE, NULLIF, UPPER, LOWER, TRIM, LENGTH, CEIL, FLOOR, CAST.</html>");
-        hint.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
+        hint.setBorder(UiSizing.emptyBorder(4, 4, 4, 4));
         gc.gridx = 0;
         gc.gridy = row++;
         gc.gridwidth = 3;

@@ -18,6 +18,7 @@ import net.weichware.jtable.model.TypeConverter;
 import net.weichware.jtable.query.ResultMaterializer;
 import net.weichware.jtable.storage.Workspace;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -122,6 +123,7 @@ public final class PivotTab {
     private final JButton exportButton = new JButton("Export…");
     private final JComboBox<String> layoutCombo = new JComboBox<>(new String[]{"Tabular", "Compact"});
     private final PivotFieldPanel fieldPanel;
+    private final Runnable zoomListener = this::refreshZoomSizes;
 
     public PivotTab(AppContext context, Workspace workspace, ResolvedSource source, PivotDefinition definition) {
         this.context = context;
@@ -145,6 +147,9 @@ public final class PivotTab {
         this.reloadTimer.setRepeats(false);
         this.fieldPanel = new PivotFieldPanel(workspace, source, spec, formats, this::handleSpecEdited);
         buildUi();
+        if (context != null) {
+            context.zoom().addListener(zoomListener);
+        }
         applyEmptyState();
         if (definition != null && definition.spec().values().isEmpty()) {
             // A saved pivot with broken/empty layout still opens for repair.
@@ -222,6 +227,9 @@ public final class PivotTab {
 
     public void dispose() {
         disposed = true;
+        if (context != null) {
+            context.zoom().removeListener(zoomListener);
+        }
         reloadTimer.stop();
         cancelActive();
     }
@@ -287,11 +295,11 @@ public final class PivotTab {
 
     private void buildUi() {
         titleLabel.setFont(titleLabel.getFont().deriveFont(Font.BOLD));
-        statusLabel.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
+        statusLabel.setBorder(UiSizing.emptyBorder(2, 8, 2, 8));
         errorLabel.setForeground(new Color(170, 40, 30));
-        errorLabel.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
+        errorLabel.setBorder(UiSizing.emptyBorder(2, 8, 2, 8));
         noticeLabel.setForeground(new Color(100, 90, 30));
-        noticeLabel.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
+        noticeLabel.setBorder(UiSizing.emptyBorder(2, 8, 2, 8));
 
         refreshButton.addActionListener(e -> refresh());
         saveButton.addActionListener(e -> saveNewPivot());
@@ -322,7 +330,7 @@ public final class PivotTab {
         table.setModel(tableModel);
         table.setAutoCreateColumnsFromModel(false);
         table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
-        table.setRowHeight(23);
+        UiSizing.setRowHeight(table, 23);
         table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         table.setCellSelectionEnabled(true);
         table.setDefaultRenderer(Object.class, new PivotCellRenderer());
@@ -714,12 +722,12 @@ public final class PivotTab {
             DisplayColumn dc = displayColumns.get(i);
             TableColumn column = new TableColumn(i);
             column.setHeaderValue(dc);
-            column.setPreferredWidth(dc.width());
-            column.setWidth(dc.width());
+            column.setPreferredWidth(UiSizing.px(dc.width()));
+            column.setWidth(UiSizing.px(dc.width()));
             table.addColumn(column);
         }
         int headerHeight = result == null || result.headerRows() <= 0 ? 23 : result.headerRows() * 23;
-        table.getTableHeader().setPreferredSize(new Dimension(0, headerHeight));
+        UiSizing.setPreferredSize(table.getTableHeader(), 0, headerHeight);
         table.getTableHeader().revalidate();
         tableModel.fireTableStructureChanged();
         tableModel.fireTableDataChanged();
@@ -741,8 +749,25 @@ public final class PivotTab {
         if (!loading && result != null && result.isEmpty() && errorLabel.getText().isBlank()) {
             errorLabel.setText(" ");
         }
-        table.getTableHeader().setPreferredSize(new Dimension(0,
-                result == null ? 23 : Math.max(1, result.headerRows()) * 23));
+        UiSizing.setPreferredSize(table.getTableHeader(), 0,
+                result == null ? 23 : Math.max(1, result.headerRows()) * 23);
+    }
+
+    private void refreshZoomSizes() {
+        if (disposed || displayColumns.isEmpty()) {
+            return;
+        }
+        javax.swing.table.TableColumnModel columns = table.getColumnModel();
+        int count = Math.min(columns.getColumnCount(), displayColumns.size());
+        for (int i = 0; i < count; i++) {
+            int width = UiSizing.px(displayColumns.get(i).width());
+            columns.getColumn(i).setWidth(width);
+            columns.getColumn(i).setPreferredWidth(width);
+        }
+        UiSizing.setPreferredSize(table.getTableHeader(), 0,
+                result == null ? 23 : Math.max(1, result.headerRows()) * 23);
+        table.revalidate();
+        table.repaint();
     }
 
     // ---- edit/save/display settings ----
@@ -1405,7 +1430,7 @@ public final class PivotTab {
             if (hasFocus) {
                 setBorder(BorderFactory.createLineBorder(table.getForeground()));
             } else {
-                setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 4));
+                setBorder(UiSizing.emptyBorder(0, 4, 0, 4));
             }
             return this;
         }
@@ -1413,16 +1438,8 @@ public final class PivotTab {
 
     private final class PivotHeaderRenderer extends JComponent implements TableCellRenderer {
         private DisplayColumn displayColumn;
-        private final Font headerFont;
-        private final Color headerBackground;
-        private final Color headerForeground;
 
         PivotHeaderRenderer() {
-            JTableHeader header = table.getTableHeader();
-            headerFont = header.getFont() == null ? new Font(Font.SANS_SERIF, Font.BOLD, 12)
-                    : header.getFont().deriveFont(Font.BOLD);
-            headerBackground = header.getBackground();
-            headerForeground = header.getForeground();
             setOpaque(true);
         }
 
@@ -1430,11 +1447,14 @@ public final class PivotTab {
         public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
                                                        boolean hasFocus, int row, int column) {
             displayColumn = value instanceof DisplayColumn dc ? dc : null;
-            setFont(headerFont);
-            setBackground(headerBackground);
-            setForeground(headerForeground);
-            setPreferredSize(new Dimension(displayColumn == null ? 80 : displayColumn.width(),
-                    Math.max(23, result == null ? 23 : Math.max(1, result.headerRows()) * 23)));
+            JTableHeader header = table.getTableHeader();
+            setFont(header.getFont() == null ? new Font(Font.SANS_SERIF, Font.BOLD, 12)
+                    : header.getFont().deriveFont(Font.BOLD));
+            setBackground(header.getBackground());
+            setForeground(header.getForeground());
+            setPreferredSize(new Dimension(UiSizing.px(displayColumn == null ? 80 : displayColumn.width()),
+                    UiSizing.px(Math.max(23, result == null ? 23
+                            : Math.max(1, result.headerRows()) * 23))));
             return this;
         }
 

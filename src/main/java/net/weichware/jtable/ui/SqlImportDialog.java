@@ -61,7 +61,7 @@ public final class SqlImportDialog {
         JTextArea preview = new JTextArea(truncated ? previewText + "\n…" : previewText);
         preview.setEditable(false);
         preview.setLineWrap(false);
-        preview.setFont(new java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, 12));
+        UiSizing.setMonospacedFont(preview, 12);
         JScrollPane scroll = new JScrollPane(preview);
         scroll.setBorder(BorderFactory.createTitledBorder("Script preview"));
 
@@ -74,12 +74,12 @@ public final class SqlImportDialog {
         buttons.add(importButton);
         buttons.add(cancelButton);
         JPanel south = new JPanel(new BorderLayout(8, 4));
-        south.setBorder(BorderFactory.createEmptyBorder(6, 8, 8, 8));
+        south.setBorder(UiSizing.emptyBorder(6, 8, 8, 8));
         south.add(progressBar, BorderLayout.CENTER);
         south.add(buttons, BorderLayout.EAST);
 
         JPanel north = new JPanel(new BorderLayout(0, 4));
-        north.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
+        north.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
         north.add(header, BorderLayout.NORTH);
         north.add(policy, BorderLayout.SOUTH);
 
@@ -178,7 +178,7 @@ public final class SqlImportDialog {
             }
         });
 
-        dialog.setSize(new Dimension(760, 520));
+        UiSizing.setWindowSize(dialog, 760, 520);
         dialog.setLocationRelativeTo(parent);
         dialog.setVisible(true);
     }

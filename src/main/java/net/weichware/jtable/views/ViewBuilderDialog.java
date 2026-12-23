@@ -11,6 +11,7 @@ import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.model.TypeConverter;
 import net.weichware.jtable.ui.WaitCursor;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultCellEditor;
 import javax.swing.DefaultListCellRenderer;
@@ -222,15 +223,15 @@ public final class ViewBuilderDialog {
         filterModel.listener = this::onBuilderPieceChanged;
 
         joinsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        joinsTable.setRowHeight(24);
+        UiSizing.setRowHeight(joinsTable, 24);
         TableColumn typeCol = joinsTable.getColumnModel().getColumn(0);
         typeCol.setCellEditor(new DefaultCellEditor(new JComboBox<>(ViewBuilderSpec.JoinType.values())));
         JComboBox<String> tableCombo = new JComboBox<>(refsByDisplayName.keySet().toArray(new String[0]));
         tableCombo.setEditable(true);
         joinsTable.getColumnModel().getColumn(1).setCellEditor(new DefaultCellEditor(tableCombo));
-        joinsTable.getColumnModel().getColumn(0).setPreferredWidth(75);
-        joinsTable.getColumnModel().getColumn(1).setPreferredWidth(160);
-        joinsTable.getColumnModel().getColumn(2).setPreferredWidth(70);
+        UiSizing.setColumnPreferredWidth(joinsTable.getColumnModel().getColumn(0), 75);
+        UiSizing.setColumnPreferredWidth(joinsTable.getColumnModel().getColumn(1), 160);
+        UiSizing.setColumnPreferredWidth(joinsTable.getColumnModel().getColumn(2), 70);
         JButton addJoin = new JButton("Add Join");
         JButton removeJoin = new JButton("Remove");
         JButton editConditions = new JButton("Conditions…");
@@ -297,10 +298,10 @@ public final class ViewBuilderDialog {
         availablePanel.add(addColumns, BorderLayout.SOUTH);
 
         columnsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        columnsTable.setRowHeight(24);
-        columnsTable.getColumnModel().getColumn(0).setPreferredWidth(70);
-        columnsTable.getColumnModel().getColumn(1).setPreferredWidth(140);
-        columnsTable.getColumnModel().getColumn(2).setPreferredWidth(160);
+        UiSizing.setRowHeight(columnsTable, 24);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(0), 70);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(1), 140);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(2), 160);
         JButton removeColumn = new JButton("Remove");
         JButton upColumn = new JButton("Up");
         JButton downColumn = new JButton("Down");
@@ -333,20 +334,20 @@ public final class ViewBuilderDialog {
         columnsSection.add(availablePanel, BorderLayout.WEST);
         columnsSection.add(selectedPanel, BorderLayout.CENTER);
         columnsSection.setBorder(BorderFactory.createTitledBorder("Column picker"));
-        columnsSection.setPreferredSize(new Dimension(850, 180));
+        UiSizing.setPreferredSize(columnsSection, 850, 180);
 
         filtersTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        filtersTable.setRowHeight(24);
+        UiSizing.setRowHeight(filtersTable, 24);
         JComboBox<StyleOperator> operatorCombo = new JComboBox<>(StyleOperator.values());
         filtersTable.getColumnModel().getColumn(2).setCellEditor(new DefaultCellEditor(operatorCombo));
         JComboBox<DataCategory> typeCombo = new JComboBox<>(DataCategory.values());
         filtersTable.getColumnModel().getColumn(5).setCellEditor(new DefaultCellEditor(typeCombo));
-        filtersTable.getColumnModel().getColumn(0).setPreferredWidth(60);
-        filtersTable.getColumnModel().getColumn(1).setPreferredWidth(110);
-        filtersTable.getColumnModel().getColumn(2).setPreferredWidth(95);
-        filtersTable.getColumnModel().getColumn(3).setPreferredWidth(120);
-        filtersTable.getColumnModel().getColumn(4).setPreferredWidth(120);
-        filtersTable.getColumnModel().getColumn(5).setPreferredWidth(90);
+        UiSizing.setColumnPreferredWidth(filtersTable.getColumnModel().getColumn(0), 60);
+        UiSizing.setColumnPreferredWidth(filtersTable.getColumnModel().getColumn(1), 110);
+        UiSizing.setColumnPreferredWidth(filtersTable.getColumnModel().getColumn(2), 95);
+        UiSizing.setColumnPreferredWidth(filtersTable.getColumnModel().getColumn(3), 120);
+        UiSizing.setColumnPreferredWidth(filtersTable.getColumnModel().getColumn(4), 120);
+        UiSizing.setColumnPreferredWidth(filtersTable.getColumnModel().getColumn(5), 90);
         JButton addFilter = new JButton("Add Filter");
         JButton removeFilter = new JButton("Remove");
         addFilter.addActionListener(e -> {
@@ -372,7 +373,7 @@ public final class ViewBuilderDialog {
         filtersSection.add(new JScrollPane(filtersTable), BorderLayout.CENTER);
         filtersSection.add(filterButtons, BorderLayout.SOUTH);
         filtersSection.setBorder(BorderFactory.createTitledBorder("Base filter conditions (AND-ed into SQL WHERE)"));
-        filtersSection.setPreferredSize(new Dimension(850, 150));
+        UiSizing.setPreferredSize(filtersSection, 850, 150);
 
         JPanel builderPanel = new JPanel(new BorderLayout(4, 4));
         JSplitPane lower = new JSplitPane(JSplitPane.VERTICAL_SPLIT, columnsSection, filtersSection);
@@ -382,10 +383,10 @@ public final class ViewBuilderDialog {
         builderPanel.add(builderSplit, BorderLayout.CENTER);
         JLabel builderHint = new JLabel("Edited SQL switches this view to SQL mode permanently and discards "
                 + "builder settings. Filter values are rendered as typed H2 literals.");
-        builderHint.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+        builderHint.setBorder(UiSizing.emptyBorder(4, 6, 4, 6));
         builderPanel.add(builderHint, BorderLayout.SOUTH);
 
-        sqlArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, sqlArea.getFont().getSize()));
+        UiSizing.keepMonospacedFont(sqlArea);
         sqlArea.setLineWrap(false);
         sqlArea.getDocument().addDocumentListener(new DocumentListener() {
             @Override
@@ -406,7 +407,7 @@ public final class ViewBuilderDialog {
         JPanel sqlPanel = new JPanel(new BorderLayout());
         JLabel sqlHint = new JLabel("Editable SQL (SELECT / WITH query). Editing in builder mode asks before "
                 + "escaping to SQL mode permanently.");
-        sqlHint.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+        sqlHint.setBorder(UiSizing.emptyBorder(4, 6, 4, 6));
         sqlPanel.add(sqlHint, BorderLayout.NORTH);
         sqlPanel.add(new JScrollPane(sqlArea), BorderLayout.CENTER);
 
@@ -418,7 +419,7 @@ public final class ViewBuilderDialog {
         JPanel previewPanel = new JPanel(new BorderLayout());
         previewPanel.add(new JLabel("Preview (first 50 rows)"), BorderLayout.NORTH);
         previewPanel.add(new JScrollPane(previewTable), BorderLayout.CENTER);
-        previewPanel.setPreferredSize(new Dimension(860, 150));
+        UiSizing.setPreferredSize(previewPanel, 860, 150);
 
         JSplitPane centerSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, editorTabs, previewPanel);
         centerSplit.setResizeWeight(0.75);
@@ -426,7 +427,7 @@ public final class ViewBuilderDialog {
         previewButton.addActionListener(e -> runPreview());
         saveButton.addActionListener(e -> save());
         cancelButton.addActionListener(e -> dialog.dispose());
-        sqlErrorLabel.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
+        sqlErrorLabel.setBorder(UiSizing.emptyBorder(2, 6, 2, 6));
         JPanel south = new JPanel(new BorderLayout());
         JPanel statusRow = new JPanel(new BorderLayout());
         statusRow.add(sqlErrorLabel, BorderLayout.CENTER);
@@ -443,7 +444,7 @@ public final class ViewBuilderDialog {
         content.add(centerSplit, BorderLayout.CENTER);
         content.add(south, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        dialog.setPreferredSize(new Dimension(1040, 760));
+        UiSizing.setWindowPreferredSize(dialog, 1040, 760);
         dialog.pack();
         dialog.setLocationRelativeTo(parent);
     }
@@ -638,7 +639,7 @@ public final class ViewBuilderDialog {
         JDialog condDialog = new JDialog(dialog, "Join conditions — " + join.type() + " "
                 + join.table(), JDialog.ModalityType.APPLICATION_MODAL);
         JTable condTable = new JTable(model);
-        condTable.setRowHeight(24);
+        UiSizing.setRowHeight(condTable, 24);
         JButton add = new JButton("Add");
         JButton remove = new JButton("Remove");
         add.addActionListener(e -> {
@@ -667,7 +668,7 @@ public final class ViewBuilderDialog {
         cancel.addActionListener(e -> condDialog.dispose());
         JLabel hint = new JLabel("Available aliases: " + String.join(", ", aliases)
                 + " (non-CROSS joins need at least one equality condition)");
-        hint.setBorder(BorderFactory.createEmptyBorder(6, 8, 4, 8));
+        hint.setBorder(UiSizing.emptyBorder(6, 8, 4, 8));
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 4));
         buttons.add(add);
         buttons.add(remove);
@@ -678,7 +679,7 @@ public final class ViewBuilderDialog {
         content.add(new JScrollPane(condTable), BorderLayout.CENTER);
         content.add(buttons, BorderLayout.SOUTH);
         condDialog.setContentPane(content);
-        condDialog.setPreferredSize(new Dimension(680, 260));
+        UiSizing.setWindowPreferredSize(condDialog, 680, 260);
         condDialog.pack();
         condDialog.setLocationRelativeTo(dialog);
         condDialog.setVisible(true);

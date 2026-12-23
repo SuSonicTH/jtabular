@@ -5,6 +5,7 @@ import net.weichware.jtable.grid.GridTuning;
 import net.weichware.jtable.model.StyleOperator;
 import net.weichware.jtable.storage.Workspace;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -70,7 +71,7 @@ public final class PivotFilterDialog {
         JPanel listPanel = new JPanel();
         listPanel.setLayout(new BoxLayout(listPanel, BoxLayout.Y_AXIS));
         JScrollPane scroll = new JScrollPane(listPanel);
-        scroll.setPreferredSize(new Dimension(340, 230));
+        UiSizing.setPreferredSize(scroll, 340, 230);
 
         JLabel hintLabel = new JLabel(" ");
         JLabel messageLabel = new JLabel(" ");
@@ -304,9 +305,9 @@ public final class PivotFilterDialog {
         conditionPanel.add(literal2);
 
         JPanel top = new JPanel(new GridBagLayout());
-        top.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
+        top.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
         GridBagConstraints gc = new GridBagConstraints();
-        gc.insets = new Insets(2, 4, 2, 4);
+        UiSizing.setInsets(gc, 2, 4, 2, 4);
         gc.anchor = GridBagConstraints.WEST;
         gc.fill = GridBagConstraints.HORIZONTAL;
         gc.gridx = 0;
@@ -335,13 +336,13 @@ public final class PivotFilterDialog {
         actionRow.add(cancel);
         actionRow.add(apply);
         JPanel buttons = new JPanel(new BorderLayout());
-        buttons.setBorder(BorderFactory.createEmptyBorder(2, 8, 8, 8));
+        buttons.setBorder(UiSizing.emptyBorder(2, 8, 8, 8));
         buttons.add(selectRow, BorderLayout.WEST);
         buttons.add(actionRow, BorderLayout.EAST);
 
         JPanel info = new JPanel();
         info.setLayout(new BoxLayout(info, BoxLayout.Y_AXIS));
-        info.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
+        info.setBorder(UiSizing.emptyBorder(2, 8, 2, 8));
         info.add(hintLabel);
         info.add(messageLabel);
 

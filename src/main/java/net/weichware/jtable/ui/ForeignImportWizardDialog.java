@@ -12,6 +12,7 @@ import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.security.JdbcConnectionFactory;
 import net.weichware.jtable.security.SecretStore;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
@@ -123,7 +124,7 @@ public final class ForeignImportWizardDialog {
 
         void show() {
             buildUi();
-            dialog.setSize(1040, 680);
+            UiSizing.setWindowSize(dialog, 1040, 680);
             dialog.setLocationRelativeTo(parent);
             dialog.setVisible(true);
         }
@@ -143,7 +144,7 @@ public final class ForeignImportWizardDialog {
                 }
             });
             JPanel top = new JPanel(new BorderLayout(6, 4));
-            top.setBorder(BorderFactory.createEmptyBorder(8, 8, 2, 8));
+            top.setBorder(UiSizing.emptyBorder(8, 8, 2, 8));
             JPanel profileRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
             profileRow.add(new JLabel("Connection:"));
             profileRow.add(profileCombo);
@@ -180,12 +181,12 @@ public final class ForeignImportWizardDialog {
                 }
             });
 
-            tablesTable.setRowHeight(22);
+            UiSizing.setRowHeight(tablesTable, 22);
             tablesTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-            tablesTable.getColumnModel().getColumn(0).setPreferredWidth(55);
-            tablesTable.getColumnModel().getColumn(1).setPreferredWidth(200);
-            tablesTable.getColumnModel().getColumn(2).setPreferredWidth(120);
-            tablesTable.getColumnModel().getColumn(3).setPreferredWidth(220);
+            UiSizing.setColumnPreferredWidth(tablesTable.getColumnModel().getColumn(0), 55);
+            UiSizing.setColumnPreferredWidth(tablesTable.getColumnModel().getColumn(1), 200);
+            UiSizing.setColumnPreferredWidth(tablesTable.getColumnModel().getColumn(2), 120);
+            UiSizing.setColumnPreferredWidth(tablesTable.getColumnModel().getColumn(3), 220);
             tablesTable.getSelectionModel().addListSelectionListener(e -> {
                 if (!e.getValueIsAdjusting() && !importing) {
                     persistCurrentColumns();
@@ -196,12 +197,12 @@ public final class ForeignImportWizardDialog {
             JScrollPane tablesScroll = new JScrollPane(tablesTable);
             tablesScroll.setBorder(BorderFactory.createTitledBorder("Tables (check to import; edit target names)"));
 
-            columnsTable.setRowHeight(22);
+            UiSizing.setRowHeight(columnsTable, 22);
             columnsTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-            columnsTable.getColumnModel().getColumn(0).setPreferredWidth(180);
-            columnsTable.getColumnModel().getColumn(1).setPreferredWidth(160);
-            columnsTable.getColumnModel().getColumn(2).setPreferredWidth(170);
-            columnsTable.getColumnModel().getColumn(3).setPreferredWidth(320);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(0), 180);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(1), 160);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(2), 170);
+            UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(3), 320);
             JScrollPane columnsScroll = new JScrollPane(columnsTable);
             columnsScroll.setBorder(BorderFactory.createTitledBorder(
                     "Columns for selected table (edit target names / H2 types)"));
@@ -211,7 +212,7 @@ public final class ForeignImportWizardDialog {
             progressBar.setStringPainted(true);
             progressBar.setString("Ready");
             JPanel south = new JPanel(new BorderLayout(8, 4));
-            south.setBorder(BorderFactory.createEmptyBorder(4, 8, 8, 8));
+            south.setBorder(UiSizing.emptyBorder(4, 8, 8, 8));
             south.add(progressBar, BorderLayout.CENTER);
             JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
             buttons.add(importButton);
@@ -613,7 +614,7 @@ public final class ForeignImportWizardDialog {
                             JTable previewTable = new JTable(tm);
                             previewTable.setEnabled(false);
                             JScrollPane scroll = new JScrollPane(previewTable);
-                            scroll.setPreferredSize(new Dimension(720, 280));
+                            UiSizing.setPreferredSize(scroll, 720, 280);
                             JOptionPane.showMessageDialog(dialog, scroll,
                                     "Preview: " + info.displayName() + " (first " + preview.rows().size() + " rows)",
                                     JOptionPane.INFORMATION_MESSAGE);

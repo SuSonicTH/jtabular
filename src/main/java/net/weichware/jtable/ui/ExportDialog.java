@@ -87,9 +87,9 @@ public final class ExportDialog {
         JLabel hintLabel = new JLabel("Choose output format and file.");
 
         JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 6, 10));
+        panel.setBorder(UiSizing.emptyBorder(10, 10, 6, 10));
         GridBagConstraints gc = new GridBagConstraints();
-        gc.insets = new Insets(3, 4, 3, 4);
+        UiSizing.setInsets(gc, 3, 4, 3, 4);
         gc.anchor = GridBagConstraints.WEST;
         gc.fill = GridBagConstraints.HORIZONTAL;
         int row = 0;
@@ -134,7 +134,7 @@ public final class ExportDialog {
         buttons.add(exportButton);
         buttons.add(cancelButton);
         JPanel south = new JPanel(new BorderLayout());
-        south.setBorder(BorderFactory.createEmptyBorder(4, 10, 8, 10));
+        south.setBorder(UiSizing.emptyBorder(4, 10, 8, 10));
         south.add(buttons, BorderLayout.EAST);
 
         dialog.getContentPane().setLayout(new BorderLayout());
@@ -271,7 +271,7 @@ public final class ExportDialog {
                 progressBar.setString("Cancelling…");
             });
             JPanel progressPanel = new JPanel(new BorderLayout(8, 8));
-            progressPanel.setBorder(BorderFactory.createEmptyBorder(12, 12, 8, 12));
+            progressPanel.setBorder(UiSizing.emptyBorder(12, 12, 8, 12));
             progressPanel.add(progressBar, BorderLayout.CENTER);
             JPanel progressButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
             progressButtons.add(cancelExport);
@@ -387,7 +387,7 @@ public final class ExportDialog {
                 progressBar.setString("Cancelling…");
             });
             JPanel progressPanel = new JPanel(new BorderLayout(8, 8));
-            progressPanel.setBorder(BorderFactory.createEmptyBorder(12, 12, 8, 12));
+            progressPanel.setBorder(UiSizing.emptyBorder(12, 12, 8, 12));
             progressPanel.add(progressBar, BorderLayout.CENTER);
             JPanel progressButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
             progressButtons.add(cancelExport);
@@ -419,7 +419,7 @@ public final class ExportDialog {
             }
         });
 
-        dialog.setSize(new java.awt.Dimension(720, 380));
+        UiSizing.setWindowSize(dialog, 720, 380);
         dialog.setLocationRelativeTo(parent);
         dialog.setVisible(true);
     }

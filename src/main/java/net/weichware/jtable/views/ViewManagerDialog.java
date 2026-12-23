@@ -4,6 +4,7 @@ import net.weichware.jtable.app.AppContext;
 import net.weichware.jtable.grid.TableTab;
 import net.weichware.jtable.model.TableRef;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JDialog;
@@ -85,11 +86,11 @@ public final class ViewManagerDialog {
         ManagerModel model = new ManagerModel();
         JTable tableComponent = new JTable(model);
         tableComponent.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        tableComponent.setRowHeight(24);
-        tableComponent.getColumnModel().getColumn(0).setPreferredWidth(150);
-        tableComponent.getColumnModel().getColumn(1).setPreferredWidth(80);
-        tableComponent.getColumnModel().getColumn(2).setPreferredWidth(60);
-        tableComponent.getColumnModel().getColumn(3).setPreferredWidth(480);
+        UiSizing.setRowHeight(tableComponent, 24);
+        UiSizing.setColumnPreferredWidth(tableComponent.getColumnModel().getColumn(0), 150);
+        UiSizing.setColumnPreferredWidth(tableComponent.getColumnModel().getColumn(1), 80);
+        UiSizing.setColumnPreferredWidth(tableComponent.getColumnModel().getColumn(2), 60);
+        UiSizing.setColumnPreferredWidth(tableComponent.getColumnModel().getColumn(3), 480);
 
         Runnable[] reload = new Runnable[1];
         Runnable afterChange = () -> {
@@ -228,13 +229,13 @@ public final class ViewManagerDialog {
         JLabel hint = new JLabel("<html>The default view opens automatically when this table tab is opened; "
                 + "if a default view is broken the tab falls back to Table with a notice. Deleting a default "
                 + "view reverts to Table.</html>");
-        hint.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        hint.setBorder(UiSizing.emptyBorder(6, 8, 6, 8));
         JPanel content = new JPanel(new BorderLayout());
         content.add(hint, BorderLayout.NORTH);
         content.add(new JScrollPane(tableComponent), BorderLayout.CENTER);
         content.add(bottom, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        dialog.setPreferredSize(new Dimension(820, 420));
+        UiSizing.setWindowPreferredSize(dialog, 820, 420);
         dialog.pack();
         dialog.setLocationRelativeTo(parent);
         dialog.setVisible(true);

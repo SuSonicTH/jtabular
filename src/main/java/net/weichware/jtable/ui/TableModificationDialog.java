@@ -6,6 +6,7 @@ import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.model.TableAlterService;
 import net.weichware.jtable.model.TableModification;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JDialog;
@@ -55,14 +56,14 @@ public final class TableModificationDialog {
 
         ColumnModel model = new ColumnModel(tab);
         JTable columnsTable = new JTable(model);
-        columnsTable.setRowHeight(24);
+        UiSizing.setRowHeight(columnsTable, 24);
         columnsTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-        columnsTable.getColumnModel().getColumn(0).setPreferredWidth(120);
-        columnsTable.getColumnModel().getColumn(1).setPreferredWidth(160);
-        columnsTable.getColumnModel().getColumn(2).setPreferredWidth(150);
-        columnsTable.getColumnModel().getColumn(3).setPreferredWidth(70);
-        columnsTable.getColumnModel().getColumn(4).setPreferredWidth(85);
-        columnsTable.getColumnModel().getColumn(5).setPreferredWidth(70);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(0), 120);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(1), 160);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(2), 150);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(3), 70);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(4), 85);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(5), 70);
         columnsTable.getColumnModel().getColumn(2).setCellEditor(new SqlTypeCellEditor(true));
         JScrollPane scroll = new JScrollPane(columnsTable);
         scroll.setBorder(BorderFactory.createTitledBorder(
@@ -84,7 +85,7 @@ public final class TableModificationDialog {
         buttons.add(saveButton);
         buttons.add(cancelButton);
         JPanel south = new JPanel(new BorderLayout());
-        south.setBorder(BorderFactory.createEmptyBorder(4, 8, 8, 8));
+        south.setBorder(UiSizing.emptyBorder(4, 8, 8, 8));
         south.add(columnButtons, BorderLayout.WEST);
         south.add(buttons, BorderLayout.EAST);
 
@@ -157,13 +158,13 @@ public final class TableModificationDialog {
         });
 
         JPanel content = new JPanel(new BorderLayout(0, 6));
-        content.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
+        content.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
         content.add(namePanel, BorderLayout.NORTH);
         content.add(scroll, BorderLayout.CENTER);
         dialog.getContentPane().setLayout(new BorderLayout());
         dialog.getContentPane().add(content, BorderLayout.CENTER);
         dialog.getContentPane().add(south, BorderLayout.SOUTH);
-        dialog.setSize(new Dimension(780, 500));
+        UiSizing.setWindowSize(dialog, 780, 500);
         dialog.setLocationRelativeTo(parent);
         dialog.setVisible(true);
     }

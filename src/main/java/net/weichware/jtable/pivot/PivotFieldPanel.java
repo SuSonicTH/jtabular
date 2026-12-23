@@ -4,6 +4,7 @@ import net.weichware.jtable.config.DisplayFormats;
 import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.storage.Workspace;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListModel;
 import javax.swing.DropMode;
@@ -120,8 +121,8 @@ public final class PivotFieldPanel extends JPanel {
         this.spec = spec == null ? PivotSpec.empty() : spec;
         this.onChange = onChange == null ? s -> { } : onChange;
         this.allColumns = source.meta().columns();
-        setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
-        setPreferredSize(new Dimension(310, 620));
+        setBorder(UiSizing.emptyBorder(6, 6, 6, 6));
+        UiSizing.setPreferredSize(this, 310, 620);
 
         buildSourcePanel();
         buildAreaPanels();
@@ -140,7 +141,7 @@ public final class PivotFieldPanel extends JPanel {
         }
         sourceList.setVisibleRowCount(6);
         JScrollPane scroll = new JScrollPane(sourceList);
-        scroll.setPreferredSize(new Dimension(260, 130));
+        UiSizing.setPreferredSize(scroll, 260, 130);
         searchField.setToolTipText("Search source fields");
         searchField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
@@ -246,12 +247,12 @@ public final class PivotFieldPanel extends JPanel {
         panel.setBorder(BorderFactory.createTitledBorder(title));
         list.setVisibleRowCount(Math.max(2, height / 20));
         JScrollPane scroll = new JScrollPane(list);
-        scroll.setPreferredSize(new Dimension(270, height));
+        UiSizing.setPreferredSize(scroll, 270, height);
         panel.add(scroll, BorderLayout.CENTER);
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 3, 0));
         for (JButton button : buttons) {
             if (button != null) {
-                button.setMargin(new java.awt.Insets(1, 5, 1, 5));
+                UiSizing.setMargin(button, 1, 5, 1, 5);
                 buttonPanel.add(button);
             }
         }

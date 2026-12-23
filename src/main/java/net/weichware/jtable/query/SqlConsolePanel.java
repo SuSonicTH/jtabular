@@ -4,6 +4,7 @@ import net.weichware.jtable.app.AppContext;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
@@ -73,7 +74,7 @@ public final class SqlConsolePanel extends JPanel {
         setName("sqlConsole");
         setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, javax.swing.UIManager.getColor("Component.borderColor")));
 
-        editor.setFont(new Font(Font.MONOSPACED, Font.PLAIN, Math.max(12, editor.getFont().getSize())));
+        UiSizing.setMonospacedFont(editor, 12);
         editor.setSyntaxEditingStyle(SyntaxConstants.SYNTAX_STYLE_SQL);
         editor.setLineWrap(false);
         editor.setTabsEmulated(true);
@@ -90,7 +91,9 @@ public final class SqlConsolePanel extends JPanel {
         toolbar.add(new JLabel("History:"));
         historyCombo.setPrototypeDisplayValue(new HistoryItem("", "(history)"));
         Dimension historySize = historyCombo.getPreferredSize();
-        historyCombo.setPreferredSize(new Dimension(historySize.width * 3, historySize.height));
+        UiSizing.setPreferredSize(historyCombo,
+                com.formdev.flatlaf.util.UIScale.unscale(historySize.width * 3),
+                com.formdev.flatlaf.util.UIScale.unscale(historySize.height));
         historyCombo.setMaximumRowCount(12);
         toolbar.add(historyCombo);
         toolbar.add(clearHistoryButton);
@@ -99,13 +102,13 @@ public final class SqlConsolePanel extends JPanel {
         titleLabel.setFont(titleLabel.getFont().deriveFont(Font.BOLD));
         closeButton.setToolTipText("Hide SQL Console");
         closeButton.setFocusable(false);
-        closeButton.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 4));
+        closeButton.setBorder(UiSizing.emptyBorder(0, 4, 0, 4));
         closeButton.setContentAreaFilled(false);
         closeButton.setOpaque(false);
-        closeButton.setMargin(new java.awt.Insets(0, 0, 0, 0));
+        UiSizing.setMargin(closeButton, 0, 0, 0, 0);
         closeButton.addActionListener(e -> closeAction.run());
         JPanel header = new JPanel(new BorderLayout());
-        header.setBorder(BorderFactory.createEmptyBorder(2, 6, 0, 4));
+        header.setBorder(UiSizing.emptyBorder(2, 6, 0, 4));
         header.add(titleLabel, BorderLayout.CENTER);
         header.add(closeButton, BorderLayout.EAST);
 
@@ -113,11 +116,11 @@ public final class SqlConsolePanel extends JPanel {
         north.add(header, BorderLayout.NORTH);
         north.add(toolbar, BorderLayout.CENTER);
         north.add(statusLabel, BorderLayout.SOUTH);
-        statusLabel.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
+        statusLabel.setBorder(UiSizing.emptyBorder(2, 6, 2, 6));
 
         add(north, BorderLayout.NORTH);
         JScrollPane scroll = new JScrollPane(editor);
-        scroll.setPreferredSize(new Dimension(600, 170));
+        UiSizing.setPreferredSize(scroll, 600, 170);
         add(scroll, BorderLayout.CENTER);
 
         runButton.setToolTipText("Execute all statements (Ctrl+Enter)");

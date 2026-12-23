@@ -64,6 +64,10 @@ the project metadata after a short delay and mark the project as modified.
 ## Change themes and defaults
 
 - Choose **View → Dark Theme** to switch between light and dark themes.
+- Choose **View → Zoom** to select an exact UI scale, or hold Ctrl and scroll the mouse wheel up/down
+  (or press Ctrl and numpad +/−). Zoom steps through 50, 67, 75, 80, 90, 100, 110, 125, 150, 175
+  and 200%. The selected zoom is remembered across sessions and applies to the whole application,
+  including dialogs; it is a UI preference and does not modify the project.
 - Choose **File → Settings…** (Ctrl/Cmd+,) to change global defaults for new files or defaults for
   the current file, including formats, null display, default width/alignment, and default style
   rules.

@@ -5,6 +5,7 @@ import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.storage.Workspace;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -79,21 +80,21 @@ public final class FilterPopup {
         JTextField searchField = new JTextField();
         searchField.setEnabled(column.isListable());
         JPanel top = new JPanel(new BorderLayout(6, 0));
-        top.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
+        top.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
         top.add(new JLabel("Search:"), BorderLayout.WEST);
         top.add(searchField, BorderLayout.CENTER);
 
         JPanel listPanel = new JPanel();
         listPanel.setLayout(new BoxLayout(listPanel, BoxLayout.Y_AXIS));
         JScrollPane scroll = new JScrollPane(listPanel);
-        scroll.setPreferredSize(new Dimension(340, 260));
+        UiSizing.setPreferredSize(scroll, 340, 260);
 
         JLabel hintLabel = new JLabel(" ");
         JLabel messageLabel = new JLabel(" ");
         messageLabel.setForeground(new java.awt.Color(180, 60, 40));
         JPanel footerInfo = new JPanel();
         footerInfo.setLayout(new BoxLayout(footerInfo, BoxLayout.Y_AXIS));
-        footerInfo.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
+        footerInfo.setBorder(UiSizing.emptyBorder(4, 8, 4, 8));
         footerInfo.add(hintLabel);
         footerInfo.add(messageLabel);
 
@@ -110,7 +111,7 @@ public final class FilterPopup {
         actionRow.add(cancel);
         actionRow.add(apply);
         JPanel buttons = new JPanel(new BorderLayout());
-        buttons.setBorder(BorderFactory.createEmptyBorder(2, 8, 8, 8));
+        buttons.setBorder(UiSizing.emptyBorder(2, 8, 8, 8));
         buttons.add(selectRow, BorderLayout.WEST);
         buttons.add(actionRow, BorderLayout.EAST);
 
@@ -141,7 +142,7 @@ public final class FilterPopup {
             if (!column.isListable()) {
                 JLabel note = new JLabel("<html>No value list is available for " + column.displayType()
                         + " columns. Only (All) and (NULL) can be chosen.</html>");
-                note.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
+                note.setBorder(UiSizing.emptyBorder(4, 4, 4, 4));
                 listPanel.add(note);
             }
             if (state.hasNull()) {
@@ -269,7 +270,7 @@ public final class FilterPopup {
         south.add(buttons, BorderLayout.SOUTH);
         content.add(south, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        dialog.setSize(390, 480);
+        UiSizing.setWindowSize(dialog, 390, 480);
         dialog.setLocationRelativeTo(parent);
         rebuildList.run();
         reload.run();

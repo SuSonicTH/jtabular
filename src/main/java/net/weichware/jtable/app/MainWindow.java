@@ -29,6 +29,9 @@ import net.weichware.jtable.ui.ProjectFileFilter;
 import net.weichware.jtable.ui.SettingsDialog;
 import net.weichware.jtable.ui.SqlImportDialog;
 import net.weichware.jtable.ui.StructuredImportWizardDialog;
+import net.weichware.jtable.ui.UiSizing;
+import net.weichware.jtable.ui.UiZoomInput;
+import net.weichware.jtable.ui.UiZoomMenu;
 import net.weichware.jtable.io.ImportFormat;
 import net.weichware.jtable.views.ViewDefinition;
 
@@ -155,6 +158,7 @@ public final class MainWindow extends JFrame {
     private JMenuItem manageViewsItem;
     private JMenuItem settingsItem;
     private JCheckBoxMenuItem sqlDockItem;
+    private static boolean zoomInputInstalled;
     private JMenu recentMenu;
     private JSplitPane verticalSplit;
     private SqlConsolePanel sqlConsolePanel;
@@ -170,8 +174,7 @@ public final class MainWindow extends JFrame {
         this.context = context;
         context.attachWindow(this);
         setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
-        setMinimumSize(new Dimension(800, 500));
-        setPreferredSize(new Dimension(1200, 800));
+        UiSizing.bindFrameConstraints(this, 800, 500, 1200, 800);
 
         loadPreferences();
         setJMenuBar(createMenuBar());
@@ -222,7 +225,13 @@ public final class MainWindow extends JFrame {
         } else {
             FlatLightLaf.setup();
         }
+        context.zoom().configureBeforeUiConstruction();
+        if (!zoomInputInstalled) {
+            UiZoomInput.install(context.zoom());
+            zoomInputInstalled = true;
+        }
     }
+
 
     private JMenuBar createMenuBar() {
         JMenuBar menuBar = new JMenuBar();
@@ -383,6 +392,8 @@ public final class MainWindow extends JFrame {
         });
         viewMenu.add(sqlDockItem);
         viewMenu.addSeparator();
+        viewMenu.add(UiZoomMenu.create(context.zoom()));
+        viewMenu.addSeparator();
         darkThemeItem = new JCheckBoxMenuItem("Dark Theme", darkTheme);
         darkThemeItem.addActionListener(e -> {
             if (!updatingUi) {
@@ -457,7 +468,7 @@ public final class MainWindow extends JFrame {
     }
 
     private JPanel createCenter() {
-        leftPanelContainer.setPreferredSize(new Dimension(220, 0));
+        UiSizing.setPreferredSize(leftPanelContainer, 220, 0);
         JPanel center = new JPanel(new BorderLayout());
         center.add(leftPanelContainer, BorderLayout.WEST);
         center.add(tabs, BorderLayout.CENTER);
@@ -488,13 +499,13 @@ public final class MainWindow extends JFrame {
         JButton closeButton = new JButton("×");
         closeButton.setToolTipText("Hide " + title);
         closeButton.setFocusable(false);
-        closeButton.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 4));
+        closeButton.setBorder(UiSizing.emptyBorder(0, 4, 0, 4));
         closeButton.setContentAreaFilled(false);
         closeButton.setOpaque(false);
-        closeButton.setMargin(new java.awt.Insets(0, 0, 0, 0));
+        UiSizing.setMargin(closeButton, 0, 0, 0, 0);
         closeButton.addActionListener(e -> setLeftPanelVisible(false, true));
         JPanel header = new JPanel(new BorderLayout());
-        header.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 4));
+        header.setBorder(UiSizing.emptyBorder(6, 8, 6, 4));
         header.add(headerLabel, BorderLayout.CENTER);
         header.add(closeButton, BorderLayout.EAST);
         panel.add(header, BorderLayout.NORTH);
@@ -560,7 +571,7 @@ public final class MainWindow extends JFrame {
             }
         });
         emptyHint.setHorizontalAlignment(JLabel.CENTER);
-        emptyHint.setBorder(BorderFactory.createEmptyBorder(16, 8, 16, 8));
+        emptyHint.setBorder(UiSizing.emptyBorder(16, 8, 16, 8));
         emptyHint.setForeground(UIManager.getColor("Label.disabledForeground"));
         panel.add(new JScrollPane(explorerTree), BorderLayout.CENTER);
         panel.add(emptyHint, BorderLayout.SOUTH);
@@ -641,8 +652,10 @@ public final class MainWindow extends JFrame {
                     int w = Integer.parseInt(parts[2].trim());
                     int h = Integer.parseInt(parts[3].trim());
                     Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-                    int width = Math.max(800, Math.min(w, Math.max(800, screen.width)));
-                    int height = Math.max(500, Math.min(h, Math.max(500, screen.height)));
+                    int minWidth = Math.min(UiSizing.px(800), screen.width);
+                    int minHeight = Math.min(UiSizing.px(500), screen.height);
+                    int width = Math.max(minWidth, Math.min(w, screen.width));
+                    int height = Math.max(minHeight, Math.min(h, screen.height));
                     int clampedX = Math.max(screen.x, Math.min(x, screen.x + screen.width - width));
                     int clampedY = Math.max(screen.y, Math.min(y, screen.y + screen.height - height));
                     setBounds(clampedX, clampedY, width, height);
@@ -654,6 +667,7 @@ public final class MainWindow extends JFrame {
         }
         if (!restored) {
             pack();
+            UiSizing.clampToScreen(this);
             setLocationRelativeTo(null);
         }
     }
@@ -666,7 +680,7 @@ public final class MainWindow extends JFrame {
         }
         statusBar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(1, 0, 0, 0, border),
-                BorderFactory.createEmptyBorder(4, 8, 4, 8)));
+                UiSizing.emptyBorder(4, 8, 4, 8)));
     }
 
     public boolean isDarkTheme() {
@@ -688,7 +702,7 @@ public final class MainWindow extends JFrame {
         } else {
             FlatLightLaf.setup();
         }
-        SwingUtilities.updateComponentTreeUI(this);
+        context.zoom().refreshAfterLookAndFeelChange();
         if (sqlConsolePanel != null) {
             sqlConsolePanel.refreshEditorTheme();
         }
@@ -841,7 +855,7 @@ public final class MainWindow extends JFrame {
         close.setFocusable(false);
         close.setContentAreaFilled(false);
         close.setBorderPainted(false);
-        close.setMargin(new java.awt.Insets(0, 2, 0, 2));
+        UiSizing.setMargin(close, 0, 2, 0, 2);
         close.addActionListener(e -> closePivotTab(tab));
         header.add(label);
         header.add(close);
@@ -1191,7 +1205,7 @@ public final class MainWindow extends JFrame {
         close.setFocusable(false);
         close.setContentAreaFilled(false);
         close.setBorderPainted(false);
-        close.setMargin(new java.awt.Insets(0, 2, 0, 2));
+        UiSizing.setMargin(close, 0, 2, 0, 2);
         close.addActionListener(e -> closeTab(tab));
         header.add(label);
         header.add(close);
@@ -2347,8 +2361,8 @@ public final class MainWindow extends JFrame {
         area.setLineWrap(true);
         area.setWrapStyleWord(true);
         area.setOpaque(false);
-        area.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
-        area.setPreferredSize(new Dimension(460, Math.min(260, 60 + (message == null ? 0 : message.length() / 2))));
+        area.setBorder(UiSizing.emptyBorder(10, 10, 10, 10));
+        UiSizing.setPreferredSize(area, 460, Math.min(260, 60 + (message == null ? 0 : message.length() / 2)));
         JButton close = new JButton("Close");
         close.addActionListener(e -> dialog.dispose());
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));

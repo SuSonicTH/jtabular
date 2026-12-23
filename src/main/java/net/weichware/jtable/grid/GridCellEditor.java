@@ -6,6 +6,7 @@ import net.weichware.jtable.model.DataCategory;
 import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.model.TypeConverter;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.AbstractCellEditor;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
@@ -48,7 +49,7 @@ public final class GridCellEditor extends AbstractCellEditor implements javax.sw
     public GridCellEditor(ErrorReporter errorReporter) {
         this.errorReporter = errorReporter;
         textField.setFocusTraversalKeysEnabled(false);
-        textField.setBorder(javax.swing.BorderFactory.createEmptyBorder(0, 3, 0, 3));
+        textField.setBorder(UiSizing.emptyBorder(0, 3, 0, 3));
         checkBox.setHorizontalAlignment(JCheckBox.CENTER);
         textField.addActionListener(e -> {
             if (stopCellEditing()) {

@@ -9,6 +9,7 @@ import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.ui.ColumnDisplaySettingsDialog;
 import net.weichware.jtable.ui.StyleRuleEditorPanel;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultCellEditor;
 import javax.swing.JButton;
@@ -62,19 +63,19 @@ public final class PivotDisplaySettingsDialog {
 
         JTable table = new JTable(model);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        table.setRowHeight(Math.max(24, table.getRowHeight() + 4));
+        UiSizing.setFontBasedRowHeight(table, 24, 4);
         JComboBox<ColumnDisplay.Alignment> alignmentCombo =
                 new JComboBox<>(ColumnDisplay.Alignment.values());
         table.getColumnModel().getColumn(ColumnDisplaySettingsDialog.ColumnModel.COL_ALIGNMENT)
                 .setCellEditor(new DefaultCellEditor(alignmentCombo));
-        table.getColumnModel().getColumn(ColumnDisplaySettingsDialog.ColumnModel.COL_LABEL).setPreferredWidth(160);
-        table.getColumnModel().getColumn(ColumnDisplaySettingsDialog.ColumnModel.COL_FORMAT).setPreferredWidth(150);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(ColumnDisplaySettingsDialog.ColumnModel.COL_LABEL), 160);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(ColumnDisplaySettingsDialog.ColumnModel.COL_FORMAT), 150);
         table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
 
         JLabel hint = new JLabel("<html>Column names are stable pivot column keys; labels apply to header cells. "
                 + "Order controls display order, visibility hides columns, and format overrides apply to numeric "
                 + "measure columns (blank = inherited).</html>");
-        hint.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        hint.setBorder(UiSizing.emptyBorder(6, 8, 6, 8));
         JPanel columnsPanel = new JPanel(new BorderLayout());
         columnsPanel.add(hint, BorderLayout.NORTH);
         columnsPanel.add(new JScrollPane(table), BorderLayout.CENTER);
@@ -124,7 +125,7 @@ public final class PivotDisplaySettingsDialog {
         content.add(tabbed, BorderLayout.CENTER);
         content.add(buttons, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        dialog.setPreferredSize(new Dimension(960, 470));
+        UiSizing.setWindowPreferredSize(dialog, 960, 470);
         dialog.pack();
         dialog.setLocationRelativeTo(parent);
         dialog.setVisible(true);

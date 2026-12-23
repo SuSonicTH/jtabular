@@ -43,7 +43,7 @@ public final class CredentialPrompts {
         bar.setStringPainted(true);
         bar.setString(message);
         JPanel panel = new JPanel(new java.awt.BorderLayout());
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        panel.setBorder(UiSizing.emptyBorder(12, 12, 12, 12));
         panel.add(bar, java.awt.BorderLayout.CENTER);
         progress.add(panel);
         progress.pack();
@@ -84,7 +84,7 @@ public final class CredentialPrompts {
             JPasswordField first = new JPasswordField(20);
             JPasswordField second = new JPasswordField(20);
             JPanel panel = new JPanel(new GridLayout(0, 1, 4, 4));
-            panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+            panel.setBorder(UiSizing.emptyBorder(8, 8, 8, 8));
             panel.add(new JLabel("Create master password (at least 8 characters):"));
             panel.add(first);
             panel.add(new JLabel("Confirm master password:"));
@@ -139,7 +139,7 @@ public final class CredentialPrompts {
         while (true) {
             JPasswordField field = new JPasswordField(20);
             JPanel panel = new JPanel(new GridLayout(0, 1, 4, 4));
-            panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+            panel.setBorder(UiSizing.emptyBorder(8, 8, 8, 8));
             panel.add(new JLabel("Enter master password:"));
             panel.add(field);
             int choice = JOptionPane.showConfirmDialog(parent, panel, "Unlock credentials",
@@ -178,7 +178,7 @@ public final class CredentialPrompts {
             JPasswordField newField = new JPasswordField(20);
             JPasswordField confirmField = new JPasswordField(20);
             JPanel panel = new JPanel(new GridLayout(0, 1, 4, 4));
-            panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+            panel.setBorder(UiSizing.emptyBorder(8, 8, 8, 8));
             panel.add(new JLabel("Current master password:"));
             panel.add(oldField);
             panel.add(new JLabel("New master password (at least 8 characters):"));
@@ -231,7 +231,7 @@ public final class CredentialPrompts {
     public static char[] promptDatabasePassword(Component parent, String profileName) {
         JPasswordField field = new JPasswordField(20);
         JPanel panel = new JPanel(new GridLayout(0, 1, 4, 4));
-        panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        panel.setBorder(UiSizing.emptyBorder(8, 8, 8, 8));
         panel.add(new JLabel("Password for \"" + profileName + "\" (not saved):"));
         panel.add(field);
         int choice = JOptionPane.showConfirmDialog(parent, panel, "Database password",

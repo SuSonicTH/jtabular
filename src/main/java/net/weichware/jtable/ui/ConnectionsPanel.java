@@ -7,6 +7,7 @@ import net.weichware.jtable.security.DriverCatalog;
 import net.weichware.jtable.security.JdbcConnectionFactory;
 import net.weichware.jtable.security.SecretStore;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
@@ -64,7 +65,7 @@ public final class ConnectionsPanel extends JPanel {
     public ConnectionsPanel(AppContext context) {
         super(new BorderLayout(0, 6));
         this.context = context;
-        setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        setBorder(UiSizing.emptyBorder(8, 8, 8, 8));
         JPanel security = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
         security.setBorder(BorderFactory.createTitledBorder("Master password / credentials"));
         security.add(masterLabel);
@@ -76,12 +77,12 @@ public final class ConnectionsPanel extends JPanel {
         add(security, BorderLayout.NORTH);
 
         table.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
-        table.setRowHeight(22);
-        table.getColumnModel().getColumn(0).setPreferredWidth(160);
-        table.getColumnModel().getColumn(1).setPreferredWidth(140);
-        table.getColumnModel().getColumn(2).setPreferredWidth(220);
-        table.getColumnModel().getColumn(3).setPreferredWidth(120);
-        table.getColumnModel().getColumn(4).setPreferredWidth(120);
+        UiSizing.setRowHeight(table, 22);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(0), 160);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(1), 140);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(2), 220);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(3), 120);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(4), 120);
         add(new JScrollPane(table), BorderLayout.CENTER);
 
         JPanel south = new JPanel(new BorderLayout(6, 4));
@@ -325,9 +326,9 @@ public final class ConnectionsPanel extends JPanel {
                 existing != null && existing.rememberPassword());
 
         JPanel form = new JPanel(new GridBagLayout());
-        form.setBorder(BorderFactory.createEmptyBorder(10, 10, 6, 10));
+        form.setBorder(UiSizing.emptyBorder(10, 10, 6, 10));
         GridBagConstraints gc = new GridBagConstraints();
-        gc.insets = new Insets(3, 4, 3, 4);
+        UiSizing.setInsets(gc, 3, 4, 3, 4);
         gc.anchor = GridBagConstraints.WEST;
         gc.fill = GridBagConstraints.HORIZONTAL;
         int row = 0;
@@ -415,12 +416,12 @@ public final class ConnectionsPanel extends JPanel {
         buttons.add(save);
         buttons.add(cancel);
         JPanel south = new JPanel(new BorderLayout());
-        south.setBorder(BorderFactory.createEmptyBorder(4, 10, 8, 10));
+        south.setBorder(UiSizing.emptyBorder(4, 10, 8, 10));
         south.add(buttons, BorderLayout.EAST);
         dialog.getContentPane().setLayout(new BorderLayout());
         dialog.getContentPane().add(form, BorderLayout.CENTER);
         dialog.getContentPane().add(south, BorderLayout.SOUTH);
-        dialog.setSize(new Dimension(620, 410));
+        UiSizing.setWindowSize(dialog, 620, 410);
         dialog.setLocationRelativeTo(this);
         dialog.setVisible(true);
     }

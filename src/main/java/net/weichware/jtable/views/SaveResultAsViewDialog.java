@@ -5,6 +5,7 @@ import net.weichware.jtable.grid.TableTab;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.ui.WaitCursor;
 
+import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
@@ -83,7 +84,7 @@ public final class SaveResultAsViewDialog {
         });
         JTextArea sqlArea = new JTextArea(sql);
         sqlArea.setEditable(false);
-        sqlArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, sqlArea.getFont().getSize()));
+        UiSizing.keepMonospacedFont(sqlArea);
         sqlArea.setLineWrap(false);
         sqlArea.setCaretPosition(0);
         JButton saveButton = new JButton("Save");
@@ -91,7 +92,7 @@ public final class SaveResultAsViewDialog {
 
         JPanel form = new JPanel(new GridBagLayout());
         GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(4, 6, 4, 6);
+        UiSizing.setInsets(gbc, 4, 6, 4, 6);
         gbc.anchor = GridBagConstraints.WEST;
         gbc.gridx = 0;
         gbc.gridy = 0;
@@ -111,15 +112,15 @@ public final class SaveResultAsViewDialog {
         form.add(tableCombo, gbc);
 
         JPanel sqlPanel = new JPanel(new BorderLayout(0, 4));
-        sqlPanel.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+        sqlPanel.setBorder(UiSizing.emptyBorder(4, 6, 4, 6));
         sqlPanel.add(new JLabel("SQL to save as a read-only view:"), BorderLayout.NORTH);
         JScrollPane sqlScroll = new JScrollPane(sqlArea);
-        sqlScroll.setPreferredSize(new Dimension(620, 150));
+        UiSizing.setPreferredSize(sqlScroll, 620, 150);
         sqlPanel.add(sqlScroll, BorderLayout.CENTER);
 
         JLabel hint = new JLabel("<html>The view is read-only and appears in the selected table's "
                 + "View picker and view manager.</html>");
-        hint.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
+        hint.setBorder(UiSizing.emptyBorder(4, 8, 4, 8));
 
         saveButton.setEnabled(!context.isLifecycleBusy());
 
@@ -184,7 +185,7 @@ public final class SaveResultAsViewDialog {
         content.add(south, BorderLayout.SOUTH);
         dialog.setContentPane(content);
         dialog.getRootPane().setDefaultButton(saveButton);
-        dialog.setPreferredSize(new Dimension(660, 360));
+        UiSizing.setWindowPreferredSize(dialog, 660, 360);
         dialog.pack();
         dialog.setLocationRelativeTo(parent);
         dialog.setVisible(true);

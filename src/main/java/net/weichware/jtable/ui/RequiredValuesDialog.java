@@ -62,9 +62,9 @@ public final class RequiredValuesDialog {
         Map<String, JTextField> fields = new LinkedHashMap<>();
         Map<String, JCheckBox> booleans = new LinkedHashMap<>();
         JPanel form = new JPanel(new GridBagLayout());
-        form.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        form.setBorder(UiSizing.emptyBorder(10, 10, 10, 10));
         GridBagConstraints gc = new GridBagConstraints();
-        gc.insets = new Insets(4, 4, 4, 4);
+        UiSizing.setInsets(gc, 4, 4, 4, 4);
         gc.anchor = GridBagConstraints.WEST;
         int row = 0;
         for (ColumnMeta column : required) {
