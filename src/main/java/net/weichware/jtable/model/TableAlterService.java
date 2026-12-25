@@ -76,9 +76,10 @@ public final class TableAlterService {
                                   List<ForeignKeyDef> foreignKeys) {
     }
 
-    private record Plan(TableRef oldRef, TableRef newRef, boolean rename, boolean pureRename, TableMeta oldMeta,
-                        List<PlannedColumn> columns, List<IndexInfo> indexes, Map<String, String> columnRenames,
-                        List<String> droppedColumns, List<String> warnings, ConstraintDefs constraints) {
+    private record Plan(TableRef oldRef, TableRef newRef, boolean rename, boolean pureRename, boolean unchanged,
+                        TableMeta oldMeta, List<PlannedColumn> columns, List<IndexInfo> indexes,
+                        Map<String, String> columnRenames, List<String> droppedColumns, List<String> warnings,
+                        ConstraintDefs constraints) {
     }
 
     private TableAlterService() {
@@ -254,12 +255,13 @@ public final class TableAlterService {
 
     private static Plan plan(Connection connection, TableModification spec, List<String> errors)
             throws SQLException {
-        TableRef oldRef = spec.original();
-        if (!SchemaIntrospector.tableExists(connection, oldRef.schema(), oldRef.name())) {
-            errors.add("Table not found: " + oldRef.displayName());
+        TableRef requestedRef = spec.original();
+        if (!SchemaIntrospector.tableExists(connection, requestedRef.schema(), requestedRef.name())) {
+            errors.add("Table not found: " + requestedRef.displayName());
             return null;
         }
-        TableMeta oldMeta = SchemaIntrospector.loadTable(connection, oldRef);
+        TableMeta oldMeta = SchemaIntrospector.loadTable(connection, requestedRef);
+        TableRef oldRef = oldMeta.ref();
         String newName = spec.newTableName();
         if (newName.isBlank()) {
             errors.add("Table name is required");
@@ -268,7 +270,8 @@ public final class TableAlterService {
         } else if (newName.length() > 200) {
             errors.add("Table name must be at most 200 characters");
         }
-        boolean rename = !newName.isBlank() && !newName.equals(oldRef.name());
+        boolean rename = !newName.isBlank() && !newName.equalsIgnoreCase(oldRef.name());
+        String targetName = rename ? newName : oldRef.name();
         if (rename && !newName.isBlank()
                 && SchemaIntrospector.tableExists(connection, oldRef.schema(), newName)) {
             errors.add("A table named \"" + newName + "\" already exists in " + oldRef.schema());
@@ -277,7 +280,7 @@ public final class TableAlterService {
             errors.add("A table must have at least one column");
             return null;
         }
-        boolean pureRename = isPureRename(spec, oldMeta);
+        boolean pureRename = rename && isPureRename(spec, oldMeta);
         Map<String, GeneratedInfo> generatedInfo = loadGeneratedInfo(connection, oldRef);
         Map<String, ColumnMeta> originalByName = new LinkedHashMap<>();
         for (ColumnMeta col : oldMeta.columns()) {
@@ -474,13 +477,40 @@ public final class TableAlterService {
                         + "; related display settings and style rules were removed");
             }
         }
-        ConstraintDefs constraints = loadConstraints(connection, oldRef, newName, columnRenames, droppedColumns,
+        boolean unchanged = !rename && matchesOldColumns(planned, oldMeta);
+        ConstraintDefs constraints = unchanged
+                ? new ConstraintDefs(List.of(), List.of(), List.of())
+                : loadConstraints(connection, oldRef, targetName, columnRenames, droppedColumns,
                 pureRename, warnings, errors);
         if (!errors.isEmpty()) {
             return null;
         }
-        return new Plan(oldRef, new TableRef(oldRef.schema(), newName), rename, pureRename, oldMeta, planned,
-                indexes, columnRenames, droppedColumns, warnings, constraints);
+        return new Plan(oldRef, new TableRef(oldRef.schema(), targetName), rename, pureRename, unchanged,
+                oldMeta, planned, indexes, columnRenames, droppedColumns, warnings, constraints);
+    }
+
+    /** True when the planned column list is structurally identical to the current table. */
+    private static boolean matchesOldColumns(List<PlannedColumn> planned, TableMeta oldMeta) {
+        if (planned.size() != oldMeta.columns().size()) {
+            return false;
+        }
+        for (int i = 0; i < planned.size(); i++) {
+            PlannedColumn col = planned.get(i);
+            ColumnMeta old = oldMeta.columns().get(i);
+            if (col.sourceName() == null || !col.sourceName().equals(old.name())
+                    || !col.name().equals(old.name())
+                    || !col.typeSql().equalsIgnoreCase(sqlType(old))
+                    || col.nullable() != old.nullable()
+                    || col.primaryKey() != old.primaryKey()
+                    || col.identity() != old.identity()
+                    || col.generated() != old.generated()) {
+                return false;
+            }
+            if (col.primaryKey() && col.primaryKeyOrder() != old.pkPosition()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean referencesIdentifier(String expression, String identifier) {
@@ -669,8 +699,8 @@ public final class TableAlterService {
             List<OrderedForeignKey> rows = group.getValue().stream()
                     .sorted(java.util.Comparator.comparingInt(OrderedForeignKey::seq)).toList();
             OrderedForeignKey first = rows.get(0);
-            boolean self = oldRef.schema().equals(first.parentSchema())
-                    && oldRef.name().equals(first.parentTable());
+            boolean self = oldRef.schema().equalsIgnoreCase(first.parentSchema())
+                    && oldRef.name().equalsIgnoreCase(first.parentTable());
             boolean skip = false;
             List<String> local = new ArrayList<>();
             List<String> parent = new ArrayList<>();
@@ -832,6 +862,10 @@ public final class TableAlterService {
         String schema = plan.oldRef().schema();
         String oldName = plan.oldRef().name();
         String newName = plan.newRef().name();
+        if (plan.unchanged()) {
+            return new AlterResult(plan.oldRef(), plan.newRef(), count(connection, schema, oldName),
+                    plan.indexes(), plan.warnings());
+        }
         if (plan.pureRename()) {
             long rowCount = count(connection, schema, oldName);
             try {
@@ -1012,7 +1046,7 @@ public final class TableAlterService {
             sql.append(fk.localColumns().stream().map(SqlIdentifiers::quote)
                     .reduce((a, b) -> a + ", " + b).orElse(""));
             String refTable = fk.refTable();
-            if (fk.refSchema().equals(schema) && refTable.equals(plan.newRef().name())) {
+            if (fk.refSchema().equalsIgnoreCase(schema) && refTable.equalsIgnoreCase(plan.newRef().name())) {
                 refTable = tableName; // self-reference targets the temp/new table itself
             }
             sql.append(") REFERENCES ").append(SqlIdentifiers.qualified(fk.refSchema(), refTable))

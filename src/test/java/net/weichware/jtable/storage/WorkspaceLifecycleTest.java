@@ -187,6 +187,30 @@ class WorkspaceLifecycleTest {
     }
 
     @Test
+    void openRecoversInterruptedSaveBackupWhenTargetIsMissing(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        try (SettingsStore store = store(locator)) {
+            Path target = root.resolve("recover.jtab.mv.db");
+            try (Workspace ws = Workspace.createInMemory(locator, store)) {
+                ws.withConnection(c -> {
+                    createNoteTable(c);
+                    insertNote(c, "preserved");
+                    return null;
+                });
+                ws.markDirty();
+                ws.saveAs(target);
+            }
+            Path backup = StorageFiles.backupPath(target);
+            Files.move(target, backup);
+            try (Workspace reopened = Workspace.open(locator, store, target)) {
+                assertThat(noteValues(reopened)).containsExactly("preserved");
+            }
+            assertThat(target).isRegularFile();
+            assertThat(backup).doesNotExist();
+        }
+    }
+
+    @Test
     void freeSpaceFailureAbortsSaveBeforeTouchingTarget(@TempDir Path root) throws Exception {
         ConfigLocator locator = TestSupport.locator(root);
         try (SettingsStore store = store(locator)) {

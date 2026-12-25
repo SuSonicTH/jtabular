@@ -142,7 +142,8 @@ public final class IndexService {
             errors.add("Index name must be at most 200 characters");
         } else {
             try (PreparedStatement ps = connection.prepareStatement(
-                    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.INDEXES WHERE INDEX_SCHEMA = ? AND INDEX_NAME = ?")) {
+                    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.INDEXES "
+                            + "WHERE INDEX_SCHEMA = ? AND UPPER(INDEX_NAME) = UPPER(?)")) {
                 ps.setString(1, table.schema());
                 ps.setString(2, spec.name());
                 try (ResultSet rs = ps.executeQuery()) {
@@ -163,12 +164,21 @@ public final class IndexService {
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (int i = 0; i < spec.columns().size(); i++) {
             IndexInfo.IndexColumn column = spec.columns().get(i);
+            ColumnMeta match = column.columnName() == null ? null : meta.column(column.columnName());
+            if (match == null && column.columnName() != null && !column.columnName().isBlank()) {
+                for (ColumnMeta candidate : meta.columns()) {
+                    if (candidate.name().equalsIgnoreCase(column.columnName().trim())) {
+                        match = candidate;
+                        break;
+                    }
+                }
+            }
             if (column.columnName() == null || column.columnName().isBlank()) {
                 errors.add("Index column " + (i + 1) + " name is required");
-            } else if (meta.column(column.columnName()) == null) {
+            } else if (match == null) {
                 errors.add("Unknown column \"" + column.columnName() + "\" in " + table.displayName());
-            } else if (!seen.add(column.columnName())) {
-                errors.add("Column \"" + column.columnName() + "\" appears more than once");
+            } else if (!seen.add(match.name().toUpperCase(Locale.ROOT))) {
+                errors.add("Column \"" + match.name() + "\" appears more than once");
             }
         }
         return errors;

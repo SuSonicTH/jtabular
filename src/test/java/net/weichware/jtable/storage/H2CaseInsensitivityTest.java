@@ -1,5 +1,12 @@
 package net.weichware.jtable.storage;
 
+import net.weichware.jtable.TestSupport;
+import net.weichware.jtable.config.ConfigLocator;
+import net.weichware.jtable.config.SettingsStore;
+import net.weichware.jtable.model.ColumnMeta;
+import net.weichware.jtable.model.SchemaIntrospector;
+import net.weichware.jtable.model.TableRef;
+import net.weichware.jtable.storage.Workspace;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -38,6 +45,29 @@ class H2CaseInsensitivityTest {
         assertThat(H2Urls.fileUrl(file, true))
                 .contains(";CASE_INSENSITIVE_IDENTIFIERS=TRUE")
                 .doesNotContain("MODE=Oracle");
+    }
+
+    @Test
+    void metadataLookupResolvesTableNamesCaseInsensitively(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        SettingsStore store = new SettingsStore(locator);
+        store.initialize();
+        try (Workspace ws = Workspace.createInMemory(locator, store)) {
+            ws.withConnection(c -> {
+                try (Statement st = c.createStatement()) {
+                    st.execute("CREATE TABLE \"CiMixed\"(\"Code\" INT PRIMARY KEY, \"Label\" VARCHAR(20))");
+                }
+                assertThat(SchemaIntrospector.tableExists(c, "PUBLIC", "cimixed")).isTrue();
+                assertThat(SchemaIntrospector.tableExists(c, "public", "CIMIXED")).isTrue();
+                return null;
+            });
+            var meta = ws.loadTable(new TableRef("PUBLIC", "CIMIXED"));
+            assertThat(meta.ref()).isEqualTo(new TableRef("PUBLIC", "CiMixed"));
+            assertThat(meta.columns()).extracting(ColumnMeta::name).containsExactly("Code", "Label");
+            assertThat(meta.primaryKeyColumns()).extracting(ColumnMeta::name).containsExactly("Code");
+        } finally {
+            store.close();
+        }
     }
 
     private static void assertCaseInsensitiveIdentifiers(String url) throws Exception {

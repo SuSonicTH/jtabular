@@ -9,6 +9,8 @@ import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.model.DataCategory;
 import net.weichware.jtable.model.TypeConverter;
 import net.weichware.jtable.storage.SqlIdentifiers;
+import net.weichware.jtable.storage.StorageFiles;
+import net.weichware.jtable.storage.StorageOperations;
 import net.weichware.jtable.storage.Workspace;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -156,12 +158,7 @@ public final class ExportService {
                 case SQL -> writeSql(workspace, request, temp, counter, cancelled);
                 default -> throw new ExportException("Unsupported export format: " + request.format());
             }
-            try {
-                Files.move(temp, file, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            }
+            StorageFiles.replaceWithUniqueBackup(StorageOperations.defaults(), temp, file);
             installed = true;
         } catch (ExportCancelledException e) {
             throw e;
@@ -485,11 +482,34 @@ public final class ExportService {
         if (raw instanceof Boolean bool) {
             cell.setCellValue(bool);
         } else if (raw instanceof BigDecimal decimal) {
-            cell.setCellValue(decimal.doubleValue());
+            double d = decimal.doubleValue();
+            if (roundTrips(decimal, d)) {
+                cell.setCellValue(d);
+            } else {
+                cell.setCellValue(decimal.toPlainString());
+            }
         } else if (raw instanceof BigInteger integer) {
-            cell.setCellValue(integer.doubleValue());
+            double d = integer.doubleValue();
+            if (roundTrips(new BigDecimal(integer), d)) {
+                cell.setCellValue(d);
+            } else {
+                cell.setCellValue(integer.toString());
+            }
+        } else if (raw instanceof Long || raw instanceof Integer || raw instanceof Short || raw instanceof Byte) {
+            BigDecimal exact = BigDecimal.valueOf(((Number) raw).longValue());
+            double d = exact.doubleValue();
+            if (roundTrips(exact, d)) {
+                cell.setCellValue(d);
+            } else {
+                cell.setCellValue(exact.toPlainString());
+            }
         } else if (raw instanceof Number number) {
-            cell.setCellValue(number.doubleValue());
+            double d = number.doubleValue();
+            if (Double.isFinite(d)) {
+                cell.setCellValue(d);
+            } else {
+                cell.setCellValue(number.toString());
+            }
         } else if (raw instanceof byte[] bytes) {
             cell.setCellValue(Base64.getEncoder().encodeToString(bytes));
         } else if (raw instanceof LocalDate date) {
@@ -509,6 +529,11 @@ public final class ExportService {
         } else {
             cell.setCellValue(raw.toString());
         }
+    }
+
+    /** True when the double encodes the same decimal value Excel displays on round-trip. */
+    private static boolean roundTrips(BigDecimal exact, double value) {
+        return Double.isFinite(value) && BigDecimal.valueOf(value).compareTo(exact) == 0;
     }
 
     private static String sheetName(String requested) {

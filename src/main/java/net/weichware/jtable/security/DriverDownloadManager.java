@@ -2,6 +2,8 @@ package net.weichware.jtable.security;
 
 import net.weichware.jtable.config.ConfigLocator;
 import net.weichware.jtable.config.SettingsStore;
+import net.weichware.jtable.storage.StorageFiles;
+import net.weichware.jtable.storage.StorageOperations;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -311,11 +313,7 @@ public final class DriverDownloadManager {
                         + ": expected " + entry.sha256() + " but downloaded " + actual
                         + ". The download was discarded.");
             }
-            try {
-                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
-            }
+            StorageFiles.replaceWithUniqueBackup(StorageOperations.defaults(), temp, target);
             InstalledDriver installed = new InstalledDriver(entry.id(), entry.coordinates(), entry.version(),
                     entry.jarFileName(), entry.sha256(), entry.licenseName(), entry.licenseUrl(),
                     Instant.now().toString());

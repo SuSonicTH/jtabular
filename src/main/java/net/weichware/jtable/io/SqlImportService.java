@@ -180,6 +180,14 @@ public final class SqlImportService {
                             throw new ImportAbort(new CsvImportCancelledException(), true,
                                     statement.number(), statement.offset(), statement.sql(), true);
                         }
+                        if (TransactionControl.isRejected(statement.sql())) {
+                            String message = "Transaction control statements are not supported in SQL import "
+                                    + "(statement " + statement.number() + ", offset " + statement.offset() + ")";
+                            results.add(new StatementResult(statement.number(), statement.offset(),
+                                    statement.sql(), false, -1, message));
+                            throw new ImportAbort(new CsvImportException(message), false,
+                                    statement.number(), statement.offset(), statement.sql(), true);
+                        }
                         Statement jdbc = null;
                         try {
                             jdbc = connection.createStatement();

@@ -539,11 +539,21 @@ class TableManagementTest {
                     "INSERT INTO child VALUES (1, 1)");
             TableRef parent = new TableRef("PUBLIC", "PARENT2");
             TableMeta meta = ws.loadTable(parent);
+            List<TableModification.ColumnDef> identityCols = new ArrayList<>();
             List<TableModification.ColumnDef> cols = new ArrayList<>();
             for (ColumnMeta col : meta.columns()) {
-                cols.add(new TableModification.ColumnDef(col.name(), col.name(), TableAlterService.sqlType(col),
-                        col.nullable(), col.primaryKey(), col.identity()));
+                TableModification.ColumnDef def = new TableModification.ColumnDef(col.name(), col.name(),
+                        TableAlterService.sqlType(col), col.nullable(), col.primaryKey(), col.identity());
+                identityCols.add(def);
+                cols.add(def);
             }
+            // Case-only name submission with identical columns is a no-op even with external FKs.
+            assertThat(TableAlterService.validate(ws, new TableModification(parent, "parent2", identityCols)))
+                    .isEmpty();
+            TableAlterService.AlterResult unchanged = TableAlterService.alter(ws,
+                    new TableModification(parent, "parent2", identityCols));
+            assertThat(unchanged.newRef()).isEqualTo(parent);
+            assertThat(unchanged.rowCount()).isEqualTo(1);
             cols.add(new TableModification.ColumnDef(null, "EXTRA", "VARCHAR(5)", true, false, false));
             assertThat(TableAlterService.validate(ws, new TableModification(parent, "PARENT2", cols)))
                     .anyMatch(e -> e.contains("referenced by foreign key"));

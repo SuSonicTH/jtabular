@@ -47,33 +47,62 @@ public final class SchemaIntrospector {
     }
 
     public static boolean tableExists(Connection connection, String schema, String name) throws SQLException {
+        return resolveTable(connection, schema, name) != null;
+    }
+
+    /** Returns the on-disk casing for a table, or {@code null} when it does not exist. */
+    public static TableRef actualRef(Connection connection, TableRef ref) throws SQLException {
+        if (ref == null) {
+            return null;
+        }
+        TableIdentity identity = resolveTable(connection, ref.schema(), ref.name());
+        return identity == null ? null : new TableRef(identity.schema(), identity.name());
+    }
+
+    /** Resolved on-disk schema/table names for a case-insensitive identifier lookup. */
+    private record TableIdentity(String schema, String name) {
+    }
+
+    /**
+     * Finds a base table by schema and name using the same case-insensitive identifier
+     * rules as H2's {@code CASE_INSENSITIVE_IDENTIFIERS} mode. JDBC metadata pattern
+     * arguments are case-sensitive in H2, so filter the full table list instead of passing
+     * the requested spelling as a LIKE pattern.
+     */
+    private static TableIdentity resolveTable(Connection connection, String schema, String name)
+            throws SQLException {
+        if (schema == null || name == null) {
+            return null;
+        }
         DatabaseMetaData md = connection.getMetaData();
-        try (ResultSet rs = md.getTables(null, schema, name, new String[]{"BASE TABLE"})) {
+        try (ResultSet rs = md.getTables(null, null, "%", new String[]{"BASE TABLE"})) {
             while (rs.next()) {
-                if (name.equals(rs.getString("TABLE_NAME"))
-                        && schema.equals(rs.getString("TABLE_SCHEM"))) {
-                    return true;
+                String actualSchema = rs.getString("TABLE_SCHEM");
+                String actualName = rs.getString("TABLE_NAME");
+                if (schema.equalsIgnoreCase(actualSchema) && name.equalsIgnoreCase(actualName)) {
+                    return new TableIdentity(actualSchema, actualName);
                 }
             }
         }
-        return false;
+        return null;
     }
 
     public static TableMeta loadTable(Connection connection, TableRef ref) throws SQLException {
-        if (!tableExists(connection, ref.schema(), ref.name())) {
+        TableIdentity actual = resolveTable(connection, ref.schema(), ref.name());
+        if (actual == null) {
             throw new SQLException("Table not found: " + ref.displayName());
         }
-        Map<String, Map<String, Object>> h2Info = loadH2ColumnInfo(connection, ref);
-        Map<String, Integer> pkPositions = loadPrimaryKeyPositions(connection, ref);
+        Map<String, Map<String, Object>> h2Info = loadH2ColumnInfo(connection, actual);
+        Map<String, Integer> pkPositions = loadPrimaryKeyPositions(connection, actual);
 
         List<ColumnMeta> columns = new ArrayList<>();
         DatabaseMetaData md = connection.getMetaData();
-        try (ResultSet rs = md.getColumns(null, ref.schema(), ref.name(), "%")) {
+        try (ResultSet rs = md.getColumns(null, actual.schema(), actual.name(), "%")) {
             while (rs.next()) {
                 // JDBC treats schema/table arguments as LIKE patterns; "_" and "%" in
                 // identifiers must not pull in columns from sibling tables.
-                if (!ref.schema().equals(rs.getString("TABLE_SCHEM"))
-                        || !ref.name().equals(rs.getString("TABLE_NAME"))) {
+                if (!actual.schema().equals(rs.getString("TABLE_SCHEM"))
+                        || !actual.name().equals(rs.getString("TABLE_NAME"))) {
                     continue;
                 }
                 String name = rs.getString("COLUMN_NAME");
@@ -120,10 +149,11 @@ public final class SchemaIntrospector {
         if (columns.isEmpty()) {
             throw new SQLException("Table has no columns or was not found: " + ref.displayName());
         }
-        return new TableMeta(ref, columns);
+        return new TableMeta(new TableRef(actual.schema(), actual.name()), columns);
     }
 
-    private static Map<String, Map<String, Object>> loadH2ColumnInfo(Connection connection, TableRef ref) throws SQLException {
+    private static Map<String, Map<String, Object>> loadH2ColumnInfo(Connection connection,
+                                                                    TableIdentity ref) throws SQLException {
         Map<String, Map<String, Object>> result = new HashMap<>();
         String sql = "SELECT COLUMN_NAME, IS_NULLABLE, COLUMN_DEFAULT, IS_IDENTITY, IS_GENERATED "
                 + "FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
@@ -147,7 +177,7 @@ public final class SchemaIntrospector {
         return result;
     }
 
-    private static Map<String, Integer> loadPrimaryKeyPositions(Connection connection, TableRef ref)
+    private static Map<String, Integer> loadPrimaryKeyPositions(Connection connection, TableIdentity ref)
             throws SQLException {
         Map<String, Integer> result = new HashMap<>();
         List<Map.Entry<String, Integer>> entries = new ArrayList<>();

@@ -55,7 +55,7 @@ public final class TableAdminService {
         if (target.isBlank()) {
             throw new TableAdminException("New table name is required");
         }
-        if (target.equals(table.name())) {
+        if (target.equalsIgnoreCase(table.name())) {
             throw new TableAdminException("New table name must differ from \"" + table.name() + "\"");
         }
         if (SchemaIntrospector.isInternalName(target)) {
@@ -130,10 +130,11 @@ public final class TableAdminService {
                             String lit1, String lit2, Integer fg, Integer bg, Boolean bold, Boolean italic) {
     }
 
-    private static DeleteResult deleteOnConnection(Connection connection, TableRef table, boolean[] partial)
+    private static DeleteResult deleteOnConnection(Connection connection, TableRef requested, boolean[] partial)
             throws SQLException {
-        if (!SchemaIntrospector.tableExists(connection, table.schema(), table.name())) {
-            throw new TableAdminException("Table not found: " + table.displayName());
+        TableRef table = SchemaIntrospector.actualRef(connection, requested);
+        if (table == null) {
+            throw new TableAdminException("Table not found: " + requested.displayName());
         }
         List<ViewRow> views = new ArrayList<>();
         try (PreparedStatement ps = connection.prepareStatement(

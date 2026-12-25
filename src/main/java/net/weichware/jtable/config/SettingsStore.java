@@ -76,6 +76,9 @@ public final class SettingsStore implements AutoCloseable {
 
     /** Reads the main settings document, returning built-in defaults and recording a warning on failure. */
     public ObjectNode readSettingsWithFallback() {
+        if (isDegraded()) {
+            return newEmptySettings();
+        }
         try {
             return documents.read(SETTINGS_FILE, SCHEMA_VERSION)
                     .orElseGet(() -> newEmptySettings());
@@ -87,11 +90,17 @@ public final class SettingsStore implements AutoCloseable {
 
     /** Reads the main settings document; failures are reported rather than hidden. */
     public ObjectNode readSettings() {
+        if (isDegraded()) {
+            return newEmptySettings();
+        }
         return documents.read(SETTINGS_FILE, SCHEMA_VERSION).orElseGet(this::newEmptySettings);
     }
 
     /** Atomically updates the main settings document. */
     public <T> T updateSettings(Function<ObjectNode, T> update) {
+        if (isDegraded()) {
+            throw new SettingsException("Settings storage is unavailable: " + degradedReason);
+        }
         return documents.update(SETTINGS_FILE, SCHEMA_VERSION, update);
     }
 

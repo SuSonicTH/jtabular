@@ -110,7 +110,7 @@ public final class ForeignImportService {
                 throw new ForeignImportException("Target table names starting with _jtabular_ are reserved: "
                         + table.targetTable());
             }
-            if (!targetTables.add(table.targetTable())) {
+            if (!targetTables.add(table.targetTable().trim().toUpperCase(Locale.ROOT))) {
                 throw new ForeignImportException("Duplicate target table name: " + table.targetTable());
             }
             if (table.columns().isEmpty()) {
@@ -131,7 +131,7 @@ public final class ForeignImportService {
                     throw new ForeignImportException("Target column names starting with _jtabular_ are reserved: "
                             + column.targetName());
                 }
-                if (!targetColumns.add(column.targetName())) {
+                if (!targetColumns.add(column.targetName().trim().toUpperCase(Locale.ROOT))) {
                     throw new ForeignImportException("Duplicate target column name \"" + column.targetName()
                             + "\" in table \"" + table.targetTable() + "\"");
                 }
@@ -549,6 +549,9 @@ public final class ForeignImportService {
         return leftover;
     }
 
+    /** Bounds one LOB value fetched into memory for a target INSERT batch. */
+    private static final long MAX_LOB_BYTES = 64L * 1024 * 1024;
+
     private static Object readSourceValue(ResultSet rs, int index) throws SQLException {
         Object raw = rs.getObject(index);
         if (raw == null) {
@@ -556,7 +559,12 @@ public final class ForeignImportService {
         }
         if (raw instanceof Clob clob) {
             try {
-                return clob.getSubString(1, Math.toIntExact(clob.length()));
+                long length = clob.length();
+                if (length > MAX_LOB_BYTES) {
+                    throw new SQLException("LOB value too large (" + length + " characters; maximum supported is "
+                            + MAX_LOB_BYTES + ")");
+                }
+                return clob.getSubString(1, (int) length);
             } finally {
                 try {
                     clob.free();
@@ -568,8 +576,9 @@ public final class ForeignImportService {
         if (raw instanceof Blob blob) {
             try {
                 long length = blob.length();
-                if (length > Integer.MAX_VALUE) {
-                    throw new SQLException("LOB value too large: " + length + " bytes");
+                if (length > MAX_LOB_BYTES) {
+                    throw new SQLException("LOB value too large (" + length + " bytes; maximum supported is "
+                            + MAX_LOB_BYTES + ")");
                 }
                 return blob.getBytes(1, (int) length);
             } finally {
@@ -582,7 +591,28 @@ public final class ForeignImportService {
         }
         if (raw instanceof SQLXML xml) {
             try {
-                return xml.getString();
+                java.io.Reader reader = xml.getCharacterStream();
+                if (reader == null) {
+                    throw new SQLException("Could not read SQLXML value: the JDBC driver did not provide a "
+                            + "character stream");
+                }
+                try (java.io.Reader bounded = reader) {
+                    StringBuilder value = new StringBuilder();
+                    char[] buffer = new char[8192];
+                    long total = 0;
+                    int read;
+                    while ((read = bounded.read(buffer)) != -1) {
+                        total += read;
+                        if (total > MAX_LOB_BYTES) {
+                            throw new SQLException("SQLXML value too large (more than "
+                                    + MAX_LOB_BYTES + " characters)");
+                        }
+                        value.append(buffer, 0, read);
+                    }
+                    return value.toString();
+                } catch (java.io.IOException e) {
+                    throw new SQLException("Could not read SQLXML value: " + e.getMessage(), e);
+                }
             } finally {
                 try {
                     xml.free();

@@ -99,6 +99,8 @@ public final class JdbcConnectionFactory implements AutoCloseable {
         if (user != null && !user.isBlank()) {
             props.setProperty("user", user);
         }
+        // JDBC requires a String password property; the char[] copy is cleared in finally.
+        // Remove the property as soon as the driver call returns so this map does not retain it.
         if (password != null && password.length > 0) {
             props.setProperty("password", new String(password));
         }
@@ -120,6 +122,7 @@ public final class JdbcConnectionFactory implements AutoCloseable {
             }
             return connection;
         } finally {
+            props.remove("password");
             SecretStore.clear(password);
         }
     }

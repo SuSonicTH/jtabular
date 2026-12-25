@@ -132,6 +132,9 @@ public final class ConnectionsPanel extends JPanel {
         refresh();
     }
 
+    private record SavePrep(List<String> errors, boolean hasExistingSecret) {
+    }
+
     private record RefreshData(List<ConnectionProfile> profiles, boolean masterSet, boolean unlocked,
                                String error) {
     }
@@ -233,7 +236,11 @@ public final class ConnectionsPanel extends JPanel {
             return;
         }
         try {
-            context.connectionProfiles().delete(profile.id());
+            CredentialPrompts.runBackground(this, "Delete connection profile",
+                    "Deleting connection profile…", () -> {
+                        context.connectionProfiles().delete(profile.id());
+                        return null;
+                    });
             statusLabel.setText("Deleted connection profile \"" + profile.name() + "\"");
             refresh();
         } catch (RuntimeException e) {
@@ -362,21 +369,25 @@ public final class ConnectionsPanel extends JPanel {
                     urlField.getText(), userField.getText(), rememberCheck.isSelected(), "password");
             char[] password = passwordField.getPassword();
             try {
-                List<ConnectionProfile> existingList;
-                try {
-                    existingList = context.connectionProfiles().list();
-                } catch (RuntimeException ex) {
-                    existingList = List.of();
-                }
-                List<String> errors = ConnectionProfileRepository.validate(candidate, existingList);
-                if (!errors.isEmpty()) {
-                    JOptionPane.showMessageDialog(dialog, String.join("\n", errors),
+                SavePrep prep = CredentialPrompts.runBackground(dialog, "Save connection profile",
+                        "Checking connection profile…", () -> {
+                            List<ConnectionProfile> existingList;
+                            try {
+                                existingList = context.connectionProfiles().list();
+                            } catch (RuntimeException ex) {
+                                existingList = List.of();
+                            }
+                            List<String> errors = ConnectionProfileRepository.validate(candidate, existingList);
+                            boolean hasExistingSecret = existing != null && existing.hasSavedSecret()
+                                    && context.secretStore().hasSecret(existing.id(), existing.secretRef());
+                            return new SavePrep(errors, hasExistingSecret);
+                        });
+                if (!prep.errors().isEmpty()) {
+                    JOptionPane.showMessageDialog(dialog, String.join("\n", prep.errors()),
                             "Invalid connection profile", JOptionPane.WARNING_MESSAGE);
                     return;
                 }
-                boolean hasExistingSecret = existing != null && existing.hasSavedSecret()
-                        && context.secretStore().hasSecret(existing.id(), existing.secretRef());
-                if (candidate.rememberPassword() && password.length == 0 && !hasExistingSecret) {
+                if (candidate.rememberPassword() && password.length == 0 && !prep.hasExistingSecret()) {
                     JOptionPane.showMessageDialog(dialog,
                             "Enter a password to remember, or uncheck Remember password.",
                             "Password required", JOptionPane.WARNING_MESSAGE);
@@ -397,7 +408,10 @@ public final class ConnectionsPanel extends JPanel {
                         encrypted = context.secretStore().encryptSecret(candidate.id(), "password", password);
                     }
                     // Profile row and remembered secret are saved/deleted in one settings transaction.
-                    ConnectionProfile saved = context.connectionProfiles().save(candidate, encrypted);
+                    SecretStore.EncryptedSecret savedSecret = encrypted;
+                    ConnectionProfile saved = CredentialPrompts.runBackground(dialog, "Save connection profile",
+                            "Saving connection profile…",
+                            () -> context.connectionProfiles().save(candidate, savedSecret));
                     dialog.dispose();
                     statusLabel.setText("Saved connection profile \"" + saved.name() + "\"");
                     refresh();

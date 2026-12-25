@@ -69,6 +69,22 @@ class StorageFilesTest {
     }
 
     @Test
+    void uniqueBackupPreservesPreExistingSiblingBak(@TempDir Path dir) throws Exception {
+        Path target = dir.resolve("report.csv");
+        Path temp = dir.resolve(".report.csv.tmp-3");
+        Files.writeString(target, "OLD");
+        Files.writeString(temp, "NEW");
+        Files.writeString(dir.resolve("report.csv.bak"), "USER-BACKUP");
+        StorageFiles.replaceWithUniqueBackup(opsFailingAtomic(AtomicMoveNotSupportedException.class), temp, target);
+        assertThat(Files.readString(target)).isEqualTo("NEW");
+        assertThat(Files.readString(dir.resolve("report.csv.bak"))).isEqualTo("USER-BACKUP");
+        try (var files = Files.list(dir)) {
+            assertThat(files.map(p -> p.getFileName().toString()).toList())
+                    .noneMatch(n -> n.startsWith(".report.csv.bak-"));
+        }
+    }
+
+    @Test
     void freeSpaceFormulaAndErrorMessage() throws Exception {
         long mb = 1024L * 1024;
         assertThat(StorageFiles.requiredFreeSpace(100 * mb)).isEqualTo(164 * mb);

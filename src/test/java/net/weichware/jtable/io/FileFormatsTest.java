@@ -305,6 +305,41 @@ class FileFormatsTest {
             assertThat(cancelledResult.success()).isFalse();
             assertThat(cancelledResult.executedCount()).isZero();
             assertThat(ws.listTables()).extracting(TableRef::name).doesNotContain("NEVER_T");
+
+            // Transaction-control statements are rejected instead of committing partial work.
+            SqlImportService.ImportResult txControl = SqlImportService.execute(ws,
+                    "CREATE TABLE tx_never(id INT);\nCOMMIT;\nCREATE TABLE tx_after(id INT)", null, () -> false);
+            assertThat(txControl.success()).isFalse();
+            assertThat(txControl.failedNumber()).isEqualTo(2);
+            assertThat(txControl.errorMessage()).contains("Transaction control");
+            assertThat(txControl.executedCount()).isEqualTo(1);
+            assertThat(ws.listTables()).extracting(TableRef::name)
+                    .contains("TX_NEVER").doesNotContain("TX_AFTER");
+        }
+    }
+
+    @Test
+    void exportsLargeExactNumbersToXlsxWithoutDoubleRounding(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        try (SettingsStore store = new SettingsStore(locator);
+             Workspace ws = Workspace.createInMemory(locator, store)) {
+            ws.withConnection(c -> {
+                try (Statement st = c.createStatement()) {
+                    st.execute("CREATE TABLE precise(v DECIMAL(38,10))");
+                    st.execute("INSERT INTO precise VALUES (12345678901234567890.1234567890)");
+                }
+                return null;
+            });
+            Path xlsx = root.resolve("precise.xlsx");
+            ExportSource source = ExportSource.baseTable(ws, ws.loadTable(new TableRef("PUBLIC", "PRECISE")),
+                    FilterSet.empty(), List.of());
+            ExportService.export(ws, new ExportRequest(xlsx, ExportFormat.XLSX, source, true,
+                    StandardCharsets.UTF_8, ',', '"', "", false, "Precise", null, null), null, () -> false);
+            try (XSSFWorkbook wb = new XSSFWorkbook(Files.newInputStream(xlsx))) {
+                var cell = wb.getSheetAt(0).getRow(1).getCell(0);
+                assertThat(cell.getCellType()).isEqualTo(org.apache.poi.ss.usermodel.CellType.STRING);
+                assertThat(cell.getStringCellValue()).isEqualTo("12345678901234567890.1234567890");
+            }
         }
     }
 

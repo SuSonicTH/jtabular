@@ -267,6 +267,21 @@ class ForeignImportTest {
             assertThatThrownBy(() -> ForeignImportService.validateConfig(peopleConfig, fx.workspace()))
                     .isInstanceOf(ForeignImportService.ForeignImportException.class)
                     .hasMessageContaining("already exists");
+            ForeignImportConfig caseDuplicateTables = new ForeignImportConfig(List.of(
+                    new ForeignImportConfig.ForeignTableSpec("PUBLIC", "PEOPLE", "CopyTarget", List.of(
+                            new ForeignImportConfig.ForeignColumnSpec("ID", "ID", "INTEGER"))),
+                    new ForeignImportConfig.ForeignTableSpec("PUBLIC", "NUMBERS", "copytarget", List.of(
+                            new ForeignImportConfig.ForeignColumnSpec("ID", "ID", "BIGINT")))));
+            assertThatThrownBy(() -> ForeignImportService.validateConfig(caseDuplicateTables, fx.workspace()))
+                    .isInstanceOf(ForeignImportService.ForeignImportException.class)
+                    .hasMessageContaining("Duplicate target table name");
+            ForeignImportConfig caseDuplicateColumns = new ForeignImportConfig(List.of(
+                    new ForeignImportConfig.ForeignTableSpec("PUBLIC", "PEOPLE", "CopyColumns", List.of(
+                            new ForeignImportConfig.ForeignColumnSpec("ID", "Id", "INTEGER"),
+                            new ForeignImportConfig.ForeignColumnSpec("NAME", "ID", "VARCHAR(50)")))));
+            assertThatThrownBy(() -> ForeignImportService.validateConfig(caseDuplicateColumns, fx.workspace()))
+                    .isInstanceOf(ForeignImportService.ForeignImportException.class)
+                    .hasMessageContaining("Duplicate target column name");
         } finally {
             fx.workspace().close();
             fx.store().close();

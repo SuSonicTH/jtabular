@@ -184,9 +184,6 @@ public final class Workspace implements AutoCloseable {
                                  StorageOperations ops) {
         StorageOperations operations = ops == null ? StorageOperations.defaults() : ops;
         Path physical = ProjectFiles.physicalPath(input);
-        if (!Files.isRegularFile(physical)) {
-            throw new StorageException("Project file not found: " + physical);
-        }
         SidecarLock sidecar;
         try {
             sidecar = SidecarLock.acquire(physical);
@@ -196,6 +193,12 @@ public final class Workspace implements AutoCloseable {
         Path workspaceDir = null;
         WorkspaceLock lock = null;
         try {
+            // Hold the sidecar lock while recovering: another instance may be mid-Save and
+            // must not have its newly installed target overwritten by stale recovery.
+            recoverInterruptedReplace(physical);
+            if (!Files.isRegularFile(physical)) {
+                throw new StorageException("Project file not found: " + physical);
+            }
             long sourceSize = Files.size(physical);
             Path root = config.workspaceCacheDir();
             Files.createDirectories(root);
@@ -235,6 +238,27 @@ public final class Workspace implements AutoCloseable {
             closeQuietly(sidecar);
             deleteQuietly(workspaceDir);
             throw e;
+        }
+    }
+
+    /**
+     * Restores the portable-replace backup when a previous Save crashed after moving the
+     * original target aside but before installing the new file.
+     */
+    private static void recoverInterruptedReplace(Path physical) {
+        if (Files.isRegularFile(physical)) {
+            return;
+        }
+        Path backup = StorageFiles.backupPath(physical);
+        if (!Files.isRegularFile(backup)) {
+            return;
+        }
+        try {
+            Files.move(backup, physical, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            LOG.warn("Recovered interrupted save backup {} -> {}", backup, physical);
+        } catch (IOException e) {
+            throw new StorageException("Could not recover interrupted save backup " + backup + ": "
+                    + e.getMessage(), e);
         }
     }
 
@@ -1134,10 +1158,10 @@ public final class Workspace implements AutoCloseable {
             try {
                 ops.copy(source, temp);
                 ops.forceFile(temp);
-                StorageFiles.replaceWithFallback(ops, temp, target);
-                ops.forceDirectory(parent);
+                // Reopen/verify the private workspace before replacing the user's target: a
+                // failure here must leave the original project file untouched.
                 verifyWorkspaceOpen();
-
+                StorageFiles.replaceWithFallback(ops, temp, target);
                 temp = null;
                 SidecarLock oldLock = targetLock;
                 Path oldTarget = targetFile;
