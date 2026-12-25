@@ -4,7 +4,7 @@ This guide shows how to bring tabular files into a project and write grid data b
 
 ## Import a CSV or TSV file
 
-1. Choose **File → Import CSV/TSV…**.
+1. Choose **File → Import → CSV/TSV…**.
 2. Select the file in the file chooser.
 3. In the import wizard, review the detected charset, delimiter, quote character, header row,
    and trimming options. Choose the decimal and thousands separators used by numeric values;
@@ -45,7 +45,7 @@ table intact.
 
 ## Import JSON or NDJSON
 
-1. Choose **File → Import JSON/NDJSON…**.
+1. Choose **File → Import → JSON/NDJSON…**.
 2. Select the file and follow the wizard.
 3. Review the detected columns, types, and preview. Missing keys become NULL; nested values are
    imported as JSON text.
@@ -53,7 +53,7 @@ table intact.
 
 ## Import XLSX
 
-1. Choose **File → Import XLSX…**.
+1. Choose **File → Import → XLSX…**.
 2. Select the workbook and choose the worksheet to import.
 3. Review the header detection, preview, and inferred column types. The column table matches
    CSV import: edit names, types, format patterns, nullable, primary key and identity (integer
@@ -67,7 +67,7 @@ table intact.
 
 ## Import a SQL script
 
-1. Choose **File → Import SQL Script…**.
+1. Choose **File → Import → SQL Script…**.
 2. Select the `.sql` file.
 3. Review the statements and choose how to run them.
 4. If a statement fails, use the offered recovery actions:
@@ -87,16 +87,18 @@ importing tables.
 
 1. Open the table, view, or SQL result tab you want to export.
 2. Choose **File → Export…**.
-3. Choose the format: CSV, TSV, JSON array, NDJSON, XLSX, or H2 SQL script.
-4. Choose whether to export the current filtered/sorted state or the raw data.
-5. Enable **Selected rows only** to export just the rows currently selected in the grid;
-   selection export uses the current filtered/sorted display order. **Include header row**
-   still controls headers.
-6. Set format options such as header row, delimiter, quote character, encoding, NULL text, and
-   whether to use formatted display values.
-7. Choose the output file and click **Export**. Alternatively, for text formats (CSV, TSV,
-   JSON, NDJSON, SQL), click **Export to clipboard** to copy the same output without writing a
-   file. Clipboard export is disabled for XLSX.
+3. Choose a format tab: CSV, TSV, JSON array, NDJSON, XLSX, or H2 SQL script. Each tab shows
+   only the options that apply to that format.
+4. Choose whether to export the current filtered/sorted state or the raw data. This choice is
+   independent of **Selected rows only**: when selected-only is enabled, the selected records
+   are filtered from the chosen source and appear in that source's order.
+5. For CSV and TSV, choose the delimiter (comma, semicolon, tab, pipe, or NUL), quote character,
+   line ending (LF or CRLF), encoding, header option, NULL text, and whether to use formatted
+   display values. JSON and NDJSON offer formatted values; XLSX offers the sheet name, header,
+   and formatted values; SQL always uses UTF-8 and raw values.
+6. Choose the output file and click **Export**. For text formats (CSV, TSV, JSON, NDJSON, SQL),
+   click **Export to clipboard** to copy the same output without writing a file. The clipboard
+   button is not shown for XLSX.
 
 Exports write to a temporary file and atomically replace the target on success. If you cancel or
 an error occurs, the existing target file is preserved.

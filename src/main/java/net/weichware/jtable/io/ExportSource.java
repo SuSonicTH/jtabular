@@ -55,36 +55,61 @@ public interface ExportSource {
     }
 
     /**
-     * Restricts any source in its current stream order to the selected zero-based row
-     * indices. Selected indices are sorted and de-duplicated; streaming stops after the last
-     * selected row.
+     * Restricts a target source to the records selected in another source view, preserving the
+     * target's order. Selected rows are identified by their complete exported values (with
+     * occurrence counts for duplicate rows), so the selection can be applied independently of
+     * header filters and sorting. Selected zero-based display indices are sorted and
+     * de-duplicated.
      */
-    static ExportSource selected(ExportSource delegate, int[] displayRows) {
+    static ExportSource selected(ExportSource displaySource, ExportSource targetSource, int[] displayRows) {
         int[] sorted = java.util.Arrays.stream(displayRows == null ? new int[0] : displayRows)
                 .filter(index -> index >= 0)
                 .distinct()
                 .sorted()
                 .toArray();
-        return new SelectedSource(delegate, sorted);
+        return new SelectedSource(displaySource, targetSource, sorted);
+    }
+
+    /** Restricts a source in its own stream order to the selected zero-based row indices. */
+    static ExportSource selected(ExportSource source, int[] displayRows) {
+        return selected(source, source, displayRows);
+    }
+
+    record RowKey(Object[] values) {
+        public RowKey {
+            values = values == null ? new Object[0] : values.clone();
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof RowKey key && java.util.Arrays.deepEquals(values, key.values);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Arrays.deepHashCode(values);
+        }
     }
 
     final class SelectedSource implements ExportSource {
-        private final ExportSource delegate;
+        private final ExportSource displaySource;
+        private final ExportSource targetSource;
         private final int[] displayRows;
 
-        SelectedSource(ExportSource delegate, int[] displayRows) {
-            this.delegate = delegate;
+        SelectedSource(ExportSource displaySource, ExportSource targetSource, int[] displayRows) {
+            this.displaySource = displaySource;
+            this.targetSource = targetSource;
             this.displayRows = displayRows;
         }
 
         @Override
         public List<ColumnMeta> columns() {
-            return delegate.columns();
+            return targetSource.columns();
         }
 
         @Override
         public String suggestedTableName() {
-            return delegate.suggestedTableName();
+            return targetSource.suggestedTableName();
         }
 
         @Override
@@ -93,32 +118,63 @@ public interface ExportSource {
             if (displayRows.length == 0) {
                 return;
             }
-            class Exhausted extends RuntimeException {
-            }
+            java.util.Map<RowKey, Integer> remaining = new java.util.HashMap<>();
             int[] next = {0};
             long[] ordinal = {0};
             try {
-                delegate.stream(workspace, cancelled, values -> {
+                displaySource.stream(workspace, cancelled, values -> {
                     long index = ordinal[0]++;
                     while (next[0] < displayRows.length && displayRows[next[0]] < index) {
                         next[0]++;
                     }
                     if (next[0] < displayRows.length && displayRows[next[0]] == index) {
                         next[0]++;
-                        consumer.accept(values);
+                        remaining.merge(new RowKey(values), 1, Integer::sum);
                         if (next[0] >= displayRows.length) {
-                            throw new Exhausted();
+                            throw new SelectionComplete();
                         }
                     }
                 });
-            } catch (Exhausted ignored) {
-                // All selected rows have been consumed.
+            } catch (SelectionComplete ignored) {
+                // All requested display rows have been identified.
+            }
+            if (remaining.isEmpty()) {
+                return;
+            }
+            int[] left = {remaining.values().stream().mapToInt(Integer::intValue).sum()};
+            try {
+                targetSource.stream(workspace, cancelled, values -> {
+                    RowKey key = new RowKey(values);
+                    Integer count = remaining.get(key);
+                    if (count == null || count == 0) {
+                        return;
+                    }
+                    remaining.put(key, count - 1);
+                    left[0]--;
+                    consumer.accept(values);
+                    if (left[0] == 0) {
+                        throw new SelectionComplete();
+                    }
+                });
+            } catch (SelectionComplete ignored) {
+                // All selected records have been written.
             }
         }
 
         @Override
         public void close() {
-            delegate.close();
+            displaySource.close();
+            if (targetSource != displaySource) {
+                targetSource.close();
+            }
+        }
+
+        private static final class SelectionComplete extends RuntimeException {
+            private static final long serialVersionUID = 1L;
+
+            private SelectionComplete() {
+                super(null, null, false, false);
+            }
         }
     }
 

@@ -13,11 +13,10 @@ import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.storage.Workspace;
 
+import net.weichware.jtable.ui.ExportOptionsTabs;
 import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
-import javax.swing.JCheckBox;
-import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
@@ -28,10 +27,9 @@ import javax.swing.SwingUtilities;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
 import java.awt.Component;
-import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
+import java.awt.FlowLayout;
 import java.awt.GridBagLayout;
-import java.awt.Insets;
 import java.awt.Window;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -61,23 +59,10 @@ public final class PivotExportDialog {
         JDialog dialog = new JDialog(owner, "Export Pivot", JDialog.ModalityType.APPLICATION_MODAL);
         dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
 
-        JComboBox<ExportFormat> formatCombo = new JComboBox<>(ExportFormat.values());
-        formatCombo.setRenderer(new javax.swing.DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(javax.swing.JList<?> list, Object value, int index,
-                                                          boolean selected, boolean cellFocus) {
-                return super.getListCellRendererComponent(list,
-                        value instanceof ExportFormat f ? f.displayName() : value, index, selected, cellFocus);
-            }
-        });
         JTextField fileField = new JTextField(32);
         JButton browseButton = new JButton("Browse…");
-        JCheckBox headerCheck = new JCheckBox("Include visible pivot header row(s)", true);
-        JCheckBox formattedCheck = new JCheckBox("Formatted values (percent/number formats)", true);
-        JTextField delimiterField = new JTextField(",", 3);
-        JTextField quoteField = new JTextField("\"", 3);
-        JTextField nullField = new JTextField("", 10);
-        JTextField sheetField = new JTextField("Pivot", 16);
+        ExportOptionsTabs formatTabs = new ExportOptionsTabs(
+                "Include visible pivot header row(s)", true, "Pivot");
         JLabel hintLabel = new JLabel("Exports visible rows and columns, including subtotals/grand totals and "
                 + "expanded/collapsed state.");
 
@@ -87,57 +72,31 @@ public final class PivotExportDialog {
         UiSizing.setInsets(gc, 3, 4, 3, 4);
         gc.anchor = GridBagConstraints.WEST;
         gc.fill = GridBagConstraints.HORIZONTAL;
-        int row = 0;
-        add(panel, gc, row++, "Format:", formatCombo, 3);
         JPanel filePanel = new JPanel(new BorderLayout(4, 0));
         filePanel.add(fileField, BorderLayout.CENTER);
         filePanel.add(browseButton, BorderLayout.EAST);
-        add(panel, gc, row++, "Output file:", filePanel, 3);
-        gc.gridx = 1;
-        gc.gridy = row++;
-        gc.gridwidth = 3;
-        panel.add(headerCheck, gc);
-        gc.gridy = row++;
-        panel.add(formattedCheck, gc);
-        JPanel options = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-        options.add(new JLabel("Delimiter:"));
-        options.add(delimiterField);
-        options.add(new JLabel("Quote:"));
-        options.add(quoteField);
-        options.add(new JLabel("NULL text:"));
-        options.add(nullField);
-        add(panel, gc, row++, "CSV/TSV options:", options, 3);
-        add(panel, gc, row++, "XLSX sheet name:", sheetField, 1);
         gc.gridx = 0;
-        gc.gridy = row++;
-        gc.gridwidth = 4;
+        gc.gridy = 0;
+        gc.gridwidth = 1;
+        gc.weightx = 0;
+        panel.add(new JLabel("Output file:"), gc);
+        gc.gridx = 1;
+        gc.weightx = 1;
+        panel.add(filePanel, gc);
+        gc.gridx = 0;
+        gc.gridy = 1;
+        gc.gridwidth = 2;
+        gc.weightx = 1;
+        gc.weighty = 1;
+        gc.fill = GridBagConstraints.BOTH;
+        panel.add(formatTabs, gc);
+        gc.gridy = 2;
+        gc.weighty = 0;
+        gc.fill = GridBagConstraints.HORIZONTAL;
         panel.add(hintLabel, gc);
 
-        Runnable syncOptions = () -> {
-            ExportFormat format = (ExportFormat) formatCombo.getSelectedItem();
-            boolean delimited = format == ExportFormat.CSV || format == ExportFormat.TSV;
-            delimiterField.setEnabled(delimited);
-            quoteField.setEnabled(delimited);
-            nullField.setEnabled(delimited || format == ExportFormat.JSON
-                    || format == ExportFormat.NDJSON);
-            sheetField.setEnabled(format == ExportFormat.XLSX);
-            formattedCheck.setEnabled(format != ExportFormat.SQL);
-            if (format == ExportFormat.SQL) {
-                formattedCheck.setSelected(false);
-            }
-            if (format == ExportFormat.TSV) {
-                if (delimiterField.getText().equals(",") || delimiterField.getText().isBlank()) {
-                    delimiterField.setText("\\t");
-                }
-            } else if (delimiterField.getText().equals("\\t")) {
-                delimiterField.setText(",");
-            }
-        };
-        formatCombo.addActionListener(e -> syncOptions.run());
-        syncOptions.run();
-
         browseButton.addActionListener(e -> {
-            ExportFormat format = (ExportFormat) formatCombo.getSelectedItem();
+            ExportFormat format = formatTabs.selectedFormat();
             JFileChooser chooser = new JFileChooser();
             chooser.setDialogTitle("Export Pivot to File");
             chooser.setFileFilter(new FileNameExtensionFilter(format.displayName() + " (*"
@@ -161,7 +120,7 @@ public final class PivotExportDialog {
         buttons.add(cancelButton);
         cancelButton.addActionListener(e -> dialog.dispose());
         exportButton.addActionListener(e -> {
-            ExportFormat format = (ExportFormat) formatCombo.getSelectedItem();
+            ExportFormat format = formatTabs.selectedFormat();
             String pathText = fileField.getText() == null ? "" : fileField.getText().trim();
             if (pathText.isEmpty()) {
                 JOptionPane.showMessageDialog(dialog, "Choose an output file.", "Export",
@@ -180,21 +139,9 @@ public final class PivotExportDialog {
                     return;
                 }
             }
-            char delimiter;
-            char quote;
-            try {
-                delimiter = parseChar(delimiterField.getText(), format == ExportFormat.TSV ? '\t' : ',');
-                quote = parseChar(quoteField.getText(), '"');
-            } catch (RuntimeException ex) {
-                JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Invalid export options",
-                        JOptionPane.WARNING_MESSAGE);
-                return;
-            }
             PivotExport export = buildExport(tab);
-            ExportRequest request = new ExportRequest(file, format, export.source(),
-                    headerCheck.isSelected(), StandardCharsets.UTF_8, delimiter, quote,
-                    nullField.getText(), formattedCheck.isSelected(), sheetField.getText().trim(),
-                    export.layout(), tab.formats());
+            ExportRequest request = formatTabs.buildRequest(file, export.source(), export.layout(),
+                    tab.formats());
             dialog.dispose();
             if (context == null) {
                 return;
@@ -211,33 +158,9 @@ public final class PivotExportDialog {
         content.add(panel, BorderLayout.CENTER);
         content.add(buttons, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        dialog.pack();
+        UiSizing.setWindowSize(dialog, 620, 380);
         dialog.setLocationRelativeTo(parent);
         dialog.setVisible(true);
-    }
-
-    private static void add(JPanel panel, GridBagConstraints gc, int row, String label, Component field,
-                            int width) {
-        gc.gridx = 0;
-        gc.gridy = row;
-        gc.gridwidth = 1;
-        gc.weightx = 0;
-        panel.add(new JLabel(label), gc);
-        gc.gridx = 1;
-        gc.gridwidth = width;
-        gc.weightx = 1;
-        panel.add(field, gc);
-    }
-
-    private static char parseChar(String text, char fallback) {
-        if (text == null || text.isEmpty()) {
-            return fallback;
-        }
-        String value = text.equals("\\t") ? "\t" : text;
-        if (value.length() != 1) {
-            throw new IllegalArgumentException("Expected a single character, got: " + text);
-        }
-        return value.charAt(0);
     }
 
     record PivotExport(ExportSource source, ColumnDisplayLayout layout) {

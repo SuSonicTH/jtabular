@@ -308,7 +308,7 @@ public final class ExportService {
                 cells.add(new DelimitedCell(ref.column().name(), false));
             }
             writer.write(delimitedRow(cells, request.delimiter(), request.quote(),
-                    request.nullRepresentation()));
+                    request.nullRepresentation(), request.lineEnding()));
         }
         request.source().stream(workspace, cancelled, values -> {
             List<DelimitedCell> cells = new ArrayList<>(columns.size());
@@ -321,14 +321,14 @@ public final class ExportService {
                 }
             }
             writer.write(delimitedRow(cells, request.delimiter(), request.quote(),
-                    request.nullRepresentation()));
+                    request.nullRepresentation(), request.lineEnding()));
             counter.increment();
         });
         writer.flush();
     }
 
     private static String delimitedRow(List<DelimitedCell> cells, char delimiter, char quote,
-                                       String nullRepresentation) {
+                                       String nullRepresentation, ExportLineEnding lineEnding) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < cells.size(); i++) {
             if (i > 0) {
@@ -355,7 +355,7 @@ public final class ExportService {
                 sb.append(cell);
             }
         }
-        sb.append('\n');
+        sb.append(lineEnding.sequence());
         return sb.toString();
     }
 
