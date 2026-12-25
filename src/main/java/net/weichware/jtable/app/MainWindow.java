@@ -169,6 +169,11 @@ public final class MainWindow extends JFrame {
     private Runnable pendingContinuation;
     private javax.swing.Timer pendingWaitTimer;
 
+    static final KeyStroke TOGGLE_EXPLORER_ACCELERATOR =
+            KeyStroke.getKeyStroke(KeyEvent.VK_E, InputEvent.ALT_DOWN_MASK);
+    static final KeyStroke TOGGLE_SQL_CONSOLE_ACCELERATOR =
+            KeyStroke.getKeyStroke(KeyEvent.VK_S, InputEvent.ALT_DOWN_MASK);
+
     public MainWindow(AppContext context) {
         super("jtabular");
         this.context = context;
@@ -259,24 +264,16 @@ public final class MainWindow extends JFrame {
         saveAsItem.addActionListener(e -> requestSaveAs());
         fileMenu.add(saveAsItem);
         fileMenu.addSeparator();
-        JMenu importMenu = new JMenu("Import");
-        importMenu.setMnemonic(KeyEvent.VK_I);
-        importItem = new JMenuItem("CSV/TSV…");
-        importItem.addActionListener(e -> requestImportCsv());
-        importMenu.add(importItem);
-        importJsonItem = new JMenuItem("JSON/NDJSON…");
-        importJsonItem.addActionListener(e -> requestImportStructured(ImportFormat.JSON));
-        importMenu.add(importJsonItem);
-        importXlsxItem = new JMenuItem("XLSX…");
-        importXlsxItem.addActionListener(e -> requestImportStructured(ImportFormat.XLSX));
-        importMenu.add(importXlsxItem);
-        importSqlItem = new JMenuItem("SQL Script…");
-        importSqlItem.addActionListener(e -> requestImportSql());
-        importMenu.add(importSqlItem);
-        importForeignItem = new JMenuItem("From Database…");
-        importForeignItem.addActionListener(e -> requestImportForeign());
-        importMenu.add(importForeignItem);
-        fileMenu.add(importMenu);
+        ImportMenu importMenu = new ImportMenu(this::requestImportCsv,
+                () -> requestImportStructured(ImportFormat.JSON),
+                () -> requestImportStructured(ImportFormat.XLSX),
+                this::requestImportSql, this::requestImportForeign);
+        importItem = importMenu.csvItem;
+        importJsonItem = importMenu.jsonItem;
+        importXlsxItem = importMenu.xlsxItem;
+        importSqlItem = importMenu.sqlItem;
+        importForeignItem = importMenu.foreignItem;
+        fileMenu.add(importMenu.menu);
         exportItem = new JMenuItem("Export…");
         exportItem.addActionListener(e -> requestExport());
         fileMenu.add(exportItem);
@@ -376,7 +373,7 @@ public final class MainWindow extends JFrame {
         JMenu viewMenu = new JMenu("View");
         viewMenu.setMnemonic(KeyEvent.VK_V);
         leftPanelItem = new JCheckBoxMenuItem("Left Panel", true);
-        leftPanelItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_E, InputEvent.ALT_DOWN_MASK));
+        leftPanelItem.setAccelerator(TOGGLE_EXPLORER_ACCELERATOR);
         leftPanelItem.addActionListener(e -> {
             if (updatingUi) {
                 return;
@@ -387,7 +384,7 @@ public final class MainWindow extends JFrame {
         viewMenu.add(leftPanelItem);
         sqlDockItem = new JCheckBoxMenuItem("SQL Console",
                 "true".equalsIgnoreCase(context.uiState(UI_SQL_DOCK, "false")));
-        sqlDockItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S, InputEvent.ALT_DOWN_MASK));
+        sqlDockItem.setAccelerator(TOGGLE_SQL_CONSOLE_ACCELERATOR);
         sqlDockItem.addActionListener(e -> {
             if (updatingUi) {
                 return;

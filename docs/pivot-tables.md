@@ -117,4 +117,5 @@ columns, their settings and rules are removed and new columns are appended with 
   subtotals and grand totals) to CSV, TSV, JSON, NDJSON, XLSX or SQL. Column headers are joined
   with ` / ` (for example `East / Books / Sum of QTY`), and formatted export applies number and
   percent formats. Raw export writes the underlying numeric values (percent values as
-  fractions).
+  fractions). The pivot export dialog uses the same format tabs and options as regular table
+  export, including delimiter/quote choices, NUL delimiters, and LF/CRLF line endings.

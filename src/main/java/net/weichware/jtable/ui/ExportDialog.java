@@ -3,11 +3,9 @@ package net.weichware.jtable.ui;
 import net.weichware.jtable.app.AppContext;
 import net.weichware.jtable.grid.TableTab;
 import net.weichware.jtable.io.ExportFormat;
-import net.weichware.jtable.io.ExportLineEnding;
 import net.weichware.jtable.io.ExportRequest;
 import net.weichware.jtable.io.ExportSource;
 
-import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
@@ -17,7 +15,6 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
-import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.filechooser.FileNameExtensionFilter;
@@ -28,12 +25,8 @@ import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Window;
 import java.io.File;
-import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.EnumMap;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Export dialog with format tabs, source/selection choices, file chooser and progress. */
@@ -72,13 +65,7 @@ public final class ExportDialog {
         filePanel.add(fileField, BorderLayout.CENTER);
         filePanel.add(browseButton, BorderLayout.EAST);
 
-        JTabbedPane formatTabs = new JTabbedPane();
-        Map<ExportFormat, FormatOptions> optionsByFormat = new EnumMap<>(ExportFormat.class);
-        for (ExportFormat format : ExportFormat.values()) {
-            FormatOptions options = new FormatOptions(format);
-            optionsByFormat.put(format, options);
-            formatTabs.addTab(format.displayName(), options);
-        }
+        ExportOptionsTabs formatTabs = new ExportOptionsTabs("Include header row", false, "Export");
 
         JPanel commonPanel = new JPanel(new GridBagLayout());
         GridBagConstraints gc = new GridBagConstraints();
@@ -109,10 +96,10 @@ public final class ExportDialog {
         dialog.getContentPane().add(content, BorderLayout.CENTER);
         dialog.getContentPane().add(south, BorderLayout.SOUTH);
 
-        Form form = new Form(tab, sourceCombo, selectedOnlyCheck, formatTabs, optionsByFormat);
+        Form form = new Form(tab, sourceCombo, selectedOnlyCheck, formatTabs);
 
         Runnable updateClipboardVisibility = () -> {
-            boolean visible = form.format() != ExportFormat.XLSX;
+            boolean visible = clipboardAvailable(form.format());
             if (copyButton.isVisible() != visible) {
                 copyButton.setVisible(visible);
                 buttons.revalidate();
@@ -143,7 +130,7 @@ public final class ExportDialog {
         cancelButton.addActionListener(e -> dialog.dispose());
 
         copyButton.addActionListener(e -> {
-            if (form.format() == ExportFormat.XLSX) {
+            if (!clipboardAvailable(form.format())) {
                 return;
             }
             ExportRequest request = form.buildRequest(null, dialog, "Export to clipboard");
@@ -276,6 +263,10 @@ public final class ExportDialog {
         dialog.setVisible(true);
     }
 
+    static boolean clipboardAvailable(ExportFormat format) {
+        return format != ExportFormat.XLSX;
+    }
+
     private static void addRow(JPanel panel, GridBagConstraints gc, int row, String label,
                                Component field, int width) {
         gc.gridy = row;
@@ -288,80 +279,22 @@ public final class ExportDialog {
         gc.gridwidth = 1;
     }
 
-    private static void addWide(JPanel panel, GridBagConstraints gc, int row, Component field) {
-        gc.gridy = row;
-        gc.gridx = 0;
-        gc.gridwidth = 2;
-        gc.fill = GridBagConstraints.HORIZONTAL;
-        panel.add(field, gc);
-        gc.gridwidth = 1;
-    }
-
-    private enum Delimiter {
-        COMMA("Comma (,)", ','),
-        SEMICOLON("Semicolon (;)", ';'),
-        TAB("Tab", '\t'),
-        PIPE("Pipe (|)", '|'),
-        NUL("NUL (0x00)", '\0');
-
-        private final String displayName;
-        private final char character;
-
-        Delimiter(String displayName, char character) {
-            this.displayName = displayName;
-            this.character = character;
-        }
-
-        char character() {
-            return character;
-        }
-
-        @Override
-        public String toString() {
-            return displayName;
-        }
-    }
-
-    private enum Quote {
-        DOUBLE("Double quote (\")", '"'),
-        SINGLE("Single quote (')", '\'');
-
-        private final String displayName;
-        private final char character;
-
-        Quote(String displayName, char character) {
-            this.displayName = displayName;
-            this.character = character;
-        }
-
-        char character() {
-            return character;
-        }
-
-        @Override
-        public String toString() {
-            return displayName;
-        }
-    }
-
     private static final class Form {
         private final TableTab tab;
         private final JComboBox<String> sourceCombo;
         private final JCheckBox selectedOnlyCheck;
-        private final JTabbedPane formatTabs;
-        private final Map<ExportFormat, FormatOptions> optionsByFormat;
+        private final ExportOptionsTabs formatTabs;
 
         Form(TableTab tab, JComboBox<String> sourceCombo, JCheckBox selectedOnlyCheck,
-             JTabbedPane formatTabs, Map<ExportFormat, FormatOptions> optionsByFormat) {
+             ExportOptionsTabs formatTabs) {
             this.tab = tab;
             this.sourceCombo = sourceCombo;
             this.selectedOnlyCheck = selectedOnlyCheck;
             this.formatTabs = formatTabs;
-            this.optionsByFormat = optionsByFormat;
         }
 
         ExportFormat format() {
-            return ((FormatOptions) formatTabs.getSelectedComponent()).format;
+            return formatTabs.selectedFormat();
         }
 
         ExportRequest buildRequest(Path file, Component parent, String warningTitle) {
@@ -385,65 +318,7 @@ public final class ExportDialog {
                         JOptionPane.WARNING_MESSAGE);
                 return null;
             }
-            FormatOptions options = optionsByFormat.get(format());
-            return options.buildRequest(file, source, tab);
-        }
-    }
-
-    private static final class FormatOptions extends JPanel {
-        private final ExportFormat format;
-        private final JCheckBox headerCheck = new JCheckBox("Include header row", true);
-        private final JComboBox<Delimiter> delimiterCombo = new JComboBox<>(Delimiter.values());
-        private final JComboBox<Quote> quoteCombo = new JComboBox<>(Quote.values());
-        private final JComboBox<ExportLineEnding> lineEndingCombo = new JComboBox<>(ExportLineEnding.values());
-        private final JComboBox<String> charsetCombo = new JComboBox<>(new String[]{"UTF-8", "UTF-16",
-                "ISO-8859-1", "windows-1252"});
-        private final JTextField nullField = new JTextField("", 10);
-        private final JCheckBox formattedCheck = new JCheckBox("Formatted values (display formats)");
-        private final JTextField sheetField = new JTextField("Export", 16);
-
-        FormatOptions(ExportFormat format) {
-            super(new GridBagLayout());
-            this.format = format;
-            setBorder(UiSizing.emptyBorder(10, 10, 6, 10));
-            GridBagConstraints gc = new GridBagConstraints();
-            UiSizing.setInsets(gc, 3, 4, 3, 4);
-            gc.anchor = GridBagConstraints.WEST;
-            gc.fill = GridBagConstraints.HORIZONTAL;
-            int row = 0;
-            switch (format) {
-                case CSV, TSV -> {
-                    delimiterCombo.setSelectedItem(format == ExportFormat.TSV ? Delimiter.TAB : Delimiter.COMMA);
-                    addRow(this, gc, row++, "Delimiter:", delimiterCombo, 1);
-                    addRow(this, gc, row++, "Quote:", quoteCombo, 1);
-                    addRow(this, gc, row++, "Line ending:", lineEndingCombo, 1);
-                    addRow(this, gc, row++, "Encoding:", charsetCombo, 1);
-                    addRow(this, gc, row++, "NULL text:", nullField, 1);
-                    addWide(this, gc, row++, headerCheck);
-                    addWide(this, gc, row, formattedCheck);
-                }
-                case JSON, NDJSON -> addWide(this, gc, row, formattedCheck);
-                case XLSX -> {
-                    addRow(this, gc, row++, "Sheet name:", sheetField, 1);
-                    addWide(this, gc, row++, headerCheck);
-                    addWide(this, gc, row, formattedCheck);
-                }
-                case SQL -> addWide(this, gc, row, new JLabel(
-                        "SQL scripts are written as UTF-8 with raw values."));
-            }
-            formattedCheck.setToolTipText(
-                    "Off: raw ISO/numeric values for fidelity. On: effective display formats.");
-        }
-
-        ExportRequest buildRequest(Path file, ExportSource source, TableTab tab) {
-            char delimiter = delimiterCombo.getSelectedItem() instanceof Delimiter d
-                    ? d.character() : format.defaultDelimiter();
-            char quote = quoteCombo.getSelectedItem() instanceof Quote q ? q.character() : '"';
-            Charset charset = Charset.forName((String) charsetCombo.getSelectedItem());
-            ExportLineEnding lineEnding = (ExportLineEnding) lineEndingCombo.getSelectedItem();
-            return new ExportRequest(file, format, source, headerCheck.isSelected(), charset,
-                    delimiter, quote, nullField.getText(), formattedCheck.isSelected(),
-                    sheetField.getText(), tab.displayLayout(), tab.formats(), lineEnding);
+            return formatTabs.buildRequest(file, source, tab.displayLayout(), tab.formats());
         }
     }
 }
