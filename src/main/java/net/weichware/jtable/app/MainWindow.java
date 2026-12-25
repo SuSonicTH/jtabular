@@ -30,6 +30,7 @@ import net.weichware.jtable.ui.ProjectFileFilter;
 import net.weichware.jtable.ui.SettingsDialog;
 import net.weichware.jtable.ui.SqlImportDialog;
 import net.weichware.jtable.ui.StructuredImportWizardDialog;
+import net.weichware.jtable.ui.WorkbookExportDialog;
 import net.weichware.jtable.ui.UiSizing;
 import net.weichware.jtable.ui.UiZoomInput;
 import net.weichware.jtable.ui.UiZoomMenu;
@@ -143,6 +144,7 @@ public final class MainWindow extends JFrame {
     private JMenuItem importSqlItem;
     private JMenuItem importForeignItem;
     private JMenuItem exportItem;
+    private JMenuItem exportWorkbookItem;
     private JMenuItem resolveSqlImportItem;
     private JMenuItem closeProjectItem;
     private JMenuItem exitItem;
@@ -280,6 +282,9 @@ public final class MainWindow extends JFrame {
         exportItem = new JMenuItem("Export…");
         exportItem.addActionListener(e -> requestExport());
         fileMenu.add(exportItem);
+        exportWorkbookItem = new JMenuItem("Export Workbook (XLSX)…");
+        exportWorkbookItem.addActionListener(e -> requestExportWorkbook());
+        fileMenu.add(exportWorkbookItem);
         resolveSqlImportItem = new JMenuItem("Resolve SQL Import…");
         resolveSqlImportItem.addActionListener(e -> resolveSqlPartialStateIfNeeded());
         fileMenu.add(resolveSqlImportItem);
@@ -1709,6 +1714,9 @@ public final class MainWindow extends JFrame {
             exportItem.setEnabled(!blocked && ((active != null && active.canExport())
                     || (activePivot != null && activePivot.result() != null
                     && !activePivot.result().isEmpty())));
+            if (exportWorkbookItem != null) {
+                exportWorkbookItem.setEnabled(!blocked);
+            }
             resolveSqlImportItem.setEnabled(!blocked && partialBlocking);
             closeProjectItem.setEnabled(!blocked);
             exitItem.setEnabled(!blocked);
@@ -2118,6 +2126,31 @@ public final class MainWindow extends JFrame {
                 ExportDialog.show(this, context, activeTab());
             }
         });
+    }
+
+    private void requestExportWorkbook() {
+        if (context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            if (context.isLifecycleBusy()) {
+                return;
+            }
+            List<WorkbookExportEntry> openEntries = WorkbookExportCatalog.captureOpenTabs(this);
+            WorkbookExportDialog.show(this, context, openEntries);
+        });
+    }
+
+    List<TableTab> openTableTabsForExport() {
+        return List.copyOf(tableTabs);
+    }
+
+    List<TableTab> openResultTabsForExport() {
+        return List.copyOf(resultTabs);
+    }
+
+    List<PivotTab> openPivotTabsForExport() {
+        return List.copyOf(pivotTabs);
     }
 
     private void requestImportStructured(ImportFormat format) {

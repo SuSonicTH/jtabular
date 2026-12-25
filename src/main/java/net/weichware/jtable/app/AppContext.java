@@ -15,8 +15,11 @@ import net.weichware.jtable.grid.TableTab;
 import net.weichware.jtable.io.CsvImportConfig;
 import net.weichware.jtable.io.CsvImportService;
 import net.weichware.jtable.io.ExportCancelledException;
+import net.weichware.jtable.io.ExportException;
 import net.weichware.jtable.io.ExportRequest;
 import net.weichware.jtable.io.ExportService;
+import net.weichware.jtable.io.WorkbookExportRequest;
+import net.weichware.jtable.io.WorkbookSheet;
 import net.weichware.jtable.io.SqlImportService;
 import net.weichware.jtable.io.TabularImportConfig;
 import net.weichware.jtable.io.TabularImportService;
@@ -1058,6 +1061,113 @@ public final class AppContext {
         }
     }
 
+    /**
+     * Runs a multi-sheet workbook export on the long-op executor: resolves unopened
+     * table/view/saved-pivot sources on that thread, writes one workbook atomically, and
+     * reports progress/callbacks on the EDT. Open result/view sessions are preserved.
+     */
+    public void exportWorkbookAsync(Path file, List<WorkbookExportSelection> selections,
+                                    boolean includeHeader, boolean formattedValues,
+                                    BooleanSupplier cancelled,
+                                    ExportService.WorkbookProgressListener progress,
+                                    Consumer<ExportService.WorkbookExportResult> onSuccess,
+                                    Consumer<String> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        Workspace ws = workspace;
+        setLifecycleBusy(true);
+        status("Exporting workbook…");
+        try {
+            ws.submitLong(() -> {
+                ExportService.WorkbookExportResult result = null;
+                String error = null;
+                try {
+                    List<WorkbookExportSelection> choices = selections == null ? List.of() : selections;
+                    List<WorkbookSheet> resolved = new ArrayList<>();
+                    boolean handedOff = false;
+                    try {
+                        for (WorkbookExportSelection choice : choices) {
+                            if (choice == null || choice.entry() == null) {
+                                throw new ExportException("Workbook export selection is missing");
+                            }
+                            try {
+                                resolved.add(WorkbookExportResolver.resolve(ws, choice.entry(),
+                                        choice.sheetName(), cancelled));
+                            } catch (ExportCancelledException e) {
+                                throw e;
+                            } catch (Throwable e) {
+                                throw new ExportException("Could not prepare sheet \""
+                                        + choice.sheetName() + "\" (" + choice.entry().sourceLabel()
+                                        + "): " + messageOf(e), e);
+                            }
+                        }
+                        WorkbookExportRequest request = new WorkbookExportRequest(file, resolved,
+                                includeHeader, formattedValues);
+                        handedOff = true;
+                        result = ExportService.exportWorkbook(ws, request,
+                                progress == null ? null : (sheetIndex, sheetCount, sheetName,
+                                        sheetRows, totalRows) -> SwingUtilities.invokeLater(() -> {
+                                    if (ws == workspace) {
+                                        progress.onProgress(sheetIndex, sheetCount, sheetName,
+                                                sheetRows, totalRows);
+                                    }
+                                }), cancelled);
+                    } finally {
+                        if (!handedOff) {
+                            closeResolvedSheetsQuietly(resolved);
+                        }
+                    }
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                }
+                final ExportService.WorkbookExportResult exported = result;
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    setLifecycleBusy(false);
+                    MainWindow current = window;
+                    if (current != null) {
+                        current.onLifecycleBusyChanged();
+                    }
+                    if (ws != workspace) {
+                        if (failure != null) {
+                            onError.accept(failure);
+                        }
+                        return;
+                    }
+                    if (failure != null) {
+                        status(failure.toLowerCase(java.util.Locale.ROOT).contains("cancel")
+                                ? "Export cancelled" : failure);
+                        onError.accept(failure);
+                    } else {
+                        status("Exported " + exported.sheetCount() + " sheet(s), "
+                                + exported.rowCount() + " row(s) to " + exported.file());
+                        if (onSuccess != null) {
+                            onSuccess.accept(exported);
+                        }
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(messageOf(e));
+        }
+    }
+
+    private static void closeResolvedSheetsQuietly(List<WorkbookSheet> sheets) {
+        for (WorkbookSheet sheet : sheets) {
+            if (sheet != null && sheet.source() != null) {
+                try {
+                    sheet.source().close();
+                } catch (RuntimeException ignored) {
+                    // best effort cleanup of partially resolved sheet sources
+                }
+            }
+        }
+    }
+
     /** Runs JSON/NDJSON/XLSX import on the long-op executor with progress/cancel. */
     public void importTableAsync(TabularImportConfig config, BooleanSupplier cancelled,
                                  LongConsumer progress, Runnable onSuccess, Consumer<String> onError) {
@@ -1115,6 +1225,97 @@ public final class AppContext {
                             onSuccess.run();
                         }
                         openTable(new TableRef("PUBLIC", imported.tableName()));
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(messageOf(e));
+        }
+    }
+
+    /**
+     * Runs a multi-sheet XLSX workbook import on the long-op executor with progress/cancel
+     * and all-or-nothing cleanup semantics. Refreshes UI state on success or failure
+     * (including partial cleanup failures) and opens the first imported table on success.
+     */
+    public void importWorkbookAsync(List<TabularImportConfig> configs, BooleanSupplier cancelled,
+                                    TabularImportService.WorkbookProgressListener progress,
+                                    Consumer<TabularImportService.WorkbookImportResult> onSuccess,
+                                    Consumer<String> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        closeResultTabsBeforeLifecycle();
+        Workspace ws = workspace;
+        setLifecycleBusy(true);
+        status("Importing workbook…");
+        try {
+            ws.submitLong(() -> {
+                TabularImportService.WorkbookImportResult result = null;
+                String error = null;
+                try {
+                    result = TabularImportService.importWorkbook(ws, configs,
+                            (sheetIndex, sheetCount, tableName, sheetRows, totalRows) -> {
+                                if (progress != null) {
+                                    SwingUtilities.invokeLater(() -> {
+                                        if (ws == workspace) {
+                                            status("Importing sheet " + (sheetIndex + 1) + "/" + sheetCount
+                                                    + " into \"" + tableName + "\": " + totalRows
+                                                    + " row(s)");
+                                            progress.onProgress(sheetIndex, sheetCount, tableName,
+                                                    sheetRows, totalRows);
+                                        }
+                                    });
+                                }
+                            }, cancelled);
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                }
+                final TabularImportService.WorkbookImportResult imported = result;
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    setLifecycleBusy(false);
+                    MainWindow current = window;
+                    if (ws != workspace) {
+                        if (failure != null) {
+                            onError.accept(failure);
+                        }
+                        return;
+                    }
+                    if (current != null) {
+                        current.refreshTabsAfterLifecycle();
+                        current.refreshExplorer();
+                        current.updateTitle();
+                        current.updateActions();
+                    }
+                    if (failure != null) {
+                        status(failure);
+                        onError.accept(failure);
+                    } else {
+                        StringBuilder message = new StringBuilder("Imported ")
+                                .append(imported.sheetCount()).append(" sheet(s), ")
+                                .append(imported.totalRows()).append(" row(s)");
+                        if (!imported.sheets().isEmpty()) {
+                            message.append(": ");
+                            for (int i = 0; i < imported.sheets().size(); i++) {
+                                if (i > 0) {
+                                    message.append(", ");
+                                }
+                                CsvImportService.ImportResult sheet = imported.sheets().get(i);
+                                message.append(sheet.tableName()).append(" (").append(sheet.rowCount())
+                                        .append(")");
+                            }
+                        }
+                        status(message.toString());
+                        if (onSuccess != null) {
+                            onSuccess.accept(imported);
+                        }
+                        if (!imported.sheets().isEmpty()) {
+                            openTable(new TableRef("PUBLIC", imported.sheets().get(0).tableName()));
+                        }
                     }
                 });
                 return null;

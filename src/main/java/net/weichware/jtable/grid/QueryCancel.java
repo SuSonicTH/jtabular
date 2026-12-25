@@ -16,9 +16,19 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class QueryCancel {
 
     private volatile boolean cancelled;
+    private final java.util.function.BooleanSupplier external;
     private final Set<Statement> activeStatements = ConcurrentHashMap.newKeySet();
     private final Object listenerLock = new Object();
     private final Set<Runnable> cancelListeners = new java.util.LinkedHashSet<>();
+
+    public QueryCancel() {
+        this(null);
+    }
+
+    /** Creates a cancel handle that also observes an external cancellation flag. */
+    public QueryCancel(java.util.function.BooleanSupplier external) {
+        this.external = external;
+    }
 
     public void cancel() {
         List<Runnable> listeners;
@@ -69,7 +79,7 @@ public final class QueryCancel {
     }
 
     public boolean isCancelled() {
-        return cancelled;
+        return cancelled || (external != null && external.getAsBoolean());
     }
 
     public void register(Statement statement) {
@@ -96,7 +106,7 @@ public final class QueryCancel {
     public <T> T run(Statement statement, SqlOperation<T> operation) throws SQLException {
         register(statement);
         try {
-            if (cancelled) {
+            if (isCancelled()) {
                 cancelStatement(statement);
                 throw new CancellationException("Materialization cancelled");
             }

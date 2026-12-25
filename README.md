@@ -24,11 +24,12 @@ everything since the last successful Save while the original file remains untouc
   width, alignment and number/date formats per table or view. Add ordered conditional style
   rules with colors, bold/italic and live previews.
 - **Import and export**: CSV/TSV, JSON/NDJSON, XLSX and SQL scripts, with preview, type
-  inference, column mapping and atomic or rollback-safe writes. XLSX import shares the CSV
-  column panel (constraints, nullable, primary key, identity), saves presets and per-sheet
-  history, and suggests saved settings when switching sheets. Export from the current
-  filtered/sorted view or selected rows to CSV, TSV, JSON, NDJSON, XLSX or SQL, or copy text
-  formats to the clipboard.
+  inference, column mapping and atomic or rollback-safe writes. Multi-sheet XLSX import
+  configures each selected sheet independently (target table, header, columns, presets and
+  per-sheet history) and is all-or-nothing across the batch. XLSX export supports both the
+  active table/view/result and a multi-sheet workbook combining project tables, saved views,
+  open result tabs and pivots with editable sheet names. Export to CSV, TSV, JSON, NDJSON,
+  XLSX or SQL, or copy text formats to the clipboard.
 - **Foreign databases**: manage JDBC connection profiles, bundled or downloadable drivers
   (including Oracle, Db2, Snowflake, Firebird, HSQLDB, MariaDB and others) and
   encrypted saved passwords, then browse and import remote tables into a project.
@@ -104,6 +105,7 @@ and atomic-save lifecycle.
 | New / manage pivots | Pivot menu or toolbar Pivot… on a table/view tab |
 | View picker | Toolbar View combo: Table or any saved view for that table |
 | Export / copy to clipboard | File → Export… / Export to clipboard button (text formats) |
+| Export multi-sheet workbook | File → Export Workbook (XLSX)… |
 | Open documentation | Help → Documentation or F1 |
 
 ## How-to guides

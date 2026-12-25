@@ -63,6 +63,10 @@ public final class StructuredImportWizardDialog {
                     "Import", JOptionPane.WARNING_MESSAGE);
             return;
         }
+        if (requested == ImportFormat.XLSX) {
+            XlsxImportWizardDialog.show(parent, context, file);
+            return;
+        }
         new Wizard(parent, context, file, requested).show();
     }
 

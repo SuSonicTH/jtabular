@@ -53,17 +53,35 @@ table intact.
 
 ## Import XLSX
 
-1. Choose **File → Import → XLSX…**.
-2. Select the workbook and choose the worksheet to import.
-3. Review the header detection, preview, and inferred column types. The column table matches
-   CSV import: edit names, types, format patterns, nullable, primary key and identity (integer
-   columns only). Primary-key and identity columns are always `NOT NULL`.
+1. Choose **File → Import → XLSX…** and select the workbook.
+2. In the multi-sheet wizard, check the worksheets to import (use **Include all** / **Clear**
+   to change the selection) and select a sheet to preview it. Analyses run in the background
+   when a sheet is selected or checked.
+3. For each sheet, review the header detection, preview, and inferred column types. The column
+   table matches CSV import: edit names, types, format patterns, nullable, primary key and
+   identity (integer columns only). Primary-key and identity columns are always `NOT NULL`.
+   Each sheet has its own header toggle, columns, target table and settings name; switching
+   sheets preserves those edits. Default target names combine the workbook stem and sheet
+   name, made unique case-insensitively against existing `PUBLIC` tables and other selected
+   sheets.
 4. Use **Save settings…** / **Load settings…** to store named XLSX import presets (columns,
    header flag and target table) under `formats/xlsx/<name>.json`. Presets can also carry
    multiple filename glob patterns; matching workbook filenames propose them for any sheet.
-   Applied settings are recorded per workbook and sheet, and suggestions combine that exact
-   history with filename matches without applying anything until you confirm.
-5. Choose the target table (suggested from the file and sheet name) and confirm the import.
+   Applied settings are recorded per workbook and sheet. Suggestions combine that exact
+   history with filename matches without applying anything until you confirm. History is
+   recorded only after the batch import succeeds.
+5. Click **Import selected sheets**. The wizard validates that at least one sheet is selected,
+   every selected sheet is analyzed with valid columns, and target names are valid,
+   non-reserved, unique case-insensitively and not already present in `PUBLIC`.
+6. On success the wizard closes, reports the sheet/table/row totals, refreshes the explorer and
+   opens the first imported table. On failure the wizard stays open with per-sheet settings
+   intact and the error identifies the failing sheet and target table.
+
+Workbook import is all-or-nothing: if any selected sheet fails or is cancelled, all tables
+created earlier in that batch are explicitly dropped (H2 DDL commits implicitly, so cleanup
+cannot rely on rollback alone). Existing tables are untouched. If cleanup itself fails, the
+error explicitly reports the remaining partial tables and the project is marked changed so the
+partial state is not hidden; resolve or discard those tables before continuing.
 
 ## Import a SQL script
 
@@ -102,3 +120,29 @@ importing tables.
 
 Exports write to a temporary file and atomically replace the target on success. If you cancel or
 an error occurs, the existing target file is preserved.
+
+## Export a multi-sheet workbook
+
+Choose **File → Export Workbook (XLSX)…** to combine multiple sources into one `.xlsx` file.
+
+- The dialog lists project tables, saved views, saved pivots, open result tabs and open pivot
+  tabs. Open table/view/pivot tabs are matched to their saved source so each source appears
+  once. A status such as **Open tab — filtered** indicates that the open tab's current filters,
+  sorting, view selection and display layout will be used; unopened tables, views and pivots
+  use full/default saved data and saved layout/format settings.
+- Each row has an include checkbox, editable sheet name, and type/status. Use **Move Up** /
+  **Move Down** to change sheet order, **Include All** / **Clear** to change selection, and the
+  header/formatted-values options to control all sheets. Sheet names must be non-blank and
+  unique case-insensitively in the dialog.
+- Choose the output file (an overwrite confirmation is shown if it exists) and click
+  **Export**. A progress dialog shows the current sheet and cumulative rows and can be
+  cancelled.
+- On success a summary lists each sheet and row count, and the dialog closes. On failure or
+  cancellation the existing target file remains untouched and the dialog stays open with an
+  error so settings are preserved.
+
+Sheet names are sanitized to Excel rules: forbidden characters (`\ / ? * [ ] :` and control
+characters) become `_`, leading/trailing apostrophes are removed, names are limited to 31
+characters, and collisions are resolved case-insensitively with numeric suffixes such as
+` (2)`. Temporary materialized view sources created for unopened saved views are closed after
+their sheet is written or during failure/cancellation cleanup.

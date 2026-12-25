@@ -38,10 +38,12 @@ import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -56,10 +58,30 @@ public final class ExportService {
         void onProgress(long rowsWritten);
     }
 
+    @FunctionalInterface
+    public interface WorkbookProgressListener {
+        void onProgress(int sheetIndex, int sheetCount, String sheetName, long sheetRows,
+                        long totalRows);
+    }
+
     public record ExportResult(Path file, long rowCount, long elapsedMillis) {
     }
 
     public record TextExportResult(String text, long rowCount, long elapsedMillis) {
+    }
+
+    public record WorkbookSheetResult(String sheetName, long rowCount) {
+    }
+
+    public record WorkbookExportResult(Path file, List<WorkbookSheetResult> sheets, long rowCount,
+                                       long elapsedMillis) {
+        public WorkbookExportResult {
+            sheets = sheets == null ? List.of() : List.copyOf(sheets);
+        }
+
+        public int sheetCount() {
+            return sheets.size();
+        }
     }
 
     private static final JsonFactory JSON_FACTORY = new JsonFactory();
@@ -177,6 +199,165 @@ public final class ExportService {
         return new ExportResult(file, rows[0], elapsed);
     }
 
+    /**
+     * Exports multiple sheets into one XLSX workbook. At least one sheet with a non-blank
+     * name is required; sheet names are sanitized to Excel rules and deduplicated
+     * case-insensitively with numeric suffixes. All sheets are streamed into one SXSSF
+     * workbook, written to a temp file and atomically installed only after every sheet
+     * succeeds. Each resolved source is closed after its sheet is written (or during
+     * failure/cancellation cleanup).
+     */
+    public static WorkbookExportResult exportWorkbook(Workspace workspace, WorkbookExportRequest request,
+                                                      WorkbookProgressListener progress,
+                                                      BooleanSupplier cancelled) {
+        if (request == null) {
+            throw new ExportException("No workbook export request");
+        }
+        if (request.file() == null) {
+            throw new ExportException("Export file path is required");
+        }
+        List<WorkbookSheet> inputSheets = request.sheets();
+        boolean[] sourceClosed = new boolean[inputSheets.size()];
+        SXSSFWorkbook workbook = null;
+        Path temp = null;
+        boolean installed = false;
+        long started = System.nanoTime();
+        long totalRows = 0;
+        List<WorkbookSheetResult> sheetResults = new ArrayList<>();
+        try {
+            List<WorkbookSheet> sheets = validateWorkbookRequest(request);
+            Path file = request.file().toAbsolutePath().normalize();
+            try {
+                Path parent = file.getParent();
+                if (parent != null) {
+                    Files.createDirectories(parent);
+                }
+                temp = file.resolveSibling("." + file.getFileName() + ".tmp-"
+                        + java.util.UUID.randomUUID());
+            } catch (IOException e) {
+                throw new ExportException("Could not create export directory: " + e.getMessage(), e);
+            }
+            workbook = new SXSSFWorkbook(100);
+            CellStyle headerStyle = headerStyle(workbook);
+            for (int i = 0; i < sheets.size(); i++) {
+                checkCancelled(cancelled);
+                WorkbookSheet sheetSpec = sheets.get(i);
+                final int sheetIndex = i;
+                final long baseTotal = totalRows;
+                Sheet poiSheet = workbook.createSheet(sheetSpec.name());
+                if (progress != null) {
+                    progress.onProgress(sheetIndex, sheets.size(), sheetSpec.name(), 0, baseTotal);
+                }
+                long sheetRows;
+                Exception primary = null;
+                try {
+                    sheetRows = writeXlsxSheet(workbook, poiSheet, headerStyle, workspace,
+                            sheetSpec.source(), sheetSpec.layout(), sheetSpec.formats(),
+                            request.includeHeader(), request.formattedValues(), rows -> {
+                                if (progress != null && (rows == 1 || rows % 100 == 0)) {
+                                    progress.onProgress(sheetIndex, sheets.size(), sheetSpec.name(), rows,
+                                            baseTotal + rows);
+                                }
+                            }, cancelled);
+                } catch (Exception e) {
+                    primary = e;
+                    throw e;
+                } finally {
+                    try {
+                        sheetSpec.source().close();
+                    } catch (RuntimeException closeError) {
+                        if (primary != null) {
+                            primary.addSuppressed(closeError);
+                        } else {
+                            throw closeError;
+                        }
+                    } finally {
+                        sourceClosed[i] = true;
+                    }
+                }
+                totalRows += sheetRows;
+                if (progress != null) {
+                    progress.onProgress(sheetIndex, sheets.size(), sheetSpec.name(), sheetRows,
+                            totalRows);
+                }
+                sheetResults.add(new WorkbookSheetResult(sheetSpec.name(), sheetRows));
+                checkCancelled(cancelled);
+            }
+            checkCancelled(cancelled);
+            try (OutputStream out = Files.newOutputStream(temp)) {
+                workbook.write(out);
+            }
+            checkCancelled(cancelled);
+            StorageFiles.replaceWithUniqueBackup(StorageOperations.defaults(), temp, file);
+            installed = true;
+        } catch (ExportCancelledException | ExportException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ExportException("Workbook export failed: " + messageOf(e), e);
+        } finally {
+            if (workbook != null) {
+                try {
+                    workbook.close();
+                } catch (IOException ignored) {
+                    // Best-effort workbook cleanup after write/install.
+                } finally {
+                    workbook.dispose();
+                }
+            }
+            if (!installed && temp != null) {
+                deleteQuietly(temp);
+            }
+            for (int i = 0; i < inputSheets.size(); i++) {
+                WorkbookSheet sheet = inputSheets.get(i);
+                if (!sourceClosed[i] && sheet != null && sheet.source() != null) {
+                    try {
+                        sheet.source().close();
+                    } catch (RuntimeException ignored) {
+                        // best effort cleanup of unprocessed sheet sources
+                    }
+                }
+            }
+        }
+        long elapsed = Math.max(0, (System.nanoTime() - started) / 1_000_000L);
+        Path file = request.file().toAbsolutePath().normalize();
+        return new WorkbookExportResult(file, sheetResults, totalRows, elapsed);
+    }
+
+    private static List<WorkbookSheet> validateWorkbookRequest(WorkbookExportRequest request) {
+        List<WorkbookSheet> sheets = request.sheets();
+        if (sheets.isEmpty()) {
+            throw new ExportException("At least one sheet is required for workbook export");
+        }
+        List<String> requestedNames = new ArrayList<>(sheets.size());
+        Set<String> exactNames = new HashSet<>();
+        for (int i = 0; i < sheets.size(); i++) {
+            WorkbookSheet sheet = sheets.get(i);
+            if (sheet == null) {
+                throw new ExportException("Sheet " + (i + 1) + " is missing");
+            }
+            if (sheet.name() == null || sheet.name().isBlank()) {
+                throw new ExportException("Sheet name is required for sheet " + (i + 1));
+            }
+            String requestedName = sheet.name().trim();
+            if (!exactNames.add(requestedName)) {
+                throw new ExportException("Duplicate sheet name: \"" + requestedName
+                        + "\" (sheet names must be unique)");
+            }
+            if (sheet.source() == null) {
+                throw new ExportException("Export source is required for sheet \"" + sheet.name() + "\"");
+            }
+            requestedNames.add(sheet.name());
+        }
+        List<String> uniqueNames = WorkbookSheetNames.sanitizeAndDeduplicate(requestedNames);
+        List<WorkbookSheet> normalized = new ArrayList<>(sheets.size());
+        for (int i = 0; i < sheets.size(); i++) {
+            WorkbookSheet sheet = sheets.get(i);
+            normalized.add(new WorkbookSheet(uniqueNames.get(i), sheet.source(), sheet.layout(),
+                    sheet.formats()));
+        }
+        return normalized;
+    }
+
     private static final class Counter {
         private final ProgressListener listener;
         long rows;
@@ -203,14 +384,17 @@ public final class ExportService {
     }
 
     private static List<ColumnRef> orderedColumns(ExportRequest request) {
-        List<ColumnMeta> sourceColumns = request.source().columns();
+        return orderedColumns(request.source().columns(), request.layout());
+    }
+
+    private static List<ColumnRef> orderedColumns(List<ColumnMeta> sourceColumns, ColumnDisplayLayout layout) {
         Map<String, Integer> sourceIndex = new LinkedHashMap<>();
         for (int i = 0; i < sourceColumns.size(); i++) {
             sourceIndex.put(sourceColumns.get(i).name(), i);
         }
         List<ColumnRef> refs = new ArrayList<>();
-        if (request.layout() != null) {
-            for (ColumnDisplay display : request.layout().displays()) {
+        if (layout != null) {
+            for (ColumnDisplay display : layout.displays()) {
                 Integer index = sourceIndex.remove(display.columnName());
                 if (index != null) {
                     refs.add(new ColumnRef(sourceColumns.get(index), index));
@@ -227,19 +411,30 @@ public final class ExportService {
     }
 
     private static DisplayFormats formatsFor(ExportRequest request, ColumnMeta column) {
-        DisplayFormats base = request.formats() == null ? DisplayFormats.defaults() : request.formats();
-        if (request.layout() == null) {
+        return formatsFor(request.layout(), request.formats(), column);
+    }
+
+    private static DisplayFormats formatsFor(ColumnDisplayLayout layout, DisplayFormats baseFormats,
+                                             ColumnMeta column) {
+        DisplayFormats base = baseFormats == null ? DisplayFormats.defaults() : baseFormats;
+        if (layout == null) {
             return base;
         }
-        return request.layout().formatsFor(column, base);
+        return layout.formatsFor(column, base);
     }
 
     private static String textValue(ExportRequest request, ColumnMeta column, Object raw) {
+        return textValue(request.formattedValues(), request.layout(), request.formats(), column, raw);
+    }
+
+    private static String textValue(boolean formattedValues, ColumnDisplayLayout layout,
+                                    DisplayFormats baseFormats, ColumnMeta column, Object raw) {
         if (raw == null) {
             return null;
         }
-        if (request.formattedValues()) {
-            String formatted = TypeConverter.formatForDisplay(raw, column, formatsFor(request, column));
+        if (formattedValues) {
+            String formatted = TypeConverter.formatForDisplay(raw, column,
+                    formatsFor(layout, baseFormats, column));
             return formatted == null ? null : formatted;
         }
         return rawText(raw);
@@ -273,6 +468,17 @@ public final class ExportService {
         }
         if (request.formattedValues()) {
             return TypeConverter.formatForDisplay(raw, column, formatsFor(request, column));
+        }
+        return raw;
+    }
+
+    private static Object jsonValue(boolean formattedValues, ColumnDisplayLayout layout,
+                                    DisplayFormats baseFormats, ColumnMeta column, Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (formattedValues) {
+            return TypeConverter.formatForDisplay(raw, column, formatsFor(layout, baseFormats, column));
         }
         return raw;
     }
@@ -433,34 +639,12 @@ public final class ExportService {
 
     private static void writeXlsx(Workspace workspace, ExportRequest request, Path file,
                                   Counter counter, BooleanSupplier cancelled) throws Exception {
-        List<ColumnRef> columns = orderedColumns(request);
         SXSSFWorkbook workbook = new SXSSFWorkbook(100);
         try {
             Sheet sheet = workbook.createSheet(sheetName(request.xlsxSheetName()));
-            CellStyle headerStyle = workbook.createCellStyle();
-            Font bold = workbook.createFont();
-            bold.setBold(true);
-            headerStyle.setFont(bold);
-            int rowIndex = 0;
-            if (request.includeHeader()) {
-                Row header = sheet.createRow(rowIndex++);
-                for (int c = 0; c < columns.size(); c++) {
-                    Cell cell = header.createCell(c);
-                    cell.setCellValue(columns.get(c).column().name());
-                    cell.setCellStyle(headerStyle);
-                }
-            }
-            int[] currentRow = {rowIndex};
-            request.source().stream(workspace, cancelled, values -> {
-                Row row = sheet.createRow(currentRow[0]++);
-                for (int c = 0; c < columns.size(); c++) {
-                    ColumnRef ref = columns.get(c);
-                    Object raw = values[ref.sourceIndex()];
-                    Cell cell = row.createCell(c);
-                    writeXlsxCell(request, ref.column(), raw, cell);
-                }
-                counter.increment();
-            });
+            writeXlsxSheet(workbook, sheet, headerStyle(workbook), workspace, request.source(),
+                    request.layout(), request.formats(), request.includeHeader(),
+                    request.formattedValues(), rows -> counter.increment(), cancelled);
             try (OutputStream out = Files.newOutputStream(file)) {
                 workbook.write(out);
             }
@@ -470,13 +654,63 @@ public final class ExportService {
         }
     }
 
-    private static void writeXlsxCell(ExportRequest request, ColumnMeta column, Object raw, Cell cell) {
+    private static CellStyle headerStyle(SXSSFWorkbook workbook) {
+        CellStyle headerStyle = workbook.createCellStyle();
+        Font bold = workbook.createFont();
+        bold.setBold(true);
+        headerStyle.setFont(bold);
+        return headerStyle;
+    }
+
+    /**
+     * Shared sheet writer for single-table and workbook XLSX exports: writes the optional
+     * header and streamed rows using the layout's column order and effective formats.
+     */
+    private static long writeXlsxSheet(SXSSFWorkbook workbook, Sheet sheet, CellStyle headerStyle,
+                                       Workspace workspace, ExportSource source,
+                                       ColumnDisplayLayout layout, DisplayFormats formats,
+                                       boolean includeHeader, boolean formattedValues,
+                                       java.util.function.LongConsumer rowWritten,
+                                       BooleanSupplier cancelled) throws Exception {
+        List<ColumnRef> columns = orderedColumns(source.columns(), layout);
+        int rowIndex = 0;
+        if (includeHeader) {
+            Row header = sheet.createRow(rowIndex++);
+            for (int c = 0; c < columns.size(); c++) {
+                Cell cell = header.createCell(c);
+                cell.setCellValue(columns.get(c).column().name());
+                cell.setCellStyle(headerStyle);
+            }
+        }
+        int[] currentRow = {rowIndex};
+        long[] rows = {0};
+        source.stream(workspace, cancelled, values -> {
+            checkCancelled(cancelled);
+            Row row = sheet.createRow(currentRow[0]++);
+            for (int c = 0; c < columns.size(); c++) {
+                ColumnRef ref = columns.get(c);
+                Object raw = values[ref.sourceIndex()];
+                Cell cell = row.createCell(c);
+                writeXlsxCell(formattedValues, layout, formats, ref.column(), raw, cell);
+            }
+            rows[0]++;
+            if (rowWritten != null) {
+                rowWritten.accept(rows[0]);
+            }
+        });
+        return rows[0];
+    }
+
+    private static void writeXlsxCell(boolean formattedValues, ColumnDisplayLayout layout,
+                                      DisplayFormats baseFormats, ColumnMeta column, Object raw,
+                                      Cell cell) {
         if (raw == null) {
             cell.setBlank();
             return;
         }
-        if (request.formattedValues()) {
-            cell.setCellValue(TypeConverter.formatForDisplay(raw, column, formatsFor(request, column)));
+        if (formattedValues) {
+            cell.setCellValue(TypeConverter.formatForDisplay(raw, column,
+                    formatsFor(layout, baseFormats, column)));
             return;
         }
         if (raw instanceof Boolean bool) {
@@ -537,31 +771,7 @@ public final class ExportService {
     }
 
     private static String sheetName(String requested) {
-        String name = requested == null || requested.isBlank() ? "Export" : requested.trim();
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < name.length(); i++) {
-            char ch = name.charAt(i);
-            if (ch == '\\' || ch == '/' || ch == '?' || ch == '*' || ch == '[' || ch == ']' || ch == ':'
-                    || ch < 0x20 || ch == 0x7f) {
-                sb.append('_');
-            } else {
-                sb.append(ch);
-            }
-        }
-        name = sb.toString();
-        while (name.startsWith("'")) {
-            name = name.substring(1);
-        }
-        while (name.endsWith("'")) {
-            name = name.substring(0, name.length() - 1);
-        }
-        if (name.length() > 31) {
-            name = name.substring(0, 31);
-        }
-        while (name.endsWith("'")) {
-            name = name.substring(0, name.length() - 1);
-        }
-        return name.isBlank() ? "Export" : name;
+        return WorkbookSheetNames.sanitize(requested);
     }
 
     // ---- SQL script ----
