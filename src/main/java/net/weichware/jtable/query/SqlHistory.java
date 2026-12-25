@@ -1,30 +1,21 @@
 package net.weichware.jtable.query;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import net.weichware.jtable.config.SettingsStore;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Optional;
 
 /**
- * SQL console history persisted in {@code settings.db}. SQL text is stored verbatim
- * (newest first, capped) and never logged at INFO/DEBUG levels.
+ * SQL console history stored in {@code state/sql-history.json} (newest first, capped).
+ * SQL text is stored verbatim and never logged at INFO/DEBUG levels.
  */
 public final class SqlHistory {
 
-    private static final Logger LOG = LoggerFactory.getLogger(SqlHistory.class);
-    public static final String SCOPE = "SQL_HISTORY";
-    public static final String OWNER = SettingsStore.OWNER_MAIN;
-    public static final String KEY = "entries";
     public static final int MAX_ENTRIES = 50;
-
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final TypeReference<List<String>> LIST_TYPE = new TypeReference<>() {
-    };
 
     private SqlHistory() {
     }
@@ -35,26 +26,19 @@ public final class SqlHistory {
             return List.of();
         }
         try {
-            Optional<String> raw = store.get(SCOPE, OWNER, KEY);
-            if (raw.isEmpty() || raw.get().isBlank()) {
+            JsonNode entries = store.readDocument(SettingsStore.SQL_HISTORY_FILE).path("entries");
+            if (!entries.isArray()) {
                 return List.of();
             }
-            List<String> entries = MAPPER.readValue(raw.get(), LIST_TYPE);
-            if (entries == null) {
-                return List.of();
-            }
-            java.util.LinkedHashSet<String> unique = new java.util.LinkedHashSet<>();
-            for (String entry : entries) {
-                if (entry != null && !entry.isBlank()) {
-                    unique.add(entry);
+            LinkedHashSet<String> unique = new LinkedHashSet<>();
+            for (JsonNode entry : entries) {
+                if (entry.isTextual() && !entry.asText().isBlank()) {
+                    unique.add(entry.asText());
                 }
             }
             return unique.stream().limit(MAX_ENTRIES).toList();
         } catch (SettingsStore.SettingsException e) {
-            LOG.warn("SQL history could not be read: {}", e.getMessage());
-            return List.of();
-        } catch (Exception e) {
-            LOG.warn("SQL history is unreadable and was ignored: {}", e.getClass().getSimpleName());
+            store.recordReadWarning("SQL history could not be read: " + e.getMessage());
             return List.of();
         }
     }
@@ -65,23 +49,24 @@ public final class SqlHistory {
             return false;
         }
         try {
-            List<String> entries = new ArrayList<>();
-            entries.add(sql);
-            for (String existing : load(store)) {
-                if (!existing.equals(sql)) {
-                    entries.add(existing);
+            store.updateDocument(SettingsStore.SQL_HISTORY_FILE, root -> {
+                JsonNode existing = root.path("entries");
+                List<String> entries = new ArrayList<>();
+                entries.add(sql);
+                if (existing.isArray()) {
+                    for (JsonNode node : existing) {
+                        if (node.isTextual() && !node.asText().isBlank() && !node.asText().equals(sql)) {
+                            entries.add(node.asText());
+                        }
+                    }
                 }
-            }
-            if (entries.size() > MAX_ENTRIES) {
-                entries = new ArrayList<>(entries.subList(0, MAX_ENTRIES));
-            }
-            store.put(SCOPE, OWNER, KEY, MAPPER.writeValueAsString(entries));
+                ArrayNode array = root.putArray("entries");
+                entries.stream().limit(MAX_ENTRIES).forEach(array::add);
+                return null;
+            });
             return true;
         } catch (SettingsStore.SettingsException e) {
-            LOG.warn("SQL history could not be saved: {}", e.getMessage());
-            return false;
-        } catch (Exception e) {
-            LOG.warn("SQL history could not be saved: {}", e.getClass().getSimpleName());
+            store.recordReadWarning("SQL history could not be saved: " + e.getMessage());
             return false;
         }
     }
@@ -92,10 +77,14 @@ public final class SqlHistory {
             return false;
         }
         try {
-            store.delete(SCOPE, OWNER, KEY);
+            store.updateDocument(SettingsStore.SQL_HISTORY_FILE, root -> {
+                ObjectNode node = root;
+                node.putArray("entries");
+                return null;
+            });
             return true;
         } catch (SettingsStore.SettingsException e) {
-            LOG.warn("SQL history could not be cleared: {}", e.getMessage());
+            store.recordReadWarning("SQL history could not be cleared: " + e.getMessage());
             return false;
         }
     }

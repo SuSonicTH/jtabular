@@ -228,14 +228,14 @@ class StyleRulesTest {
     }
 
     @Test
-    void defaultRuleReadFailureFallsBackToEmptyWithStatusWarning(@TempDir Path root) {
+    void defaultRuleReadFailureFallsBackToEmptyWithStatusWarning(@TempDir Path root) throws Exception {
         ConfigLocator locator = TestSupport.locator(root);
         try (SettingsStore store = new SettingsStore(locator)) {
             store.initialize();
-            store.markDegraded("simulated read failure");
+            java.nio.file.Files.writeString(locator.settingsFile(), "{broken");
             assertThat(GlobalSettings.loadDefaultRules(store)).isEmpty();
             assertThat(store.drainReadWarning()).isPresent()
-                    .get().asString().contains("Settings database could not be read");
+                    .get().asString().contains("Settings could not be read");
         }
     }
 
@@ -297,7 +297,7 @@ class StyleRulesTest {
                 // Default rules are restored after destructive metadata loss.
                 context.workspace().withConnection(connection -> {
                     try (var st = connection.createStatement()) {
-                        st.execute("DROP TABLE _jtabular_style_rule_");
+                        st.execute("DROP TABLE _jtabular_settings_");
                     }
                     return null;
                 });

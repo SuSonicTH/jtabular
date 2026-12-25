@@ -29,7 +29,7 @@ import java.util.function.LongConsumer;
 
 /**
  * Downloads pinned driver jars from Maven Central into {@code <config>/drivers/}, verifies
- * SHA-256 before atomically installing them, records metadata in settings.db and supports
+ * SHA-256 before atomically installing them, records metadata in state/drivers.json and supports
  * removal. Requires explicit license acceptance. Network/proxy/offline failures surface as
  * clear errors; no secrets are involved.
  */
@@ -135,20 +135,24 @@ public final class DriverDownloadManager {
     }
 
     public List<InstalledDriver> listInstalled() {
-        return store.query(connection -> {
-            List<InstalledDriver> list = new ArrayList<>();
-            try (java.sql.PreparedStatement ps = connection.prepareStatement(
-                    "SELECT driver_id, coordinates, version, file_name, sha256, license_name, license_url, "
-                            + "installed_at FROM _jtabular_driver_ ORDER BY driver_id");
-                 java.sql.ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    list.add(new InstalledDriver(rs.getString(1), rs.getString(2), rs.getString(3),
-                            rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7),
-                            rs.getString(8)));
+        com.fasterxml.jackson.databind.JsonNode array = store
+                .readDocument(net.weichware.jtable.config.SettingsStore.DRIVERS_FILE).path("installed");
+        List<InstalledDriver> list = new ArrayList<>();
+        if (array.isArray()) {
+            for (com.fasterxml.jackson.databind.JsonNode node : array) {
+                try {
+                    list.add(new InstalledDriver(node.path("driverId").asText(""),
+                            node.path("coordinates").asText(""), node.path("version").asText(""),
+                            node.path("fileName").asText(""), node.path("sha256").asText(""),
+                            node.path("licenseName").asText(""), node.path("licenseUrl").asText(""),
+                            node.path("installedAt").asText("")));
+                } catch (RuntimeException ignored) {
+                    // Ignore malformed entries rather than hiding valid installed drivers.
                 }
             }
-            return list;
-        });
+        }
+        list.sort(java.util.Comparator.comparing(InstalledDriver::driverId));
+        return List.copyOf(list);
     }
 
     public List<DriverStatus> statuses() {
@@ -316,39 +320,27 @@ public final class DriverDownloadManager {
                     entry.jarFileName(), entry.sha256(), entry.licenseName(), entry.licenseUrl(),
                     Instant.now().toString());
             try {
-                store.query(connection -> {
-                boolean autoCommit = connection.getAutoCommit();
-                connection.setAutoCommit(false);
-                try {
-                    try (java.sql.PreparedStatement ps = connection.prepareStatement(
-                            "MERGE INTO _jtabular_driver_ (driver_id, coordinates, version, file_name, sha256, "
-                                    + "license_name, license_url, installed_at) KEY (driver_id) "
-                                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
-                        ps.setString(1, installed.driverId());
-                        ps.setString(2, installed.coordinates());
-                        ps.setString(3, installed.version());
-                        ps.setString(4, installed.fileName());
-                        ps.setString(5, installed.sha256());
-                        ps.setString(6, installed.licenseName());
-                        ps.setString(7, installed.licenseUrl());
-                        ps.setString(8, installed.installedAt());
-                        ps.executeUpdate();
+                store.updateDocument(net.weichware.jtable.config.SettingsStore.DRIVERS_FILE, root -> {
+                    com.fasterxml.jackson.databind.node.ArrayNode installedNodes =
+                            com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
+                    com.fasterxml.jackson.databind.JsonNode existing = root.path("installed");
+                    if (existing.isArray()) {
+                        for (com.fasterxml.jackson.databind.JsonNode node : existing) {
+                            if (!node.path("driverId").asText("").equals(installed.driverId())) {
+                                installedNodes.add(node);
+                            }
+                        }
                     }
-                    connection.commit();
-                } catch (java.sql.SQLException | RuntimeException e) {
-                    try {
-                        connection.rollback();
-                    } catch (java.sql.SQLException rollbackFailure) {
-                        e.addSuppressed(rollbackFailure);
-                    }
-                    throw e;
-                } finally {
-                    try {
-                        connection.setAutoCommit(autoCommit);
-                    } catch (java.sql.SQLException ignored) {
-                        // best effort
-                    }
-                }
+                    com.fasterxml.jackson.databind.node.ObjectNode node = installedNodes.addObject();
+                    node.put("driverId", installed.driverId());
+                    node.put("coordinates", installed.coordinates());
+                    node.put("version", installed.version());
+                    node.put("fileName", installed.fileName());
+                    node.put("sha256", installed.sha256());
+                    node.put("licenseName", installed.licenseName());
+                    node.put("licenseUrl", installed.licenseUrl());
+                    node.put("installedAt", installed.installedAt());
+                    root.set("installed", installedNodes);
                     return null;
                 });
             } catch (RuntimeException e) {
@@ -382,12 +374,18 @@ public final class DriverDownloadManager {
             throw new DriverDownloadException(entry.displayName() + " is bundled and cannot be removed");
         }
         Path path = driversDir().resolve(entry.jarFileName());
-        store.query(connection -> {
-            try (java.sql.PreparedStatement ps = connection.prepareStatement(
-                    "DELETE FROM _jtabular_driver_ WHERE driver_id = ?")) {
-                ps.setString(1, entry.id());
-                ps.executeUpdate();
+        store.updateDocument(net.weichware.jtable.config.SettingsStore.DRIVERS_FILE, root -> {
+            com.fasterxml.jackson.databind.node.ArrayNode kept =
+                    com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
+            com.fasterxml.jackson.databind.JsonNode existing = root.path("installed");
+            if (existing.isArray()) {
+                for (com.fasterxml.jackson.databind.JsonNode node : existing) {
+                    if (!node.path("driverId").asText("").equals(entry.id())) {
+                        kept.add(node);
+                    }
+                }
             }
+            root.set("installed", kept);
             return null;
         });
         try {

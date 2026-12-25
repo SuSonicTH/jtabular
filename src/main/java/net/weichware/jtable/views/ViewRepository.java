@@ -2,6 +2,7 @@ package net.weichware.jtable.views;
 
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.storage.FileSettings;
+import net.weichware.jtable.storage.ProjectSettings;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -177,43 +178,14 @@ public final class ViewRepository {
         String sourceOwner = FileSettings.viewOwner(table, sourceView);
         String targetOwner = FileSettings.viewOwner(table, targetView);
         // Copy VIEW-scope settings.
-        Map<String, String> viewSettings = new LinkedHashMap<>();
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT name, \"value\" FROM _jtabular_setting_ WHERE scope = ? AND owner = ?")) {
-            ps.setString(1, FileSettings.SCOPE_VIEW);
-            ps.setString(2, sourceOwner);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    viewSettings.put(rs.getString(1), rs.getString(2));
-                }
-            }
-        }
-        for (Map.Entry<String, String> entry : viewSettings.entrySet()) {
-            FileSettings.putSetting(connection, FileSettings.SCOPE_VIEW, targetOwner, entry.getKey(), entry.getValue());
-        }
+        ProjectSettings.writeScope(connection, FileSettings.SCOPE_VIEW, targetOwner,
+                ProjectSettings.readScope(connection, FileSettings.SCOPE_VIEW, sourceOwner));
         // Copy COLUMN-scope view column settings.
         String prefix = sourceOwner + ":";
-        String pattern = escapeLike(prefix) + "%";
-        List<String[]> copied = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT owner, name, \"value\" FROM _jtabular_setting_ "
-                        + "WHERE scope = ? AND owner LIKE ? ESCAPE '\\'")) {
-            ps.setString(1, FileSettings.SCOPE_COLUMN);
-            ps.setString(2, pattern);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    String owner = rs.getString(1);
-                    if (owner == null || !owner.startsWith(prefix)) {
-                        continue;
-                    }
-                    String column = owner.substring(prefix.length());
-                    copied.add(new String[]{owner, column, rs.getString(2), rs.getString(3)});
-                }
-            }
-        }
-        for (String[] row : copied) {
-            FileSettings.putSetting(connection, FileSettings.SCOPE_COLUMN,
-                    targetOwner + ":" + row[1], row[2], row[3]);
+        for (Map.Entry<String, Map<String, String>> column
+                : ProjectSettings.readColumnPrefix(connection, prefix).entrySet()) {
+            ProjectSettings.writeScope(connection, FileSettings.SCOPE_COLUMN,
+                    targetOwner + ":" + column.getKey(), column.getValue());
         }
         // Copy style rules for the VIEW owner.
         List<net.weichware.jtable.model.StyleRule> rules = net.weichware.jtable.storage.MetadataSchema

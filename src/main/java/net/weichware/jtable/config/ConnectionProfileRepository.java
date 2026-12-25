@@ -1,24 +1,25 @@
 package net.weichware.jtable.config;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import net.weichware.jtable.security.DriverCatalog;
 import net.weichware.jtable.security.SecretStore;
 
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * CRUD and validation for foreign-database connection profiles in {@code settings.db}
- * ({@code _jtabular_connection_}). No password material is stored in this table.
+ * CRUD and validation for foreign-database connection profiles in
+ * {@code connections.json}. No password material is stored in this document.
  */
 public final class ConnectionProfileRepository {
+
+    private static final ReentrantLock MUTATION_LOCK = new ReentrantLock();
 
     private final SettingsStore store;
 
@@ -30,30 +31,38 @@ public final class ConnectionProfileRepository {
     }
 
     public List<ConnectionProfile> list() {
-        return store.query(ConnectionProfileRepository::readAll);
+        ObjectNode root = store.readDocument(SettingsStore.CONNECTIONS_FILE);
+        List<ConnectionProfile> profiles = new ArrayList<>();
+        JsonNode array = root.path("profiles");
+        if (array.isArray()) {
+            for (JsonNode node : array) {
+                try {
+                    profiles.add(read(node));
+                } catch (RuntimeException e) {
+                    store.recordReadWarning("Ignored malformed connection profile: " + e.getMessage());
+                }
+            }
+        }
+        profiles.sort(Comparator.comparing(ConnectionProfile::name, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(ConnectionProfile::id));
+        return List.copyOf(profiles);
     }
 
     public Optional<ConnectionProfile> find(String id) {
         if (id == null || id.isBlank()) {
             return Optional.empty();
         }
-        return store.query(connection -> readOne(connection, id.trim()));
+        String wanted = id.trim();
+        return list().stream().filter(profile -> profile.id().equals(wanted)).findFirst();
     }
 
-    /**
-     * Validates and inserts/updates a profile. A blank id generates a new UUID and is
-     * returned in the saved value. Names are unique (case-insensitive). When
-     * {@code rememberPassword} is true the profile references the encrypted secret field
-     * {@code password}.
-     */
     public ConnectionProfile save(ConnectionProfile profile) {
         return save(profile, null);
     }
 
     /**
-     * Saves a profile and optionally replaces its remembered password ({@code secret}) in
-     * one settings transaction. A null secret keeps an existing secret when remembering is
-     * enabled; disabling remembering always deletes the stored secret atomically.
+     * Saves a profile and optionally replaces its remembered password. A null secret keeps
+     * an existing secret when remembering is enabled; disabling remembering deletes it.
      */
     public ConnectionProfile save(ConnectionProfile profile, SecretStore.EncryptedSecret secret) {
         if (profile == null) {
@@ -70,109 +79,149 @@ public final class ConnectionProfileRepository {
         String reference = normalized.rememberPassword() ? "password" : null;
         normalized = normalized.withRememberPassword(normalized.rememberPassword(), reference);
         ConnectionProfile toSave = normalized;
-        store.query(connection -> {
-            boolean autoCommit = connection.getAutoCommit();
-            connection.setAutoCommit(false);
-            try {
-                try (PreparedStatement ps = connection.prepareStatement(
-                        "MERGE INTO _jtabular_connection_ (id, name, driver_id, host, port, database_name, url, "
-                                + "user_name, remember_password, secret_ref) KEY (id) "
-                                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
-                    ps.setString(1, toSave.id());
-                    ps.setString(2, toSave.name());
-                    ps.setString(3, toSave.driverId());
-                    ps.setString(4, toSave.host());
-                    ps.setString(5, toSave.port());
-                    ps.setString(6, toSave.database());
-                    ps.setString(7, toSave.url());
-                    ps.setString(8, toSave.user());
-                    ps.setBoolean(9, toSave.rememberPassword());
-                    if (toSave.secretRef() == null) {
-                        ps.setNull(10, java.sql.Types.VARCHAR);
-                    } else {
-                        ps.setString(10, toSave.secretRef());
+        MUTATION_LOCK.lock();
+        try {
+            if (toSave.rememberPassword() && secret != null) {
+                Optional<SecretStore.EncryptedSecret> previous =
+                        SecretStore.readEncryptedSecret(store, toSave.id(), toSave.secretRef());
+                SecretStore.putEncryptedSecret(store, toSave.id(), toSave.secretRef(), secret);
+                try {
+                    saveProfileDocument(toSave);
+                } catch (RuntimeException e) {
+                    try {
+                        SecretStore.restoreEncryptedSecret(store, toSave.id(), toSave.secretRef(), previous);
+                    } catch (RuntimeException rollbackFailure) {
+                        e.addSuppressed(rollbackFailure);
                     }
-                    ps.executeUpdate();
+                    throw e;
                 }
+            } else {
+                ConnectionProfile previous = find(toSave.id()).orElse(null);
+                saveProfileDocument(toSave);
                 if (!toSave.rememberPassword()) {
-                    try (PreparedStatement ps = connection.prepareStatement(
-                            "DELETE FROM _jtabular_secret_ WHERE profile_id = ?")) {
-                        ps.setString(1, toSave.id());
-                        ps.executeUpdate();
+                    try {
+                        SecretStore.deleteSecretsForProfile(store, toSave.id());
+                    } catch (RuntimeException e) {
+                        try {
+                            restoreProfile(previous, toSave.id());
+                        } catch (RuntimeException rollbackFailure) {
+                            e.addSuppressed(rollbackFailure);
+                        }
+                        throw e;
                     }
-                } else if (secret != null) {
-                    try (PreparedStatement ps = connection.prepareStatement(
-                            "MERGE INTO _jtabular_secret_ (profile_id, field_name, format_version, iv, ciphertext) "
-                                    + "KEY (profile_id, field_name) VALUES (?, ?, ?, ?, ?)")) {
-                        ps.setString(1, toSave.id());
-                        ps.setString(2, toSave.secretRef());
-                        ps.setInt(3, secret.formatVersion());
-                        ps.setString(4, secret.iv());
-                        ps.setString(5, secret.ciphertext());
-                        ps.executeUpdate();
-                    }
-                }
-                connection.commit();
-            } catch (SQLException | RuntimeException e) {
-                try {
-                    connection.rollback();
-                } catch (SQLException rollbackFailure) {
-                    e.addSuppressed(rollbackFailure);
-                }
-                throw e;
-            } finally {
-                try {
-                    connection.setAutoCommit(autoCommit);
-                } catch (SQLException ignored) {
-                    // best effort
                 }
             }
+            return normalized;
+        } finally {
+            MUTATION_LOCK.unlock();
+        }
+    }
+
+    private void saveProfileDocument(ConnectionProfile profile) {
+        store.updateDocument(SettingsStore.CONNECTIONS_FILE, root -> {
+            List<ConnectionProfile> current = readProfiles(root);
+            List<String> errors = validate(profile, current);
+            if (!errors.isEmpty()) {
+                throw new ProfileValidationException(String.join("\n", errors));
+            }
+            List<ConnectionProfile> updated = new ArrayList<>();
+            boolean replaced = false;
+            for (ConnectionProfile existing : current) {
+                if (existing.id().equals(profile.id())) {
+                    updated.add(profile);
+                    replaced = true;
+                } else {
+                    updated.add(existing);
+                }
+            }
+            if (!replaced) {
+                updated.add(profile);
+            }
+            writeProfiles(root, updated);
             return null;
         });
-        return normalized;
+    }
+
+    private void restoreProfile(ConnectionProfile previous, String failedId) {
+        store.updateDocument(SettingsStore.CONNECTIONS_FILE, root -> {
+            List<ConnectionProfile> current = readProfiles(root);
+            List<ConnectionProfile> restored = new ArrayList<>();
+            boolean inserted = false;
+            for (ConnectionProfile existing : current) {
+                if (existing.id().equals(failedId)) {
+                    if (previous != null) {
+                        restored.add(previous);
+                        inserted = true;
+                    }
+                } else {
+                    restored.add(existing);
+                }
+            }
+            if (previous != null && !inserted) {
+                restored.add(previous);
+            }
+            writeProfiles(root, restored);
+            return null;
+        });
     }
 
     /**
-     * Deletes a profile and any encrypted secrets belonging to it in one transaction.
-     * Returns true when a profile row was deleted.
+     * Deletes a profile and any encrypted secrets belonging to it. Returns true when a
+     * profile was deleted.
      */
     public boolean delete(String id) {
         if (id == null || id.isBlank()) {
             return false;
         }
         String target = id.trim();
-        return store.query(connection -> {
-            boolean autoCommit = connection.getAutoCommit();
-            connection.setAutoCommit(false);
+        MUTATION_LOCK.lock();
+        try {
+            ConnectionProfile previous = find(target).orElse(null);
+            if (previous == null) {
+                return false;
+            }
+            store.updateDocument(SettingsStore.CONNECTIONS_FILE, root -> {
+                List<ConnectionProfile> kept = new ArrayList<>();
+                for (ConnectionProfile existing : readProfiles(root)) {
+                    if (!existing.id().equals(target)) {
+                        kept.add(existing);
+                    }
+                }
+                writeProfiles(root, kept);
+                return null;
+            });
             try {
-                try (PreparedStatement ps = connection.prepareStatement(
-                        "DELETE FROM _jtabular_secret_ WHERE profile_id = ?")) {
-                    ps.setString(1, target);
-                    ps.executeUpdate();
-                }
-                int deleted;
-                try (PreparedStatement ps = connection.prepareStatement(
-                        "DELETE FROM _jtabular_connection_ WHERE id = ?")) {
-                    ps.setString(1, target);
-                    deleted = ps.executeUpdate();
-                }
-                connection.commit();
-                return deleted > 0;
-            } catch (SQLException | RuntimeException e) {
+                SecretStore.deleteSecretsForProfile(store, target);
+            } catch (RuntimeException e) {
                 try {
-                    connection.rollback();
-                } catch (SQLException rollbackFailure) {
+                    restoreProfile(previous, target);
+                } catch (RuntimeException rollbackFailure) {
                     e.addSuppressed(rollbackFailure);
                 }
                 throw e;
-            } finally {
-                try {
-                    connection.setAutoCommit(autoCommit);
-                } catch (SQLException ignored) {
-                    // best effort
-                }
             }
-        });
+            return true;
+        } finally {
+            MUTATION_LOCK.unlock();
+        }
+    }
+
+    private static List<ConnectionProfile> readProfiles(ObjectNode root) {
+        List<ConnectionProfile> profiles = new ArrayList<>();
+        JsonNode array = root.path("profiles");
+        if (array.isArray()) {
+            for (JsonNode node : array) {
+                profiles.add(read(node));
+            }
+        }
+        return profiles;
+    }
+
+    private static void writeProfiles(ObjectNode root, List<ConnectionProfile> profiles) {
+        ArrayNode array = root.putArray("profiles");
+        for (ConnectionProfile profile : profiles) {
+            array.add(write(profile));
+        }
     }
 
     public static List<String> validate(ConnectionProfile profile, List<ConnectionProfile> existing) {
@@ -227,34 +276,52 @@ public final class ConnectionProfileRepository {
         return errors;
     }
 
-    private static List<ConnectionProfile> readAll(Connection connection) throws SQLException {
-        List<ConnectionProfile> profiles = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT id, name, driver_id, host, port, database_name, url, user_name, remember_password, "
-                        + "secret_ref FROM _jtabular_connection_ ORDER BY name, id");
-             ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                profiles.add(readRow(rs));
-            }
+    private static ConnectionProfile read(JsonNode node) {
+        if (!node.isObject()) {
+            throw new IllegalArgumentException("Connection profile entry is not an object");
         }
-        return profiles;
+        return new ConnectionProfile(
+                required(node, "id"), required(node, "name"), required(node, "driverId"),
+                text(node, "host"), text(node, "port"), text(node, "database"), text(node, "url"),
+                text(node, "user"), node.path("rememberPassword").asBoolean(false),
+                nullableText(node, "secretRef"));
     }
 
-    private static Optional<ConnectionProfile> readOne(Connection connection, String id) throws SQLException {
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT id, name, driver_id, host, port, database_name, url, user_name, remember_password, "
-                        + "secret_ref FROM _jtabular_connection_ WHERE id = ?")) {
-            ps.setString(1, id);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? Optional.of(readRow(rs)) : Optional.empty();
-            }
+    private static ObjectNode write(ConnectionProfile profile) {
+        ObjectNode node = JsonDocumentStore.MAPPER.createObjectNode();
+        node.put("id", profile.id());
+        node.put("name", profile.name());
+        node.put("driverId", profile.driverId());
+        node.put("host", profile.host());
+        node.put("port", profile.port());
+        node.put("database", profile.database());
+        node.put("url", profile.url());
+        node.put("user", profile.user());
+        node.put("rememberPassword", profile.rememberPassword());
+        if (profile.secretRef() == null) {
+            node.putNull("secretRef");
+        } else {
+            node.put("secretRef", profile.secretRef());
         }
+        return node;
     }
 
-    private static ConnectionProfile readRow(ResultSet rs) throws SQLException {
-        return new ConnectionProfile(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
-                rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getBoolean(9),
-                rs.getString(10));
+    private static String required(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        if (value == null || !value.isTextual() || value.asText().isBlank()) {
+            throw new IllegalArgumentException("Connection profile is missing " + field);
+        }
+        return value.asText();
+    }
+
+    private static String text(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        return value == null || value.isNull() ? "" : value.asText("");
+    }
+
+    private static String nullableText(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        return value == null || value.isNull() ? null : value.asText();
     }
 
     /** Unchecked profile validation failure with a user-presentable message. */

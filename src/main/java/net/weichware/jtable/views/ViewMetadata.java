@@ -5,6 +5,7 @@ import net.weichware.jtable.model.StyleRuleValidator;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.storage.FileSettings;
 import net.weichware.jtable.storage.MetadataSchema;
+import net.weichware.jtable.storage.ProjectSettings;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -57,18 +58,8 @@ public final class ViewMetadata {
             throws SQLException {
         String owner = FileSettings.viewOwner(table, viewName);
         String prefix = owner + ":";
-        try (PreparedStatement ps = connection.prepareStatement(
-                "DELETE FROM _jtabular_setting_ WHERE scope = ? AND owner = ?")) {
-            ps.setString(1, FileSettings.SCOPE_VIEW);
-            ps.setString(2, owner);
-            ps.executeUpdate();
-        }
-        try (PreparedStatement ps = connection.prepareStatement(
-                "DELETE FROM _jtabular_setting_ WHERE scope = ? AND owner LIKE ? ESCAPE '\\'")) {
-            ps.setString(1, FileSettings.SCOPE_COLUMN);
-            ps.setString(2, escapeLike(prefix) + "%");
-            ps.executeUpdate();
-        }
+        ProjectSettings.deleteScopeOwner(connection, FileSettings.SCOPE_VIEW, owner);
+        ProjectSettings.deleteColumnPrefix(connection, prefix);
         MetadataSchema.deleteRules(connection, StyleRuleValidator.SCOPE_VIEW, owner);
     }
 
@@ -160,36 +151,16 @@ public final class ViewMetadata {
 
     private static void deleteColumnSettings(Connection connection, TableRef table, String viewName,
                                              String columnLabel) throws SQLException {
-        try (PreparedStatement ps = connection.prepareStatement(
-                "DELETE FROM _jtabular_setting_ WHERE scope = ? AND owner = ?")) {
-            ps.setString(1, FileSettings.SCOPE_COLUMN);
-            ps.setString(2, FileSettings.viewColumnOwner(table, viewName, columnLabel));
-            ps.executeUpdate();
+        if (connection != null) {
+            ProjectSettings.deleteScopeOwner(connection, FileSettings.SCOPE_COLUMN,
+                    FileSettings.viewColumnOwner(table, viewName, columnLabel));
         }
     }
 
     private static Map<String, Map<String, String>> loadColumnSettings(Connection connection, TableRef table,
                                                                        String viewName) throws SQLException {
-        Map<String, Map<String, String>> values = new LinkedHashMap<>();
         String prefix = FileSettings.viewOwner(table, viewName) + ":";
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT owner, name, \"value\" FROM _jtabular_setting_ "
-                        + "WHERE scope = ? AND owner LIKE ? ESCAPE '\\'")) {
-            ps.setString(1, FileSettings.SCOPE_COLUMN);
-            ps.setString(2, escapeLike(prefix) + "%");
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    String owner = rs.getString(1);
-                    if (owner == null || !owner.startsWith(prefix)) {
-                        continue;
-                    }
-                    String column = owner.substring(prefix.length());
-                    values.computeIfAbsent(column, key -> new LinkedHashMap<>())
-                            .put(rs.getString(2), rs.getString(3));
-                }
-            }
-        }
-        return values;
+        return ProjectSettings.readColumnPrefix(connection, prefix);
     }
 
     private static String escapeLike(String value) {

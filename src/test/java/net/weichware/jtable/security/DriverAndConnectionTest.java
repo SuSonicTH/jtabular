@@ -258,69 +258,17 @@ class DriverAndConnectionTest {
     }
 
     @Test
-    void newerSettingsSchemaIsRejectedBeforeAnyDdl(@TempDir Path root) throws Exception {
+    void newerSettingsJsonIsRejectedWithoutBeingModified(@TempDir Path root) throws Exception {
         ConfigLocator locator = TestSupport.locator(root);
         Files.createDirectories(locator.configDir());
-        String url = net.weichware.jtable.storage.H2Urls.fileUrl(locator.settingsDbBasePath(), false);
-        try (Connection c = java.sql.DriverManager.getConnection(url, "sa", "");
-             java.sql.Statement st = c.createStatement()) {
-            st.executeUpdate(net.weichware.jtable.storage.MetadataSchema.CREATE_META);
-            st.executeUpdate("INSERT INTO _jtabular_meta_ VALUES ('schema_version', '99')");
-        }
+        Path settings = locator.settingsFile();
+        Files.writeString(settings, "{\"schemaVersion\":99,\"future\":true}");
         try (SettingsStore store = new SettingsStore(locator)) {
             assertThatThrownBy(store::initialize).isInstanceOf(SettingsStore.SettingsException.class)
                     .hasMessageContaining("newer jtabular");
         }
-        try (Connection c = java.sql.DriverManager.getConnection(url, "sa", "");
-             java.sql.Statement st = c.createStatement();
-             java.sql.ResultSet rs = st.executeQuery(
-                     "SELECT table_name FROM information_schema.tables WHERE table_schema='PUBLIC' "
-                             + "ORDER BY table_name")) {
-            java.util.List<String> names = new java.util.ArrayList<>();
-            while (rs.next()) {
-                names.add(rs.getString(1));
-            }
-            assertThat(names).containsExactly("_JTABULAR_META_");
-        }
-    }
-
-    @Test
-    void settingsSchemaV2MigratesInPlaceToV3WithConnectionSecretAndDriverTables(@TempDir Path root) throws Exception {
-        ConfigLocator locator = TestSupport.locator(root);
-        java.nio.file.Files.createDirectories(locator.configDir());
-        String url = net.weichware.jtable.storage.H2Urls.fileUrl(locator.settingsDbBasePath(), false);
-        try (Connection c = java.sql.DriverManager.getConnection(url, "sa", "");
-             java.sql.Statement st = c.createStatement()) {
-            st.executeUpdate(net.weichware.jtable.storage.MetadataSchema.CREATE_META);
-            st.executeUpdate(net.weichware.jtable.storage.MetadataSchema.CREATE_SETTING);
-            st.executeUpdate(net.weichware.jtable.storage.MetadataSchema.CREATE_STYLE_RULE);
-            st.executeUpdate("INSERT INTO _jtabular_meta_ VALUES ('schema_version', '2')");
-            st.executeUpdate("INSERT INTO _jtabular_meta_ VALUES ('app_version', '0.1.0')");
-        }
-        try (SettingsStore store = new SettingsStore(locator)) {
-            store.initialize();
-            assertThat(store.getMeta("schema_version")).contains("3");
-            store.query(c -> {
-                try (java.sql.ResultSet rs = c.createStatement().executeQuery(
-                        "SELECT table_name FROM information_schema.tables WHERE table_schema='PUBLIC' "
-                                + "ORDER BY table_name")) {
-                    java.util.List<String> names = new java.util.ArrayList<>();
-                    while (rs.next()) {
-                        names.add(rs.getString(1));
-                    }
-                    assertThat(names).contains("_JTABULAR_CONNECTION_", "_JTABULAR_SECRET_",
-                            "_JTABULAR_DRIVER_", "_JTABULAR_META_", "_JTABULAR_SETTING_",
-                            "_JTABULAR_STYLE_RULE_");
-                }
-                return null;
-            });
-            // Newer schema still rejected.
-            store.putMeta("schema_version", "99");
-        }
-        try (SettingsStore newer = new SettingsStore(locator)) {
-            assertThatThrownBy(newer::initialize).isInstanceOf(SettingsStore.SettingsException.class)
-                    .hasMessageContaining("newer jtabular");
-        }
+        assertThat(Files.readString(settings)).isEqualTo("{\"schemaVersion\":99,\"future\":true}");
+        assertThat(locator.configDir().resolve("settings.db.mv.db")).doesNotExist();
     }
 
     @Test

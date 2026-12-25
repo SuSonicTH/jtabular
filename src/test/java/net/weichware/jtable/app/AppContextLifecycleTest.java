@@ -29,11 +29,11 @@ class AppContextLifecycleTest {
     void corruptSettingsDbFallsBackToBuiltinsWithStartupWarning(@TempDir Path root) throws Exception {
         ConfigLocator locator = TestSupport.locator(root);
         Files.createDirectories(locator.configDir());
-        Files.writeString(locator.settingsDbFile(), "not an H2 settings database");
+        Files.writeString(locator.settingsFile(), "{not valid json");
         AppContext context = AppContext.start(locator);
         try {
             assertThat(context.settingsStore().isDegraded()).isTrue();
-            assertThat(context.startupWarning()).isNotNull().contains("Settings database unavailable");
+            assertThat(context.startupWarning()).isNotNull().contains("Settings unavailable");
             assertThat(context.globalSettings().get(net.weichware.jtable.config.DisplayDefaults.KEY_NULL_DISPLAY))
                     .isEmpty();
             assertThat(context.displayFormats().nullDisplay()).isEmpty();

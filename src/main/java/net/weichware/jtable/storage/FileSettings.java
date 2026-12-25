@@ -89,39 +89,17 @@ public final class FileSettings {
 
     public static String getSetting(Connection connection, String scope, String owner, String name)
             throws SQLException {
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT \"value\" FROM _jtabular_setting_ WHERE scope = ? AND owner = ? AND name = ?")) {
-            ps.setString(1, scope);
-            ps.setString(2, owner);
-            ps.setString(3, name);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getString(1) : null;
-            }
-        }
+        return ProjectSettings.getSetting(connection, scope, owner, name);
     }
 
     public static void putSetting(Connection connection, String scope, String owner, String name, String value)
             throws SQLException {
-        try (PreparedStatement ps = connection.prepareStatement(
-                "MERGE INTO _jtabular_setting_ (scope, owner, name, \"value\") KEY (scope, owner, name) "
-                        + "VALUES (?, ?, ?, ?)")) {
-            ps.setString(1, scope);
-            ps.setString(2, owner);
-            ps.setString(3, name);
-            ps.setString(4, value);
-            ps.executeUpdate();
-        }
+        ProjectSettings.putSetting(connection, scope, owner, name, value);
     }
 
     public static void deleteSetting(Connection connection, String scope, String owner, String name)
             throws SQLException {
-        try (PreparedStatement ps = connection.prepareStatement(
-                "DELETE FROM _jtabular_setting_ WHERE scope = ? AND owner = ? AND name = ?")) {
-            ps.setString(1, scope);
-            ps.setString(2, owner);
-            ps.setString(3, name);
-            ps.executeUpdate();
-        }
+        ProjectSettings.deleteSetting(connection, scope, owner, name);
     }
 
     /**
@@ -249,46 +227,12 @@ public final class FileSettings {
 
     private static Map<String, String> loadScopeSettings(Connection connection, String scope, String owner)
             throws SQLException {
-        Map<String, String> values = new LinkedHashMap<>();
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT name, \"value\" FROM _jtabular_setting_ WHERE scope = ? AND owner = ?")) {
-            ps.setString(1, scope);
-            ps.setString(2, owner);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    values.put(rs.getString(1), rs.getString(2));
-                }
-            }
-        }
-        return values;
+        return ProjectSettings.readScope(connection, scope, owner);
     }
 
     private static Map<String, Map<String, String>> loadColumnSettings(Connection connection, String prefix)
             throws SQLException {
-        Map<String, Map<String, String>> values = new LinkedHashMap<>();
-        String pattern = escapeLike(prefix) + "%";
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT owner, name, \"value\" FROM _jtabular_setting_ "
-                        + "WHERE scope = ? AND owner LIKE ? ESCAPE '\\'")) {
-            ps.setString(1, SCOPE_COLUMN);
-            ps.setString(2, pattern);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    String owner = rs.getString(1);
-                    if (owner == null || !owner.startsWith(prefix)) {
-                        continue;
-                    }
-                    String columnName = owner.substring(prefix.length());
-                    values.computeIfAbsent(columnName, key -> new LinkedHashMap<>())
-                            .put(rs.getString(2), rs.getString(3));
-                }
-            }
-        }
-        return values;
-    }
-
-    private static String escapeLike(String value) {
-        return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        return ProjectSettings.readColumnPrefix(connection, prefix);
     }
 
     private static String resolve(Map<String, String> column, Map<String, String> table,

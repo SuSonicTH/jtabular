@@ -696,7 +696,7 @@ class FileFormatsTest {
 
             // Dropped internal metadata is recreated/restored.
             SqlImportService.ImportResult metadata = SqlImportService.execute(ws,
-                    "DROP TABLE _JTABULAR_SETTING_;", null, () -> false);
+                    "DROP TABLE _JTABULAR_SETTINGS_;", null, () -> false);
             assertThat(metadata.success()).isTrue();
             assertThat(metadata.recovery().metadataRecreated()).isTrue();
             ws.withConnection(c -> {

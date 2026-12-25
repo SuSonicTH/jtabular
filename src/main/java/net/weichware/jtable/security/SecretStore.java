@@ -1,5 +1,8 @@
 package net.weichware.jtable.security;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import net.weichware.jtable.config.JsonDocumentStore;
 import net.weichware.jtable.config.SettingsStore;
 
 import javax.crypto.Cipher;
@@ -12,25 +15,16 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 /**
- * Master-password protected secret store in {@code settings.db}. Derives a 256-bit key
- * with PBKDF2-HMAC-SHA256 (initial 600,000 iterations, stored in metadata), stores a
- * verifier record encrypted with AES-256-GCM (AAD {@code "verifier"}) and encrypts each
- * connection-profile secret with AES-256-GCM using a fresh 12-byte IV and AAD binding the
- * format version, profile id and field name. Password char arrays are cleared after use;
- * plaintext passwords are never logged or written to the project file.
+ * Master-password protected encrypted credential vault in {@code secrets.json}. Only
+ * ciphertext, IVs, KDF metadata and AAD-bound profile/field identifiers are stored; plaintext
+ * passwords never enter the general settings document and are never logged.
  */
 public final class SecretStore implements AutoCloseable {
 
@@ -65,7 +59,6 @@ public final class SecretStore implements AutoCloseable {
         this(store, INITIAL_ITERATIONS);
     }
 
-    /** Test/format-version constructor; production uses {@link #INITIAL_ITERATIONS}. */
     SecretStore(SettingsStore store, int iterations) {
         if (store == null) {
             throw new IllegalArgumentException("Settings store is required");
@@ -77,20 +70,16 @@ public final class SecretStore implements AutoCloseable {
         this.iterations = iterations;
     }
 
-    /** True when a master password/verifier has been initialized in settings.db. */
     public boolean hasMasterPassword() {
-        return store.getMeta(META_KDF_SALT).filter(v -> !v.isBlank()).isPresent()
-                && store.getMeta(META_VERIFIER_CIPHERTEXT).filter(v -> !v.isBlank()).isPresent();
+        ObjectNode root = Vault.read(store);
+        return hasText(root.path("meta"), META_KDF_SALT)
+                && hasText(root.path("meta"), META_VERIFIER_CIPHERTEXT);
     }
 
     public boolean isUnlocked() {
         return sessionKey != null;
     }
 
-    /**
-     * Creates the master password/key and verifier. The password must be at least 8 chars.
-     * The input char array is cleared before returning.
-     */
     public void createMasterPassword(char[] password) {
         if (password == null) {
             throw new IllegalArgumentException("Master password is required");
@@ -106,44 +95,19 @@ public final class SecretStore implements AutoCloseable {
             byte[] iv = randomBytes(IV_BYTES);
             byte[] ciphertext = encryptRaw(key, iv, AAD_VERIFIER,
                     VERIFIER_PLAINTEXT.getBytes(StandardCharsets.UTF_8));
-            store.query(connection -> {
-                boolean autoCommit = connection.getAutoCommit();
-                connection.setAutoCommit(false);
-                try {
-                    try (PreparedStatement ps = connection.prepareStatement(
-                            "SELECT COUNT(*) FROM _jtabular_meta_ WHERE meta_key IN (?, ?)")) {
-                        ps.setString(1, META_KDF_SALT);
-                        ps.setString(2, META_VERIFIER_CIPHERTEXT);
-                        try (ResultSet rs = ps.executeQuery()) {
-                            rs.next();
-                            if (rs.getInt(1) > 0) {
-                                throw new IllegalStateException(
-                                        "A master password is already set; use change master password");
-                            }
-                        }
-                    }
-                    putMeta(connection, META_VERSION, Integer.toString(SECRET_FORMAT_VERSION));
-                    putMeta(connection, META_KDF_VERSION, Integer.toString(KDF_VERSION));
-                    putMeta(connection, META_KDF_ALGORITHM, KDF_ALGORITHM);
-                    putMeta(connection, META_KDF_ITERATIONS, Integer.toString(useIterations));
-                    putMeta(connection, META_KDF_SALT, b64(salt));
-                    putMeta(connection, META_VERIFIER_IV, b64(iv));
-                    putMeta(connection, META_VERIFIER_CIPHERTEXT, b64(ciphertext));
-                    connection.commit();
-                } catch (SQLException | RuntimeException e) {
-                    try {
-                        connection.rollback();
-                    } catch (SQLException rollbackFailure) {
-                        e.addSuppressed(rollbackFailure);
-                    }
-                    throw e;
-                } finally {
-                    try {
-                        connection.setAutoCommit(autoCommit);
-                    } catch (SQLException ignored) {
-                        // best effort
-                    }
+            Vault.update(store, root -> {
+                ObjectNode meta = root.putObject("meta");
+                if (meta.hasNonNull(META_KDF_SALT) && !meta.path(META_KDF_SALT).asText("").isBlank()) {
+                    throw new IllegalStateException(
+                            "A master password is already set; use change master password");
                 }
+                putMeta(meta, META_VERSION, Integer.toString(SECRET_FORMAT_VERSION));
+                putMeta(meta, META_KDF_VERSION, Integer.toString(KDF_VERSION));
+                putMeta(meta, META_KDF_ALGORITHM, KDF_ALGORITHM);
+                putMeta(meta, META_KDF_ITERATIONS, Integer.toString(useIterations));
+                putMeta(meta, META_KDF_SALT, b64(salt));
+                putMeta(meta, META_VERIFIER_IV, b64(iv));
+                putMeta(meta, META_VERIFIER_CIPHERTEXT, b64(ciphertext));
                 return null;
             });
             sessionKey = key;
@@ -152,12 +116,6 @@ public final class SecretStore implements AutoCloseable {
         }
     }
 
-    /**
-     * Verifies the master password against the stored verifier and caches the derived
-     * session key. The input char array is cleared before returning.
-     *
-     * @throws WrongMasterPasswordException when the password does not match
-     */
     public void unlock(char[] password) {
         if (password == null) {
             throw new IllegalArgumentException("Master password is required");
@@ -181,16 +139,10 @@ public final class SecretStore implements AutoCloseable {
         }
     }
 
-    /** Forgets the cached session key (no stored data is modified). */
     public void lock() {
         sessionKey = null;
     }
 
-    /**
-     * Verifies the old master password, derives a new key with a fresh salt and re-encrypts
-     * every stored secret plus the verifier atomically in settings.db. Both char arrays are
-     * cleared before returning.
-     */
     public void changeMasterPassword(char[] oldPassword, char[] newPassword) {
         if (oldPassword == null || newPassword == null) {
             throw new IllegalArgumentException("Old and new master passwords are required");
@@ -209,8 +161,8 @@ public final class SecretStore implements AutoCloseable {
                 throw new WrongMasterPasswordException("Wrong master password", e);
             }
             validateMasterPassword(newPassword);
-            // Read/decrypt everything with the old key before touching the store.
-            List<SecretRow> oldRows = store.query(SecretStore::readSecretRows);
+            ObjectNode snapshot = Vault.read(store).deepCopy();
+            List<SecretRow> oldRows = Vault.rowsFrom(snapshot.path("secrets"));
             List<SecretRow> decrypted = new ArrayList<>();
             try {
                 for (SecretRow row : oldRows) {
@@ -219,11 +171,7 @@ public final class SecretStore implements AutoCloseable {
                     decrypted.add(new SecretRow(row.profileId(), row.fieldName(), null, null, plain));
                 }
             } catch (RuntimeException e) {
-                for (SecretRow row : decrypted) {
-                    if (row.plain() != null) {
-                        Arrays.fill(row.plain(), (byte) 0);
-                    }
-                }
+                clearRows(decrypted);
                 throw e;
             }
             byte[] newSalt = randomBytes(SALT_BYTES);
@@ -238,56 +186,29 @@ public final class SecretStore implements AutoCloseable {
                     encryptedRows.add(new SecretRow(row.profileId(), row.fieldName(), b64(newIv), b64(cipher), null));
                 }
             } finally {
-                for (SecretRow row : decrypted) {
-                    if (row.plain() != null) {
-                        Arrays.fill(row.plain(), (byte) 0);
-                    }
-                }
+                clearRows(decrypted);
             }
             byte[] newVerifierIv = randomBytes(IV_BYTES);
             byte[] newVerifier = encryptRaw(newKey, newVerifierIv, AAD_VERIFIER,
                     VERIFIER_PLAINTEXT.getBytes(StandardCharsets.UTF_8));
-            store.query(connection -> {
-                boolean autoCommit = connection.getAutoCommit();
-                connection.setAutoCommit(false);
-                try {
-                    try (PreparedStatement ps = connection.prepareStatement("DELETE FROM _jtabular_secret_")) {
-                        ps.executeUpdate();
-                    }
-                    try (PreparedStatement ps = connection.prepareStatement(
-                            "INSERT INTO _jtabular_secret_ (profile_id, field_name, format_version, iv, ciphertext) "
-                                    + "VALUES (?, ?, ?, ?, ?)")) {
-                        for (SecretRow row : encryptedRows) {
-                            ps.setString(1, row.profileId());
-                            ps.setString(2, row.fieldName());
-                            ps.setInt(3, SECRET_FORMAT_VERSION);
-                            ps.setString(4, row.iv());
-                            ps.setString(5, row.ciphertext());
-                            ps.addBatch();
-                        }
-                        ps.executeBatch();
-                    }
-                    putMeta(connection, META_VERSION, Integer.toString(SECRET_FORMAT_VERSION));
-                    putMeta(connection, META_KDF_VERSION, Integer.toString(KDF_VERSION));
-                    putMeta(connection, META_KDF_ALGORITHM, KDF_ALGORITHM);
-                    putMeta(connection, META_KDF_ITERATIONS, Integer.toString(useIterations));
-                    putMeta(connection, META_KDF_SALT, b64(newSalt));
-                    putMeta(connection, META_VERIFIER_IV, b64(newVerifierIv));
-                    putMeta(connection, META_VERIFIER_CIPHERTEXT, b64(newVerifier));
-                    connection.commit();
-                } catch (SQLException | RuntimeException e) {
-                    try {
-                        connection.rollback();
-                    } catch (SQLException rollbackFailure) {
-                        e.addSuppressed(rollbackFailure);
-                    }
-                    throw e;
-                } finally {
-                    try {
-                        connection.setAutoCommit(autoCommit);
-                    } catch (SQLException ignored) {
-                        // best effort
-                    }
+            List<SecretRow> finalRows = List.copyOf(encryptedRows);
+            Vault.update(store, root -> {
+                if (!root.path("meta").equals(snapshot.path("meta"))
+                        || !root.path("secrets").equals(snapshot.path("secrets"))) {
+                    throw new SecretStoreException(
+                            "Credential vault changed while changing the master password; try again");
+                }
+                ObjectNode meta = root.putObject("meta");
+                putMeta(meta, META_VERSION, Integer.toString(SECRET_FORMAT_VERSION));
+                putMeta(meta, META_KDF_VERSION, Integer.toString(KDF_VERSION));
+                putMeta(meta, META_KDF_ALGORITHM, KDF_ALGORITHM);
+                putMeta(meta, META_KDF_ITERATIONS, Integer.toString(useIterations));
+                putMeta(meta, META_KDF_SALT, b64(newSalt));
+                putMeta(meta, META_VERIFIER_IV, b64(newVerifierIv));
+                putMeta(meta, META_VERIFIER_CIPHERTEXT, b64(newVerifier));
+                ObjectNode secrets = root.putObject("secrets");
+                for (SecretRow row : finalRows) {
+                    writeRow(secrets, row);
                 }
                 return null;
             });
@@ -298,49 +219,21 @@ public final class SecretStore implements AutoCloseable {
         }
     }
 
-    /** Encrypts and stores (or replaces) one secret; input char array is cleared. */
     public void storeSecret(String profileId, String fieldName, char[] secret) {
-        if (profileId == null || profileId.isBlank()) {
-            throw new IllegalArgumentException("Profile id is required");
-        }
-        if (fieldName == null || fieldName.isBlank()) {
-            throw new IllegalArgumentException("Secret field name is required");
-        }
         if (secret == null) {
             throw new IllegalArgumentException("Secret value is required");
         }
         try {
-            SecretKey key = requireUnlocked();
-            byte[] iv = randomBytes(IV_BYTES);
-            byte[] plain = charsToUtf8(secret);
-            byte[] cipher;
-            try {
-                cipher = encryptRaw(key, iv, aad(profileId, fieldName), plain);
-            } finally {
-                Arrays.fill(plain, (byte) 0);
-            }
-            store.query(connection -> {
-                try (PreparedStatement ps = connection.prepareStatement(
-                        "MERGE INTO _jtabular_secret_ (profile_id, field_name, format_version, iv, ciphertext) "
-                                + "KEY (profile_id, field_name) VALUES (?, ?, ?, ?, ?)")) {
-                    ps.setString(1, profileId);
-                    ps.setString(2, fieldName);
-                    ps.setInt(3, SECRET_FORMAT_VERSION);
-                    ps.setString(4, b64(iv));
-                    ps.setString(5, b64(cipher));
-                    ps.executeUpdate();
-                }
-                return null;
-            });
+            EncryptedSecret encrypted = encryptSecret(profileId, fieldName, secret);
+            putEncryptedSecret(store, profileId, fieldName, encrypted);
         } finally {
             clear(secret);
         }
     }
 
-    /** Decrypts a stored secret, or returns empty when it does not exist. */
     public Optional<char[]> readSecret(String profileId, String fieldName) {
         SecretKey key = requireUnlocked();
-        SecretRow row = store.query(connection -> readSecretRow(connection, profileId, fieldName));
+        SecretRow row = Vault.readRow(store, profileId, fieldName);
         if (row == null) {
             return Optional.empty();
         }
@@ -356,71 +249,114 @@ public final class SecretStore implements AutoCloseable {
     }
 
     public boolean hasSecret(String profileId, String fieldName) {
-        return store.query(connection -> {
-            try (PreparedStatement ps = connection.prepareStatement(
-                    "SELECT 1 FROM _jtabular_secret_ WHERE profile_id = ? AND field_name = ?")) {
-                ps.setString(1, profileId);
-                ps.setString(2, fieldName);
-                try (ResultSet rs = ps.executeQuery()) {
-                    return rs.next();
-                }
-            }
-        });
+        return Vault.readRow(store, profileId, fieldName) != null;
     }
 
     public void deleteSecret(String profileId, String fieldName) {
-        store.query(connection -> {
-            try (PreparedStatement ps = connection.prepareStatement(
-                    "DELETE FROM _jtabular_secret_ WHERE profile_id = ? AND field_name = ?")) {
-                ps.setString(1, profileId);
-                ps.setString(2, fieldName);
-                ps.executeUpdate();
+        Vault.update(store, root -> {
+            JsonNode secretsNode = root.get("secrets");
+            if (secretsNode instanceof ObjectNode secrets) {
+                JsonNode profileNode = secrets.get(profileId);
+                if (profileNode instanceof ObjectNode profile) {
+                    profile.remove(fieldName);
+                    if (profile.isEmpty()) {
+                        secrets.remove(profileId);
+                    }
+                }
             }
             return null;
         });
     }
 
-    /**
-     * Deletes all remembered secrets, verifier/KDF metadata and clears remember flags on
-     * connection profiles (forgotten master password reset). The cached key is cleared.
-     */
+    /** Deletes all remembered secrets, verifier/KDF metadata and clears remember flags. */
     public void deleteAllSecrets() {
         try {
-            store.query(connection -> {
-            boolean autoCommit = connection.getAutoCommit();
-            connection.setAutoCommit(false);
-            try {
-                try (java.sql.Statement st = connection.createStatement()) {
-                    st.executeUpdate("DELETE FROM _jtabular_secret_");
-                    st.executeUpdate("DELETE FROM _jtabular_meta_ WHERE meta_key IN ('" + META_VERSION
-                            + "', '" + META_KDF_VERSION + "', '" + META_KDF_ALGORITHM + "', '"
-                            + META_KDF_ITERATIONS + "', '" + META_KDF_SALT + "', '" + META_VERIFIER_IV
-                            + "', '" + META_VERIFIER_CIPHERTEXT + "')");
+            Vault.update(store, root -> {
+                root.putObject("meta");
+                root.putObject("secrets");
+                return null;
+            });
+            store.updateDocument(SettingsStore.CONNECTIONS_FILE, root -> {
+                JsonNode profiles = root.get("profiles");
+                if (profiles != null && profiles.isArray()) {
+                    for (JsonNode profile : profiles) {
+                        if (profile instanceof ObjectNode node) {
+                            node.put("rememberPassword", false);
+                            node.putNull("secretRef");
+                        }
+                    }
                 }
-                try (java.sql.Statement st = connection.createStatement()) {
-                    st.executeUpdate("UPDATE _jtabular_connection_ SET remember_password = FALSE, "
-                            + "secret_ref = NULL");
-                }
-                connection.commit();
-            } catch (SQLException | RuntimeException e) {
-                try {
-                    connection.rollback();
-                } catch (SQLException rollbackFailure) {
-                    e.addSuppressed(rollbackFailure);
-                }
-                throw e;
-            } finally {
-                try {
-                    connection.setAutoCommit(autoCommit);
-                } catch (SQLException ignored) {
-                    // best effort
-                }
-            }
-            return null;
+                return null;
             });
         } finally {
             sessionKey = null;
         }
+    }
+
+    /** Persists an already-encrypted secret without exposing plaintext to the vault document. */
+    public static void putEncryptedSecret(SettingsStore store, String profileId, String fieldName,
+                                         EncryptedSecret encrypted) {
+        if (profileId == null || profileId.isBlank() || fieldName == null || fieldName.isBlank()) {
+            throw new IllegalArgumentException("Profile id and field name are required");
+        }
+        if (encrypted == null) {
+            throw new IllegalArgumentException("Encrypted secret is required");
+        }
+        if (encrypted.formatVersion() != SECRET_FORMAT_VERSION) {
+            throw new SecretStoreException("Unsupported secret format version: " + encrypted.formatVersion());
+        }
+        Vault.update(store, root -> {
+            writeRow(root.withObject("/secrets"), new SecretRow(profileId, fieldName,
+                    encrypted.iv(), encrypted.ciphertext(), null));
+            return null;
+        });
+    }
+
+    /** Returns the stored encrypted payload without decrypting it (used for rollback-safe updates). */
+    public static Optional<EncryptedSecret> readEncryptedSecret(SettingsStore store, String profileId,
+                                                               String fieldName) {
+        SecretRow row = Vault.readRow(store, profileId, fieldName);
+        return row == null ? Optional.empty()
+                : Optional.of(new EncryptedSecret(SECRET_FORMAT_VERSION, row.iv(), row.ciphertext()));
+    }
+
+    /** Restores a previously stored encrypted payload, or removes the field when absent. */
+    public static void restoreEncryptedSecret(SettingsStore store, String profileId, String fieldName,
+                                              Optional<EncryptedSecret> previous) {
+        if (previous.isPresent()) {
+            putEncryptedSecret(store, profileId, fieldName, previous.get());
+            return;
+        }
+        if (store.findDocument(SettingsStore.SECRETS_FILE).isEmpty()) {
+            return;
+        }
+        Vault.update(store, root -> {
+            JsonNode secrets = root.get("secrets");
+            if (secrets instanceof ObjectNode object && object.get(profileId) instanceof ObjectNode profile) {
+                profile.remove(fieldName);
+                if (profile.isEmpty()) {
+                    object.remove(profileId);
+                }
+            }
+            return null;
+        });
+    }
+
+    /** Deletes every encrypted field belonging to one connection profile. */
+    public static void deleteSecretsForProfile(SettingsStore store, String profileId) {
+        if (profileId == null || profileId.isBlank()) {
+            return;
+        }
+        if (store.findDocument(SettingsStore.SECRETS_FILE).isEmpty()) {
+            return;
+        }
+        Vault.update(store, root -> {
+            JsonNode secrets = root.get("secrets");
+            if (secrets instanceof ObjectNode object) {
+                object.remove(profileId);
+            }
+            return null;
+        });
     }
 
     private SecretKey requireUnlocked() {
@@ -432,19 +368,21 @@ public final class SecretStore implements AutoCloseable {
     }
 
     private VerifierParams loadVerifierParams() {
-        String kdfVersion = store.getMeta(META_KDF_VERSION)
+        ObjectNode root = Vault.read(store);
+        JsonNode meta = root.path("meta");
+        String kdfVersion = metaText(meta, META_KDF_VERSION)
                 .orElseThrow(() -> new SecretStoreException("No master password is set"));
         if (!Integer.toString(KDF_VERSION).equals(kdfVersion)) {
             throw new SecretStoreException("Unsupported secret store KDF version: " + kdfVersion);
         }
-        String algorithm = store.getMeta(META_KDF_ALGORITHM)
+        String algorithm = metaText(meta, META_KDF_ALGORITHM)
                 .orElseThrow(() -> new SecretStoreException("Missing KDF algorithm metadata"));
         if (!KDF_ALGORITHM.equals(algorithm)) {
             throw new SecretStoreException("Unsupported KDF algorithm: " + algorithm);
         }
         int useIterations;
         try {
-            useIterations = Integer.parseInt(store.getMeta(META_KDF_ITERATIONS)
+            useIterations = Integer.parseInt(metaText(meta, META_KDF_ITERATIONS)
                     .orElseThrow(() -> new SecretStoreException("Missing KDF iterations metadata")));
         } catch (NumberFormatException e) {
             throw new SecretStoreException("Invalid KDF iterations metadata", e);
@@ -452,15 +390,24 @@ public final class SecretStore implements AutoCloseable {
         if (useIterations <= 0) {
             throw new SecretStoreException("Invalid KDF iterations metadata: " + useIterations);
         }
-        byte[] salt = parseMeta(store.getMeta(META_KDF_SALT), "KDF salt");
-        byte[] iv = parseMeta(store.getMeta(META_VERIFIER_IV), "verifier IV");
-        byte[] cipher = parseMeta(store.getMeta(META_VERIFIER_CIPHERTEXT), "verifier ciphertext");
+        byte[] salt = parseMeta(metaText(meta, META_KDF_SALT), "KDF salt");
+        byte[] iv = parseMeta(metaText(meta, META_VERIFIER_IV), "verifier IV");
+        byte[] cipher = parseMeta(metaText(meta, META_VERIFIER_CIPHERTEXT), "verifier ciphertext");
         return new VerifierParams(salt, iv, cipher, useIterations);
     }
 
     private int configuredIterations() {
-        // Store the fixed initial iteration count; future format migrations may adjust it.
         return iterations;
+    }
+
+    private static Optional<String> metaText(JsonNode meta, String key) {
+        JsonNode value = meta.get(key);
+        return value != null && value.isTextual() && !value.asText().isBlank()
+                ? Optional.of(value.asText()) : Optional.empty();
+    }
+
+    private static boolean hasText(JsonNode meta, String key) {
+        return metaText(meta, key).isPresent();
     }
 
     private static byte[] parseMeta(Optional<String> value, String label) {
@@ -519,19 +466,13 @@ public final class SecretStore implements AutoCloseable {
     }
 
     private static String aad(String profileId, String fieldName) {
-        // Length-prefixed components keep the AAD unambiguous even if ids contain delimiters.
         return "v" + SECRET_FORMAT_VERSION + "|" + profileId.length() + ":" + profileId
                 + "|" + fieldName.length() + ":" + fieldName;
     }
 
-    /** Encrypted secret payload for callers storing profile+secret in one repository transaction. */
     public record EncryptedSecret(int formatVersion, String iv, String ciphertext) {
     }
 
-    /**
-     * Encrypts a secret without persisting it (caller must be unlocked and owns the char[]
-     * array/clears it after use). Intended for atomic profile+secret repository saves.
-     */
     public EncryptedSecret encryptSecret(String profileId, String fieldName, char[] secret) {
         if (profileId == null || profileId.isBlank()) {
             throw new IllegalArgumentException("Profile id is required");
@@ -594,13 +535,28 @@ public final class SecretStore implements AutoCloseable {
         }
     }
 
-    private static void putMeta(Connection connection, String key, String value) throws SQLException {
-        try (PreparedStatement ps = connection.prepareStatement(
-                "MERGE INTO _jtabular_meta_ (meta_key, meta_value) KEY (meta_key) VALUES (?, ?)")) {
-            ps.setString(1, key);
-            ps.setString(2, value);
-            ps.executeUpdate();
+    private static void clearRows(List<SecretRow> rows) {
+        for (SecretRow row : rows) {
+            if (row.plain() != null) {
+                Arrays.fill(row.plain(), (byte) 0);
+            }
         }
+    }
+
+    private static void putMeta(ObjectNode meta, String key, String value) {
+        meta.put(key, value);
+    }
+
+    private static void writeRow(ObjectNode secrets, SecretRow row) {
+        JsonNode existingProfile = secrets.get(row.profileId());
+        ObjectNode profile = existingProfile instanceof ObjectNode object
+                ? object : secrets.putObject(row.profileId());
+        JsonNode existingField = profile.get(row.fieldName());
+        ObjectNode entry = existingField instanceof ObjectNode object
+                ? object : profile.putObject(row.fieldName());
+        entry.put("formatVersion", SECRET_FORMAT_VERSION);
+        entry.put("iv", row.iv());
+        entry.put("ciphertext", row.ciphertext());
     }
 
     private record VerifierParams(byte[] salt, byte[] iv, byte[] ciphertext, int iterations) {
@@ -609,41 +565,68 @@ public final class SecretStore implements AutoCloseable {
     private record SecretRow(String profileId, String fieldName, String iv, String ciphertext, byte[] plain) {
     }
 
-    private static List<SecretRow> readSecretRows(Connection connection) throws SQLException {
-        List<SecretRow> rows = new ArrayList<>();
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT profile_id, field_name, format_version, iv, ciphertext FROM _jtabular_secret_ "
-                        + "ORDER BY profile_id, field_name");
-             ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                int version = rs.getInt(3);
-                if (version != SECRET_FORMAT_VERSION) {
-                    throw new SecretStoreException("Unsupported secret format version: " + version);
-                }
-                rows.add(new SecretRow(rs.getString(1), rs.getString(2), rs.getString(4),
-                        rs.getString(5), null));
-            }
+    /** JSON access helpers for the encrypted vault document. */
+    private static final class Vault {
+        private Vault() {
         }
-        return rows;
-    }
 
-    private static SecretRow readSecretRow(Connection connection, String profileId, String fieldName)
-            throws SQLException {
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT format_version, iv, ciphertext FROM _jtabular_secret_ "
-                        + "WHERE profile_id = ? AND field_name = ?")) {
-            ps.setString(1, profileId);
-            ps.setString(2, fieldName);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) {
-                    return null;
-                }
-                int version = rs.getInt(1);
-                if (version != SECRET_FORMAT_VERSION) {
-                    throw new SecretStoreException("Unsupported secret format version: " + version);
-                }
-                return new SecretRow(profileId, fieldName, rs.getString(2), rs.getString(3), null);
+        static ObjectNode read(SettingsStore store) {
+            return store.readDocument(SettingsStore.SECRETS_FILE);
+        }
+
+        static <T> T update(SettingsStore store, java.util.function.Function<ObjectNode, T> update) {
+            return store.updateDocument(SettingsStore.SECRETS_FILE, update);
+        }
+
+        static List<SecretRow> readRows(SettingsStore store) {
+            return rowsFrom(read(store).path("secrets"));
+        }
+
+        static List<SecretRow> rowsFrom(JsonNode secrets) {
+            List<SecretRow> rows = new ArrayList<>();
+            if (!secrets.isObject()) {
+                return List.copyOf(rows);
             }
+            var profiles = secrets.fields();
+            while (profiles.hasNext()) {
+                var profile = profiles.next();
+                if (!profile.getValue().isObject()) {
+                    throw new SecretStoreException("Malformed encrypted vault profile entry");
+                }
+                var fields = profile.getValue().fields();
+                while (fields.hasNext()) {
+                    var field = fields.next();
+                    JsonNode entry = field.getValue();
+                    int version = entry.path("formatVersion").asInt(-1);
+                    if (version != SECRET_FORMAT_VERSION) {
+                        throw new SecretStoreException("Unsupported secret format version: " + version);
+                    }
+                    String iv = entry.path("iv").asText("");
+                    String ciphertext = entry.path("ciphertext").asText("");
+                    if (iv.isBlank() || ciphertext.isBlank()) {
+                        throw new SecretStoreException("Malformed encrypted vault entry");
+                    }
+                    rows.add(new SecretRow(profile.getKey(), field.getKey(), iv, ciphertext, null));
+                }
+            }
+            return List.copyOf(rows);
+        }
+
+        static SecretRow readRow(SettingsStore store, String profileId, String fieldName) {
+            JsonNode entry = read(store).path("secrets").path(profileId).path(fieldName);
+            if (!entry.isObject()) {
+                return null;
+            }
+            int version = entry.path("formatVersion").asInt(-1);
+            if (version != SECRET_FORMAT_VERSION) {
+                throw new SecretStoreException("Unsupported secret format version: " + version);
+            }
+            String iv = entry.path("iv").asText("");
+            String ciphertext = entry.path("ciphertext").asText("");
+            if (iv.isBlank() || ciphertext.isBlank()) {
+                throw new SecretStoreException("Malformed encrypted vault entry");
+            }
+            return new SecretRow(profileId, fieldName, iv, ciphertext, null);
         }
     }
 

@@ -41,7 +41,7 @@ import java.util.concurrent.ExecutionException;
 /**
  * Settings → Connections panel: connection profile CRUD/test and master-password
  * lifecycle controls (create/unlock/lock/change/forget reset). Passwords are entered in
- * char[] fields, never displayed back or logged, and optionally encrypted in settings.db.
+ * char[] fields, never displayed back or logged, and optionally encrypted in the separate secrets.json vault.
  */
 public final class ConnectionsPanel extends JPanel {
 

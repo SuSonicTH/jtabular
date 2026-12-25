@@ -1,7 +1,7 @@
 package net.weichware.jtable.config;
 
 /**
- * Saved foreign-database connection profile stored in settings.db. Passwords are never
+ * Saved foreign-database connection profile stored in connections.json. Passwords are never
  * part of this value; remembered passwords live encrypted in {@code _jtabular_secret_}.
  */
 public record ConnectionProfile(

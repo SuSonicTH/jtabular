@@ -79,40 +79,42 @@ public final class CsvWizardDialog {
                     "CSV import", JOptionPane.ERROR_MESSAGE);
             return;
         }
-        CsvImportSettingsStore.HistoryEntry previous =
-                chooseHistorySettings(parent, file, CsvImportSettingsStore.history(context.settingsStore(), file));
+        CsvImportSettingsStore.Suggestion previous =
+                chooseHistorySettings(parent, file, CsvImportSettingsStore.suggestions(context.settingsStore(), file));
         new Wizard(parent, context, initial, previous == null ? null : previous.settings(),
                 previous == null ? "" : previous.name()).show();
     }
 
-    private static CsvImportSettingsStore.HistoryEntry chooseHistorySettings(
-            Component parent, Path file, List<CsvImportSettingsStore.HistoryEntry> history) {
-        if (history == null || history.isEmpty()) {
+    private static CsvImportSettingsStore.Suggestion chooseHistorySettings(
+            Component parent, Path file, List<CsvImportSettingsStore.Suggestion> suggestions) {
+        if (suggestions == null || suggestions.isEmpty()) {
             return null;
         }
-        String[] labels = new String[history.size()];
+        String[] labels = new String[suggestions.size()];
         java.time.format.DateTimeFormatter formatter = java.time.format.DateTimeFormatter
                 .ofPattern("yyyy-MM-dd HH:mm").withZone(java.time.ZoneId.systemDefault());
-        for (int i = 0; i < history.size(); i++) {
-            CsvImportSettingsStore.HistoryEntry entry = history.get(i);
-            String when = entry.appliedAt().equals(java.time.Instant.EPOCH)
-                    ? "Previously applied" : formatter.format(entry.appliedAt());
+        for (int i = 0; i < suggestions.size(); i++) {
+            CsvImportSettingsStore.Suggestion entry = suggestions.get(i);
             String name = entry.name().isBlank() ? "" : " — " + entry.name();
-            labels[i] = when + name + " (" + entry.settings().columns().size() + " columns)";
+            String reason = entry.fromHistory() ? "Previously applied" : "Filename match";
+            if (!entry.matchedPatterns().isEmpty()) {
+                reason += " · " + String.join(", ", entry.matchedPatterns());
+            }
+            labels[i] = reason + name + " (" + entry.settings().columns().size() + " columns)";
         }
         JList<String> list = new JList<>(labels);
         list.setSelectedIndex(0);
         list.setVisibleRowCount(Math.min(8, labels.length));
         JPanel panel = new JPanel(new BorderLayout(0, 6));
-        panel.add(new JLabel("Settings previously applied to " + file.getFileName() + ":"), BorderLayout.NORTH);
+        panel.add(new JLabel("Suggested settings for " + file.getFileName() + ":"), BorderLayout.NORTH);
         panel.add(new JScrollPane(list), BorderLayout.CENTER);
-        int choice = JOptionPane.showOptionDialog(parent, panel, "Apply previous import settings?",
+        int choice = JOptionPane.showOptionDialog(parent, panel, "Apply suggested import settings?",
                 JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
                 new Object[]{"Apply", "Skip"}, "Apply");
         if (choice != 0 || list.getSelectedIndex() < 0) {
             return null;
         }
-        return history.get(list.getSelectedIndex());
+        return suggestions.get(list.getSelectedIndex());
     }
 
     private static final class Wizard {
@@ -896,8 +898,15 @@ public final class CsvWizardDialog {
                     return;
                 }
             }
+            List<String> initialPatterns = CsvImportSettingsStore.findPreset(context.settingsStore(), name)
+                    .map(CsvImportSettingsStore.SavedPreset::filePatterns).orElse(List.of());
+            java.util.Optional<List<String>> patterns = ImportPatternsPrompt.prompt(dialog, initialPatterns,
+                    config.file().getFileName() == null ? null : config.file().getFileName().toString());
+            if (patterns.isEmpty()) {
+                return;
+            }
             try {
-                CsvImportSettingsStore.savePreset(context.settingsStore(), name, config);
+                CsvImportSettingsStore.savePreset(context.settingsStore(), name, patterns.get(), config);
                 currentSettingsName = name;
                 hintLabel.setText("Saved import settings \"" + name + "\"");
             } catch (RuntimeException e) {

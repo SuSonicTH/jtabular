@@ -212,11 +212,12 @@ class MemoryPromotionProbeTest {
                     FROM SYSTEM_RANGE(1, %d)
                     """.formatted(SqlIdentifiers.quote(TABLE), rows));
             st.execute("CREATE TABLE _jtabular_meta_ (format_version INT, app_version VARCHAR, h2_version VARCHAR, created VARCHAR)");
-            st.execute("INSERT INTO _jtabular_meta_ VALUES (1, '0.1.0-SNAPSHOT', '2.6.260', '2026-12-20')");
+            st.execute("INSERT INTO _jtabular_meta_ VALUES (2, '0.1.0-SNAPSHOT', '2.6.260', '2026-12-20')");
             st.execute("""
-                    CREATE TABLE _jtabular_setting_ (scope VARCHAR, owner VARCHAR, name VARCHAR, "value" VARCHAR,
-                      PRIMARY KEY (scope, owner, name))""");
-            st.execute("INSERT INTO _jtabular_setting_ VALUES ('FILE', 'default', 'null.display', '∅')");
+                    CREATE TABLE _jtabular_settings_ (doc_key VARCHAR PRIMARY KEY, json_body CLOB NOT NULL)""");
+            st.execute("INSERT INTO _jtabular_settings_ VALUES ('settings.json', '{\"schemaVersion\":1,"
+                    + "\"display\":{\"FILE\":{\"DEFAULT\":{\"null.display\":\"∅\"}}},"
+                    + "\"styleRules\":[]}')");
         }
         // Verify the in-memory data survives a connection close/reopen before promoting.
         try (Connection c = DriverManager.getConnection(memUrl, "sa", "");
@@ -252,13 +253,13 @@ class MemoryPromotionProbeTest {
             }
             try (ResultSet rs = st.executeQuery("SELECT format_version, app_version FROM _jtabular_meta_")) {
                 assertThat(rs.next()).isTrue();
-                assertThat(rs.getInt(1)).isEqualTo(1);
+                assertThat(rs.getInt(1)).isEqualTo(2);
                 assertThat(rs.getString(2)).isEqualTo("0.1.0-SNAPSHOT");
             }
             try (ResultSet rs = st.executeQuery(
-                    "SELECT \"value\" FROM _jtabular_setting_ WHERE scope = 'FILE' AND name = 'null.display'")) {
+                    "SELECT json_body FROM _jtabular_settings_ WHERE doc_key = 'settings.json'")) {
                 assertThat(rs.next()).isTrue();
-                assertThat(rs.getString(1)).isEqualTo("∅");
+                assertThat(rs.getString(1)).contains("null.display").contains("∅");
             }
         }
     }

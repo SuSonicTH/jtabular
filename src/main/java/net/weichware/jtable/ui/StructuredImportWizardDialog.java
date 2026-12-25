@@ -463,45 +463,43 @@ public final class StructuredImportWizardDialog {
             if (sheet.isBlank() || !autoSuggestedSheets.add(sheet)) {
                 return;
             }
-            List<XlsxImportSettingsStore.HistoryEntry> history =
-                    XlsxImportSettingsStore.history(context.settingsStore(), file, sheet);
-            if (history.isEmpty()) {
+            List<XlsxImportSettingsStore.Suggestion> suggestions =
+                    XlsxImportSettingsStore.suggestions(context.settingsStore(), file, sheet);
+            if (suggestions.isEmpty()) {
                 return;
             }
-            XlsxImportSettingsStore.HistoryEntry chosen = chooseHistorySettings(history);
+            XlsxImportSettingsStore.Suggestion chosen = chooseHistorySettings(suggestions);
             if (chosen != null) {
                 applyLoadedSettings(chosen.settings(), chosen.name());
             }
         }
 
-        private XlsxImportSettingsStore.HistoryEntry chooseHistorySettings(
-                List<XlsxImportSettingsStore.HistoryEntry> history) {
-            DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-                    .withZone(java.time.ZoneId.systemDefault());
-            String[] labels = new String[history.size()];
-            for (int i = 0; i < history.size(); i++) {
-                XlsxImportSettingsStore.HistoryEntry entry = history.get(i);
-                String when = entry.appliedAt().equals(java.time.Instant.EPOCH)
-                        ? "Previously applied" : formatter.format(entry.appliedAt());
+        private XlsxImportSettingsStore.Suggestion chooseHistorySettings(
+                List<XlsxImportSettingsStore.Suggestion> suggestions) {
+            String[] labels = new String[suggestions.size()];
+            for (int i = 0; i < suggestions.size(); i++) {
+                XlsxImportSettingsStore.Suggestion entry = suggestions.get(i);
                 String name = entry.name().isBlank() ? "" : " — " + entry.name();
-                labels[i] = when + name + " (" + entry.settings().columns().size() + " columns)";
+                String reason = entry.fromHistory() ? "Previously applied" : "Filename match";
+                if (!entry.matchedPatterns().isEmpty()) {
+                    reason += " · " + String.join(", ", entry.matchedPatterns());
+                }
+                labels[i] = reason + name + " (" + entry.settings().columns().size() + " columns)";
             }
             JList<String> list = new JList<>(labels);
             list.setSelectedIndex(0);
             list.setVisibleRowCount(Math.min(8, labels.length));
             JPanel panel = new JPanel(new BorderLayout(0, 6));
-            panel.add(new JLabel("Settings previously applied to \"" + selectedSheetName()
+            panel.add(new JLabel("Suggested settings for \"" + selectedSheetName()
                     + "\" in " + file.getFileName() + ":"), BorderLayout.NORTH);
             panel.add(new JScrollPane(list), BorderLayout.CENTER);
-            int choice = JOptionPane.showOptionDialog(dialog, panel, "Apply previous import settings?",
+            int choice = JOptionPane.showOptionDialog(dialog, panel, "Apply suggested import settings?",
                     JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
                     new Object[]{"Apply", "Skip"}, "Apply");
             if (choice != 0 || list.getSelectedIndex() < 0) {
                 return null;
             }
-            return new XlsxImportSettingsStore.HistoryEntry(history.get(list.getSelectedIndex()).appliedAt(),
-                    history.get(list.getSelectedIndex()).name(),
-                    history.get(list.getSelectedIndex()).settings());
+            return suggestions.get(list.getSelectedIndex());
         }
 
         private boolean applyLoadedSettings(XlsxImportSettingsStore.XlsxImportSettings settings, String name) {
@@ -580,8 +578,15 @@ public final class StructuredImportWizardDialog {
                     return;
                 }
             }
+            List<String> initialPatterns = XlsxImportSettingsStore.findPreset(context.settingsStore(), name)
+                    .map(XlsxImportSettingsStore.SavedPreset::filePatterns).orElse(List.of());
+            java.util.Optional<List<String>> patterns = ImportPatternsPrompt.prompt(dialog, initialPatterns,
+                    file.getFileName() == null ? null : file.getFileName().toString());
+            if (patterns.isEmpty()) {
+                return;
+            }
             try {
-                XlsxImportSettingsStore.savePreset(context.settingsStore(), name,
+                XlsxImportSettingsStore.savePreset(context.settingsStore(), name, patterns.get(),
                         new XlsxImportSettingsStore.XlsxImportSettings(config.hasHeader(), config.columns(),
                                 config.targetTableName()));
                 currentSettingsName = name;

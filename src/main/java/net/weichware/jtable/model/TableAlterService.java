@@ -1,6 +1,7 @@
 package net.weichware.jtable.model;
 
 import net.weichware.jtable.foreign.JdbcTypeMapper;
+import net.weichware.jtable.storage.ProjectSettings;
 import net.weichware.jtable.storage.SqlIdentifiers;
 import net.weichware.jtable.storage.StorageException;
 import net.weichware.jtable.storage.Workspace;
@@ -1251,18 +1252,10 @@ public final class TableAlterService {
                     // Older workspaces may not have the pivot table yet.
                 }
             }
-            List<SettingRow> settings = new ArrayList<>();
-            try (Statement st = connection.createStatement();
-                 ResultSet rs = st.executeQuery(
-                         "SELECT scope, owner, name, \"value\" FROM _jtabular_setting_")) {
-                while (rs.next()) {
-                    settings.add(new SettingRow(rs.getString(1), rs.getString(2), rs.getString(3),
-                            rs.getString(4)));
-                }
-            }
-            List<SettingRow> newSettings = new ArrayList<>();
+            List<ProjectSettings.SettingEntry> settings = ProjectSettings.readAllSettings(connection);
+            List<ProjectSettings.SettingEntry> newSettings = new ArrayList<>();
             int removedSettings = 0;
-            for (SettingRow row : settings) {
+            for (ProjectSettings.SettingEntry row : settings) {
                 String owner = row.owner();
                 boolean remove = false;
                 if ("COLUMN".equals(row.scope())) {
@@ -1270,7 +1263,7 @@ public final class TableAlterService {
                         if (tableRenamed) {
                             owner = newTable + owner.substring(oldTable.length());
                         }
-                        newSettings.add(new SettingRow(row.scope(), owner, row.name(), row.value()));
+                        newSettings.add(new ProjectSettings.SettingEntry(row.scope(), owner, row.name(), row.value()));
                         continue;
                     }
                     if (owner.startsWith(oldTable + ":")) {
@@ -1293,52 +1286,27 @@ public final class TableAlterService {
                     }
                 }
                 if (!remove) {
-                    newSettings.add(new SettingRow(row.scope(), owner, row.name(), row.value()));
+                    newSettings.add(new ProjectSettings.SettingEntry(row.scope(), owner, row.name(), row.value()));
                 }
             }
-            Map<String, SettingRow> dedupSettings = new LinkedHashMap<>();
-            for (SettingRow row : newSettings) {
+            Map<String, ProjectSettings.SettingEntry> dedupSettings = new LinkedHashMap<>();
+            for (ProjectSettings.SettingEntry row : newSettings) {
                 dedupSettings.put(row.scope() + "\u0000" + row.owner() + "\u0000" + row.name(), row);
             }
-            List<SettingRow> finalSettings = new ArrayList<>(dedupSettings.values());
+            List<ProjectSettings.SettingEntry> finalSettings = new ArrayList<>(dedupSettings.values());
             if (!finalSettings.equals(settings)) {
-                try (Statement st = connection.createStatement()) {
-                    st.executeUpdate("DELETE FROM _jtabular_setting_");
-                }
-                try (PreparedStatement ps = connection.prepareStatement(
-                        "INSERT INTO _jtabular_setting_ (scope, owner, name, \"value\") VALUES (?, ?, ?, ?)")) {
-                    for (SettingRow row : finalSettings) {
-                        ps.setString(1, row.scope());
-                        ps.setString(2, row.owner());
-                        ps.setString(3, row.name());
-                        ps.setString(4, row.value());
-                        ps.addBatch();
-                    }
-                    ps.executeBatch();
-                }
+                ProjectSettings.replaceAllSettings(connection, finalSettings);
                 if (removedSettings > 0 && !warnings.stream().anyMatch(w -> w.contains("display settings"))) {
                     warnings.add("Removed display settings for dropped column(s)");
                 }
             }
-            List<StyleRow> styles = new ArrayList<>();
-            try (Statement st = connection.createStatement();
-                 ResultSet rs = st.executeQuery(
-                         "SELECT owner_scope, owner_id, ordinal, column_name, operator, literal1, literal2, "
-                                 + "fg_argb, bg_argb, bold, italic FROM _jtabular_style_rule_ "
-                                 + "ORDER BY owner_scope, owner_id, ordinal")) {
-                while (rs.next()) {
-                    styles.add(new StyleRow(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4),
-                            rs.getString(5), rs.getString(6), rs.getString(7),
-                            (Integer) rs.getObject(8), (Integer) rs.getObject(9),
-                            (Boolean) rs.getObject(10), (Boolean) rs.getObject(11)));
-                }
-            }
-            List<StyleRow> newStyles = new ArrayList<>();
+            List<StyleRule> styles = ProjectSettings.readAllRules(connection);
+            List<StyleRule> newStyles = new ArrayList<>();
             int removedRules = 0;
-            for (StyleRow row : styles) {
-                String owner = row.owner();
-                if (!("TABLE".equals(row.scope()) || "VIEW".equals(row.scope())
-                        || "PIVOT".equals(row.scope()))) {
+            for (StyleRule row : styles) {
+                String owner = row.ownerId();
+                if (!("TABLE".equals(row.ownerScope()) || "VIEW".equals(row.ownerScope())
+                        || "PIVOT".equals(row.ownerScope()))) {
                     newStyles.add(row);
                     continue;
                 }
@@ -1350,72 +1318,33 @@ public final class TableAlterService {
                 if (tableRenamed) {
                     owner = newTable + owner.substring(oldTable.length());
                 }
-                String column = row.column();
-                if ("TABLE".equals(row.scope())) {
-                    // Table style rules target physical column names; view rules target output labels.
+                String column = row.columnName();
+                if ("TABLE".equals(row.ownerScope())) {
                     if (dropped.contains(column)) {
                         removedRules++;
                         continue;
                     }
                     column = colMap.getOrDefault(column, column);
                 }
-                newStyles.add(new StyleRow(row.scope(), owner, row.ordinal(), column, row.operator(),
-                        row.lit1(), row.lit2(), row.fg(), row.bg(), row.bold(), row.italic()));
+                newStyles.add(new StyleRule(row.ownerScope(), owner, row.ordinal(), column, row.operator(),
+                        row.literal1(), row.literal2(), row.fgArgb(), row.bgArgb(), row.bold(), row.italic()));
             }
-            Map<String, List<StyleRow>> groupedStyles = new LinkedHashMap<>();
-            for (StyleRow row : newStyles) {
-                groupedStyles.computeIfAbsent(row.scope() + "\u0000" + row.owner(), key -> new ArrayList<>())
-                        .add(row);
+            Map<String, List<StyleRule>> groupedStyles = new LinkedHashMap<>();
+            for (StyleRule row : newStyles) {
+                groupedStyles.computeIfAbsent(row.ownerScope() + "\u0000" + row.ownerId(),
+                        key -> new ArrayList<>()).add(row);
             }
-            List<StyleRow> finalStyles = new ArrayList<>();
-            for (List<StyleRow> group : groupedStyles.values()) {
+            List<StyleRule> finalStyles = new ArrayList<>();
+            for (List<StyleRule> group : groupedStyles.values()) {
                 int ordinal = 0;
-                for (StyleRow row : group) {
-                    finalStyles.add(new StyleRow(row.scope(), row.owner(), ordinal++, row.column(),
-                            row.operator(), row.lit1(), row.lit2(), row.fg(), row.bg(), row.bold(),
-                            row.italic()));
+                for (StyleRule row : group) {
+                    finalStyles.add(new StyleRule(row.ownerScope(), row.ownerId(), ordinal++, row.columnName(),
+                            row.operator(), row.literal1(), row.literal2(), row.fgArgb(), row.bgArgb(),
+                            row.bold(), row.italic()));
                 }
             }
             if (!finalStyles.equals(styles)) {
-                try (Statement st = connection.createStatement()) {
-                    st.executeUpdate("DELETE FROM _jtabular_style_rule_");
-                }
-                try (PreparedStatement ps = connection.prepareStatement(
-                        "INSERT INTO _jtabular_style_rule_ (owner_scope, owner_id, ordinal, column_name, operator, "
-                                + "literal1, literal2, fg_argb, bg_argb, bold, italic) "
-                                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
-                    for (StyleRow row : finalStyles) {
-                        ps.setString(1, row.scope());
-                        ps.setString(2, row.owner());
-                        ps.setInt(3, row.ordinal());
-                        ps.setString(4, row.column());
-                        ps.setString(5, row.operator());
-                        ps.setString(6, row.lit1());
-                        ps.setString(7, row.lit2());
-                        if (row.fg() == null) {
-                            ps.setNull(8, java.sql.Types.INTEGER);
-                        } else {
-                            ps.setInt(8, row.fg());
-                        }
-                        if (row.bg() == null) {
-                            ps.setNull(9, java.sql.Types.INTEGER);
-                        } else {
-                            ps.setInt(9, row.bg());
-                        }
-                        if (row.bold() == null) {
-                            ps.setNull(10, java.sql.Types.BOOLEAN);
-                        } else {
-                            ps.setBoolean(10, row.bold());
-                        }
-                        if (row.italic() == null) {
-                            ps.setNull(11, java.sql.Types.BOOLEAN);
-                        } else {
-                            ps.setBoolean(11, row.italic());
-                        }
-                        ps.addBatch();
-                    }
-                    ps.executeBatch();
-                }
+                ProjectSettings.replaceAllRules(connection, finalStyles);
                 if (removedRules > 0) {
                     warnings.add("Removed " + removedRules + " conditional style rule(s) for dropped column(s)");
                 }

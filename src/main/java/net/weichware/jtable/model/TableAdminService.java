@@ -1,5 +1,6 @@
 package net.weichware.jtable.model;
 
+import net.weichware.jtable.storage.ProjectSettings;
 import net.weichware.jtable.storage.SqlIdentifiers;
 import net.weichware.jtable.storage.StorageException;
 import net.weichware.jtable.storage.Workspace;
@@ -192,18 +193,10 @@ public final class TableAdminService {
             } catch (SQLException ignored) {
                 // Older workspaces may not have the pivot table yet.
             }
-            List<SettingRow> settings = new ArrayList<>();
-            try (Statement st = connection.createStatement();
-                 ResultSet rs = st.executeQuery(
-                         "SELECT scope, owner, name, \"value\" FROM _jtabular_setting_")) {
-                while (rs.next()) {
-                    settings.add(new SettingRow(rs.getString(1), rs.getString(2), rs.getString(3),
-                            rs.getString(4)));
-                }
-            }
-            List<SettingRow> kept = new ArrayList<>();
+            List<ProjectSettings.SettingEntry> settings = ProjectSettings.readAllSettings(connection);
+            List<ProjectSettings.SettingEntry> kept = new ArrayList<>();
             int removedSettings = 0;
-            for (SettingRow row : settings) {
+            for (ProjectSettings.SettingEntry row : settings) {
                 boolean remove = false;
                 if ("TABLE".equals(row.scope()) || "VIEW".equals(row.scope())
                         || "PIVOT".equals(row.scope())) {
@@ -219,40 +212,15 @@ public final class TableAdminService {
                 }
             }
             if (removedSettings > 0) {
-                try (Statement st = connection.createStatement()) {
-                    st.executeUpdate("DELETE FROM _jtabular_setting_");
-                }
-                try (PreparedStatement ps = connection.prepareStatement(
-                        "INSERT INTO _jtabular_setting_ (scope, owner, name, \"value\") VALUES (?, ?, ?, ?)")) {
-                    for (SettingRow row : kept) {
-                        ps.setString(1, row.scope());
-                        ps.setString(2, row.owner());
-                        ps.setString(3, row.name());
-                        ps.setString(4, row.value());
-                        ps.addBatch();
-                    }
-                    ps.executeBatch();
-                }
+                ProjectSettings.replaceAllSettings(connection, kept);
             }
-            List<StyleRow> styles = new ArrayList<>();
-            try (Statement st = connection.createStatement();
-                 ResultSet rs = st.executeQuery(
-                         "SELECT owner_scope, owner_id, ordinal, column_name, operator, literal1, literal2, "
-                                 + "fg_argb, bg_argb, bold, italic FROM _jtabular_style_rule_ "
-                                 + "ORDER BY owner_scope, owner_id, ordinal")) {
-                while (rs.next()) {
-                    styles.add(new StyleRow(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4),
-                            rs.getString(5), rs.getString(6), rs.getString(7),
-                            (Integer) rs.getObject(8), (Integer) rs.getObject(9),
-                            (Boolean) rs.getObject(10), (Boolean) rs.getObject(11)));
-                }
-            }
-            List<StyleRow> keptStyles = new ArrayList<>();
+            List<StyleRule> styles = ProjectSettings.readAllRules(connection);
+            List<StyleRule> keptStyles = new ArrayList<>();
             int removedRules = 0;
-            for (StyleRow row : styles) {
-                boolean belongs = ("TABLE".equals(row.scope()) && row.owner().equals(tableOwner))
-                        || (("VIEW".equals(row.scope()) || "PIVOT".equals(row.scope()))
-                        && row.owner().startsWith(tableOwner + "#"));
+            for (StyleRule row : styles) {
+                boolean belongs = ("TABLE".equals(row.ownerScope()) && row.ownerId().equals(tableOwner))
+                        || (("VIEW".equals(row.ownerScope()) || "PIVOT".equals(row.ownerScope()))
+                        && row.ownerId().startsWith(tableOwner + "#"));
                 if (belongs) {
                     removedRules++;
                 } else {
@@ -260,45 +228,7 @@ public final class TableAdminService {
                 }
             }
             if (removedRules > 0) {
-                try (Statement st = connection.createStatement()) {
-                    st.executeUpdate("DELETE FROM _jtabular_style_rule_");
-                }
-                try (PreparedStatement ps = connection.prepareStatement(
-                        "INSERT INTO _jtabular_style_rule_ (owner_scope, owner_id, ordinal, column_name, operator, "
-                                + "literal1, literal2, fg_argb, bg_argb, bold, italic) "
-                                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
-                    for (StyleRow row : keptStyles) {
-                        ps.setString(1, row.scope());
-                        ps.setString(2, row.owner());
-                        ps.setInt(3, row.ordinal());
-                        ps.setString(4, row.column());
-                        ps.setString(5, row.operator());
-                        ps.setString(6, row.lit1());
-                        ps.setString(7, row.lit2());
-                        if (row.fg() == null) {
-                            ps.setNull(8, java.sql.Types.INTEGER);
-                        } else {
-                            ps.setInt(8, row.fg());
-                        }
-                        if (row.bg() == null) {
-                            ps.setNull(9, java.sql.Types.INTEGER);
-                        } else {
-                            ps.setInt(9, row.bg());
-                        }
-                        if (row.bold() == null) {
-                            ps.setNull(10, java.sql.Types.BOOLEAN);
-                        } else {
-                            ps.setBoolean(10, row.bold());
-                        }
-                        if (row.italic() == null) {
-                            ps.setNull(11, java.sql.Types.BOOLEAN);
-                        } else {
-                            ps.setBoolean(11, row.italic());
-                        }
-                        ps.addBatch();
-                    }
-                    ps.executeBatch();
-                }
+                ProjectSettings.replaceAllRules(connection, keptStyles);
             }
             if (removedSettings > 0 || removedRules > 0) {
                 warnings.add("Removed display/style metadata for deleted table " + table.displayName());

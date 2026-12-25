@@ -18,7 +18,7 @@ You can connect to supported external databases and import tables into the curre
 2. Click **Add** to create a profile.
 3. Enter a profile name and choose the driver.
 4. Enter the host/port/database or provide a JDBC URL override, plus the username.
-5. Optionally remember the password. Remembered passwords are stored encrypted in `settings.db`
+5. Optionally remember the password. Remembered passwords are stored encrypted in the separate `secrets.json` vault
    and are never written to `.jtab` files.
 6. Click **Test** to verify the connection, then save the profile.
 

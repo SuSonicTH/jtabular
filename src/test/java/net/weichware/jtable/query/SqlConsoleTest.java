@@ -336,8 +336,8 @@ class SqlConsoleTest {
             assertThat(deduplicated).hasSize(SqlHistory.MAX_ENTRIES);
             assertThat(deduplicated.get(0)).isEqualTo("SELECT 59");
             assertThat(deduplicated).doesNotHaveDuplicates();
-            String raw = store.get(SqlHistory.SCOPE, SqlHistory.OWNER, SqlHistory.KEY).orElse("");
-            assertThat(raw).doesNotContain("PREPARE").startsWith("[");
+            String raw = store.readDocument(SettingsStore.SQL_HISTORY_FILE).toString();
+            assertThat(raw).doesNotContain("PREPARE").contains("SELECT 59");
             assertThat(SqlHistory.clear(store)).isTrue();
             assertThat(SqlHistory.load(store)).isEmpty();
         }
@@ -404,7 +404,7 @@ class SqlConsoleTest {
 
             // Dropping one specific internal table (setting table) also triggers restore.
             SqlExecutionService.ExecutionResult droppedSetting = SqlExecutionService.execute(env.workspace(),
-                    "DROP TABLE _jtabular_setting_", null, null);
+                    "DROP TABLE _jtabular_settings_", null, null);
             assertThat(droppedSetting.success()).isTrue();
             assertThat(droppedSetting.recovery().metadataRecreated()).isTrue();
             assertThat(env.workspace().withConnection(MetadataSchema::readFileSettings)

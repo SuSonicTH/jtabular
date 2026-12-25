@@ -77,5 +77,8 @@ grid so very large tables stay responsive.
   rules.
 - Use **Copy global defaults into this file** in Settings to apply the Global defaults tab values
   to the current project.
+- Global preferences are stored as JSON in the configuration directory. Project display overrides
+  and style rules are versioned JSON settings inside the project file, so they are committed only
+  by the normal atomic Save/Save As flow.
 
 See [pivot tables](pivot-tables.md) for summarizing table data into saved pivots.

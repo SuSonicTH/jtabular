@@ -31,7 +31,7 @@ import java.util.Map;
 
 /**
  * Settings dialog with two explicit scopes: "Global defaults (new files)" stored in
- * settings.db and "This file" stored in the project's FILE snapshot, plus the explicit
+ * settings.json and "This file" stored in the project's FILE snapshot, plus the explicit
  * "Copy global defaults into this file" action and light/dark theme selection. Format
  * patterns are validated with sample round-trips before anything is written.
  */
@@ -175,7 +175,7 @@ public final class SettingsDialog {
         JPanel themeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
         themeRow.add(new JLabel("Theme:"));
         themeRow.add(themeCombo);
-        themeRow.add(new JLabel("(stored in settings.db UI state)"));
+        themeRow.add(new JLabel("(stored in settings.json UI state)"));
 
         JButton copyGlobal = new JButton("Copy global defaults into this file");
         copyGlobal.setToolTipText("Replace this file's display snapshot with the values shown on the "

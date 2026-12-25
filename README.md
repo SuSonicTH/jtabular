@@ -38,7 +38,7 @@ everything since the last successful Save while the original file remains untouc
 - **Table and index management**: modify tables through a safe copy/swap flow that preserves
   constraints and metadata, or rename/delete tables and manage user indexes.
 - **Desktop integration**: explorer tree, closable tabs, light/dark themes, configurable global
-  and per-file defaults, and a settings database for UI state.
+  and per-file defaults, with JSON-based configuration and UI state.
 
 ## Requirements
 
@@ -55,14 +55,22 @@ java -jar target/jtabular.jar
 
 Optional JVM properties/flags:
 
-- `-Djtabular.config=<dir>` — use an explicit configuration directory (`settings.db`, logs,
+- `-Djtabular.config=<dir>` — use an explicit configuration directory (`settings.json`, `formats/`, `state/`, logs,
   downloaded drivers).
 - `-Djtabular.workspaceDir=<dir>` — use an explicit workspace cache root.
 - `--portable` — keep configuration in the jar directory (automatic portable mode also activates
-  when `<jarDir>/settings.db.mv.db` exists).
+  when `<jarDir>/settings.json` exists).
 
-The config directory holds `settings.db` and `logs/jtabular.log` (rolling 10 MB files, 14 days,
-200 MB cap). Workspaces live separately under the OS cache directory.
+The config directory holds:
+- `settings.json` — preferences, UI state and default display/style settings;
+- `formats/<format>/<name>.json` — named import specifications (`csv`, `xlsx`);
+- `state/` — recent files, SQL history and import history;
+- `connections.json`, `secrets.json` — connection metadata and the separately encrypted credential vault;
+- `drivers/` and `logs/jtabular.log` (rolling 10 MB files, 14 days, 200 MB cap).
+
+Workspaces live separately under the OS cache directory. Project display/style settings are
+stored as versioned JSON documents inside the project database so they follow the working-copy
+and atomic-save lifecycle.
 
 ## Keyboard shortcuts
 

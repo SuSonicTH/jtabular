@@ -41,13 +41,13 @@ class SecretStoreTest {
             assertThat(pwd).containsOnly('\0'); // cleared after use
             assertThat(secrets.hasMasterPassword()).isTrue();
             assertThat(secrets.isUnlocked()).isTrue();
-            assertThat(store.getMeta("kdf_algorithm")).contains(SecretStore.KDF_ALGORITHM);
-            assertThat(store.getMeta("kdf_version")).contains("1");
-            assertThat(store.getMeta("kdf_iterations")).contains("2000");
-            assertThat(store.getMeta("secret_store_version")).contains("1");
-            byte[] salt = Base64.getDecoder().decode(store.getMeta("kdf_salt").orElseThrow());
+            assertThat(meta(store, "kdf_algorithm")).contains(SecretStore.KDF_ALGORITHM);
+            assertThat(meta(store, "kdf_version")).contains("1");
+            assertThat(meta(store, "kdf_iterations")).contains("2000");
+            assertThat(meta(store, "secret_store_version")).contains("1");
+            byte[] salt = Base64.getDecoder().decode(meta(store, "kdf_salt").orElseThrow());
             assertThat(salt).hasSize(SecretStore.SALT_BYTES);
-            assertThat(store.getMeta("verifier_ciphertext").orElseThrow()).isNotEqualTo("jtabular-verifier-v1");
+            assertThat(meta(store, "verifier_ciphertext").orElseThrow()).isNotEqualTo("jtabular-verifier-v1");
             assertThatThrownBy(() -> secrets.createMasterPassword("another password".toCharArray()))
                     .isInstanceOf(IllegalStateException.class);
 
@@ -83,41 +83,33 @@ class SecretStoreTest {
             assertThat(secrets.readSecret("missing", "password")).isEmpty();
             String[] ivs = new String[2];
             String[] ciphers = new String[2];
-            store.query(connection -> {
-                try (var ps = connection.prepareStatement(
-                        "SELECT profile_id, iv, ciphertext FROM _jtabular_secret_ ORDER BY profile_id")) {
-                    try (ResultSet rs = ps.executeQuery()) {
-                        int i = 0;
-                        while (rs.next()) {
-                            ivs[i] = rs.getString(2);
-                            ciphers[i] = rs.getString(3);
-                            assertThat(ciphers[i]).doesNotContain("s3cr3t-A");
-                            i++;
-                        }
-                    }
-                }
-                return null;
-            });
+            var secretsNode = store.readDocument(SettingsStore.SECRETS_FILE).path("secrets");
+            int index = 0;
+            for (String profile : java.util.List.of("profile-a", "profile-b")) {
+                var entry = secretsNode.path(profile).path("password");
+                ivs[index] = entry.path("iv").asText();
+                ciphers[index] = entry.path("ciphertext").asText();
+                assertThat(ciphers[index]).doesNotContain("s3cr3t-A");
+                index++;
+            }
             assertThat(ivs[0]).isNotEqualTo(ivs[1]);
             assertThat(ciphers[0]).isNotEqualTo(ciphers[1]);
 
             // Moving ciphertext to another profile breaks AAD binding.
-            store.query(connection -> {
-                try (var ps = connection.prepareStatement(
-                        "UPDATE _jtabular_secret_ SET profile_id = 'profile-c' WHERE profile_id = 'profile-a'")) {
-                    ps.executeUpdate();
-                }
+            store.updateDocument(SettingsStore.SECRETS_FILE, doc -> {
+                var nodes = doc.withObject("/secrets");
+                nodes.set("profile-c", nodes.get("profile-a"));
+                nodes.remove("profile-a");
                 return null;
             });
             assertThatThrownBy(() -> secrets.readSecret("profile-c", "password"))
                     .isInstanceOf(SecretStore.SecretStoreException.class)
                     .hasMessageContaining("decrypt");
-            // Restore row for subsequent tests.
-            store.query(connection -> {
-                try (var ps = connection.prepareStatement(
-                        "UPDATE _jtabular_secret_ SET profile_id = 'profile-a' WHERE profile_id = 'profile-c'")) {
-                    ps.executeUpdate();
-                }
+            // Restore entry for subsequent assertions.
+            store.updateDocument(SettingsStore.SECRETS_FILE, doc -> {
+                var nodes = doc.withObject("/secrets");
+                nodes.set("profile-a", nodes.get("profile-c"));
+                nodes.remove("profile-c");
                 return null;
             });
 
@@ -128,11 +120,11 @@ class SecretStoreTest {
             assertThat(new String(secrets.readSecret("profile-a", "password").orElseThrow()))
                     .isEqualTo("s3cr3t-A");
 
-            String saltBefore = store.getMeta("kdf_salt").orElseThrow();
-            String verifierBefore = store.getMeta("verifier_ciphertext").orElseThrow();
+            String saltBefore = meta(store, "kdf_salt").orElseThrow();
+            String verifierBefore = meta(store, "verifier_ciphertext").orElseThrow();
             secrets.changeMasterPassword("master-one".toCharArray(), "master-two".toCharArray());
-            assertThat(store.getMeta("kdf_salt").orElseThrow()).isNotEqualTo(saltBefore);
-            assertThat(store.getMeta("verifier_ciphertext").orElseThrow()).isNotEqualTo(verifierBefore);
+            assertThat(meta(store, "kdf_salt").orElseThrow()).isNotEqualTo(saltBefore);
+            assertThat(meta(store, "verifier_ciphertext").orElseThrow()).isNotEqualTo(verifierBefore);
             assertThat(secrets.isUnlocked()).isTrue();
             assertThat(new String(secrets.readSecret("profile-a", "password").orElseThrow()))
                     .isEqualTo("s3cr3t-A");
@@ -154,21 +146,19 @@ class SecretStoreTest {
             SecretStore secrets = new SecretStore(store, 1000);
             secrets.createMasterPassword("old-master".toCharArray());
             secrets.storeSecret("p1", "password", "secret-value".toCharArray());
-            String saltBefore = store.getMeta("kdf_salt").orElseThrow();
-            String verifierBefore = store.getMeta("verifier_ciphertext").orElseThrow();
+            String saltBefore = meta(store, "kdf_salt").orElseThrow();
+            String verifierBefore = meta(store, "verifier_ciphertext").orElseThrow();
             // Tamper one ciphertext so re-encryption fails mid-change.
-            store.query(connection -> {
-                try (var ps = connection.prepareStatement(
-                        "UPDATE _jtabular_secret_ SET ciphertext = 'AAAA' WHERE profile_id = 'p1'")) {
-                    ps.executeUpdate();
-                }
+            store.updateDocument(SettingsStore.SECRETS_FILE, doc -> {
+                ((com.fasterxml.jackson.databind.node.ObjectNode) doc.path("secrets").path("p1")
+                        .path("password")).put("ciphertext", "AAAA");
                 return null;
             });
             assertThatThrownBy(() -> secrets.changeMasterPassword("old-master".toCharArray(),
                     "new-master".toCharArray()))
                     .isInstanceOf(SecretStore.SecretStoreException.class);
-            assertThat(store.getMeta("kdf_salt").orElseThrow()).isEqualTo(saltBefore);
-            assertThat(store.getMeta("verifier_ciphertext").orElseThrow()).isEqualTo(verifierBefore);
+            assertThat(meta(store, "kdf_salt").orElseThrow()).isEqualTo(saltBefore);
+            assertThat(meta(store, "verifier_ciphertext").orElseThrow()).isEqualTo(verifierBefore);
             secrets.lock();
             secrets.unlock("old-master".toCharArray());
             assertThat(secrets.isUnlocked()).isTrue();
@@ -180,7 +170,7 @@ class SecretStoreTest {
         try (SettingsStore store = initialized(root)) {
             SecretStore secrets = new SecretStore(store);
             secrets.createMasterPassword("master-pass".toCharArray());
-            assertThat(store.getMeta("kdf_iterations"))
+            assertThat(meta(store, "kdf_iterations"))
                     .contains(Integer.toString(SecretStore.INITIAL_ITERATIONS));
             secrets.storeSecret("p1", "password", "db-pass".toCharArray());
             ConnectionProfileRepository repo = new ConnectionProfileRepository(store);
@@ -198,5 +188,11 @@ class SecretStoreTest {
             secrets.createMasterPassword("new-master".toCharArray());
             assertThat(secrets.hasMasterPassword()).isTrue();
         }
+    }
+
+    private static java.util.Optional<String> meta(SettingsStore store, String key) {
+        com.fasterxml.jackson.databind.JsonNode node = store.readDocument(SettingsStore.SECRETS_FILE)
+                .path("meta").path(key);
+        return node.isTextual() ? java.util.Optional.of(node.asText()) : java.util.Optional.empty();
     }
 }

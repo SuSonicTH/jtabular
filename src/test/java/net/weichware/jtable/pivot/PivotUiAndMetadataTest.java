@@ -230,19 +230,10 @@ class PivotUiAndMetadataTest {
                     rs.next();
                     assertThat(rs.getInt(1)).isZero();
                 }
-                try (var ps = c.prepareStatement("SELECT COUNT(*) FROM _jtabular_setting_ WHERE scope = 'PIVOT'")) {
-                    try (var rs = ps.executeQuery()) {
-                        rs.next();
-                        assertThat(rs.getInt(1)).isZero();
-                    }
-                }
-                try (var ps = c.prepareStatement(
-                        "SELECT COUNT(*) FROM _jtabular_style_rule_ WHERE owner_scope = 'PIVOT'")) {
-                    try (var rs = ps.executeQuery()) {
-                        rs.next();
-                        assertThat(rs.getInt(1)).isZero();
-                    }
-                }
+                assertThat(net.weichware.jtable.storage.ProjectSettings.readAllSettings(c))
+                        .noneMatch(entry -> "PIVOT".equals(entry.scope()));
+                assertThat(net.weichware.jtable.storage.ProjectSettings.readAllRules(c))
+                        .noneMatch(rule -> "PIVOT".equals(rule.ownerScope()));
                 return null;
             });
         }

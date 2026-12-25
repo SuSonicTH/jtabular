@@ -26,7 +26,7 @@ class ConfigLocatorTest {
         ConfigLocator locator = locator("Linux", Map.of("XDG_CONFIG_HOME", "/xdg/config"),
                 JAR_DIR, true, "/custom/config", null);
         assertThat(locator.configDir()).isEqualTo(Path.of("/custom/config"));
-        assertThat(locator.settingsDbFile()).isEqualTo(Path.of("/custom/config/settings.db.mv.db"));
+        assertThat(locator.settingsFile()).isEqualTo(Path.of("/custom/config/settings.json"));
         assertThat(locator.isPortable()).isFalse();
     }
 
@@ -35,7 +35,7 @@ class ConfigLocatorTest {
         ConfigLocator locator = locator("Linux", Map.of("XDG_CONFIG_HOME", "/xdg/config"),
                 JAR_DIR, true, null, null);
         assertThat(locator.configDir()).isEqualTo(JAR_DIR);
-        assertThat(locator.settingsDbFile()).isEqualTo(JAR_DIR.resolve("settings.db.mv.db"));
+        assertThat(locator.settingsFile()).isEqualTo(JAR_DIR.resolve("settings.json"));
         assertThat(locator.isPortable()).isTrue();
     }
 
@@ -43,7 +43,7 @@ class ConfigLocatorTest {
     void existingPortableSettingsFileAutoDetectsPortableMode(@TempDir Path tempDir) throws Exception {
         Path jarDir = tempDir.resolve("portable dir");
         Files.createDirectories(jarDir);
-        Files.createFile(jarDir.resolve("settings.db.mv.db"));
+        Files.createFile(jarDir.resolve("settings.json"));
         ConfigLocator locator = locator("Linux", Map.of(), jarDir, false, null, null);
         assertThat(locator.configDir()).isEqualTo(jarDir.toAbsolutePath().normalize());
         assertThat(locator.isPortable()).isTrue();
@@ -138,7 +138,9 @@ class ConfigLocatorTest {
         assertThat(locator.driversDir()).isEqualTo(Path.of("/cfg/drivers"));
         assertThat(locator.logsDir()).isEqualTo(Path.of("/cfg/logs"));
         assertThat(locator.logFile()).isEqualTo(Path.of("/cfg/logs/jtabular.log"));
-        assertThat(locator.settingsDbBasePath()).isEqualTo(Path.of("/cfg/settings.db"));
+        assertThat(locator.settingsFile()).isEqualTo(Path.of("/cfg/settings.json"));
+        assertThat(locator.formatsDir()).isEqualTo(Path.of("/cfg/formats"));
+        assertThat(locator.stateDir()).isEqualTo(Path.of("/cfg/state"));
     }
 
     @Test
@@ -186,6 +188,6 @@ class ConfigLocatorTest {
         assertThat(locator.configDir().isAbsolute()).isTrue();
         assertThat(locator.configDir().normalize()).isEqualTo(locator.configDir());
         assertThat(locator.workspaceCacheDir().isAbsolute()).isTrue();
-        assertThat(locator.settingsDbFile().isAbsolute()).isTrue();
+        assertThat(locator.settingsFile().isAbsolute()).isTrue();
     }
 }

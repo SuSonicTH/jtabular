@@ -158,7 +158,7 @@ public final class SqlConsolePanel extends JPanel {
     }
 
     /**
-     * History is read lazily so the hidden SQL dock does not hit settings.db during startup
+     * History is read lazily so the hidden SQL dock does not hit settings storage during startup
      * (and a visible dock does not delay showing the main window).
      */
     @Override

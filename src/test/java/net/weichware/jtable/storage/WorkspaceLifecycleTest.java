@@ -5,6 +5,7 @@ import net.weichware.jtable.config.ConfigLocator;
 import net.weichware.jtable.config.DisplayDefaults;
 import net.weichware.jtable.config.DisplayFormats;
 import net.weichware.jtable.config.SettingsStore;
+import net.weichware.jtable.config.GlobalSettings;
 import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.model.SchemaIntrospector;
 import net.weichware.jtable.model.TableMeta;
@@ -44,15 +45,14 @@ class WorkspaceLifecycleTest {
     void memoryProjectInitializesMetadataSnapshotPromotesAndSaves(@TempDir Path root) throws Exception {
         ConfigLocator locator = TestSupport.locator(root);
         try (SettingsStore store = store(locator)) {
-            store.put(SettingsStore.SCOPE_GLOBAL, SettingsStore.OWNER_DEFAULT,
-                    DisplayDefaults.KEY_NULL_DISPLAY, "<NULL>");
+            GlobalSettings.write(store, java.util.Map.of(DisplayDefaults.KEY_NULL_DISPLAY, "<NULL>"));
             try (Workspace ws = Workspace.createInMemory(locator, store)) {
                 assertThat(ws.isMemory()).isTrue();
                 assertThat(ws.isDirty()).isFalse();
                 ws.withConnection(c -> {
                     createNoteTable(c);
                     insertNote(c, "one");
-                    assertThat(MetadataSchema.getMeta(c, "format_version")).isEqualTo("1");
+                    assertThat(MetadataSchema.getMeta(c, "format_version")).isEqualTo(Integer.toString(MetadataSchema.FORMAT_VERSION));
                     List<TableRef> tables = SchemaIntrospector.listTables(c);
                     assertThat(tables).containsExactly(new TableRef("PUBLIC", "NOTE"));
                     assertThat(MetadataSchema.readFileSettings(c).get(DisplayDefaults.KEY_NULL_DISPLAY))
@@ -77,7 +77,7 @@ class WorkspaceLifecycleTest {
                 // Saved file contains data + snapshot settings.
                 try (Connection c = DriverManager.getConnection(
                         H2Urls.fileUrl(result.target(), true), "sa", "")) {
-                    assertThat(MetadataSchema.getMeta(c, "format_version")).isEqualTo("1");
+                    assertThat(MetadataSchema.getMeta(c, "format_version")).isEqualTo(Integer.toString(MetadataSchema.FORMAT_VERSION));
                     assertThat(MetadataSchema.readFileSettings(c).get(DisplayDefaults.KEY_NULL_DISPLAY))
                             .isEqualTo("<NULL>");
                 }
@@ -304,8 +304,7 @@ class WorkspaceLifecycleTest {
     void foreignH2FileWithoutMetadataGetsSnapshotAndStaysClean(@TempDir Path root) throws Exception {
         ConfigLocator locator = TestSupport.locator(root);
         try (SettingsStore store = store(locator)) {
-            store.put(SettingsStore.SCOPE_GLOBAL, SettingsStore.OWNER_DEFAULT,
-                    DisplayDefaults.KEY_NULL_DISPLAY, "NULL!");
+            GlobalSettings.write(store, java.util.Map.of(DisplayDefaults.KEY_NULL_DISPLAY, "NULL!"));
             Path target = root.resolve("foreign.jtab.mv.db");
             try (Connection c = DriverManager.getConnection(H2Urls.fileUrl(target, false), "sa", "");
                  Statement st = c.createStatement()) {
@@ -316,7 +315,7 @@ class WorkspaceLifecycleTest {
             try (Workspace ws = Workspace.open(locator, store, target)) {
                 assertThat(ws.isDirty()).isFalse();
                 ws.withConnection(c -> {
-                    assertThat(MetadataSchema.getMeta(c, "format_version")).isEqualTo("1");
+                    assertThat(MetadataSchema.getMeta(c, "format_version")).isEqualTo(Integer.toString(MetadataSchema.FORMAT_VERSION));
                     assertThat(MetadataSchema.readFileSettings(c).get(DisplayDefaults.KEY_NULL_DISPLAY))
                             .isEqualTo("NULL!");
                     assertThat(SchemaIntrospector.listTables(c)).hasSize(1);

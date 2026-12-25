@@ -26,12 +26,11 @@ class ConfigAndMetadataTest {
         ConfigLocator locator = TestSupport.locator(root);
         try (SettingsStore store = new SettingsStore(locator)) {
             store.initialize();
-            assertThat(store.getUiWithFallback("theme", "light")).contains("light");
+            assertThat(store.getUi("theme")).isEmpty();
             assertThat(store.putUiBestEffort("theme", "dark")).isTrue();
-            assertThat(store.getUiWithFallback("theme", "light")).contains("dark");
+            assertThat(store.getUi("theme")).contains("dark");
 
-            store.put(SettingsStore.SCOPE_GLOBAL, SettingsStore.OWNER_DEFAULT,
-                    DisplayDefaults.KEY_DECIMAL_FORMAT, "#,##0.00");
+            GlobalSettings.write(store, Map.of(DisplayDefaults.KEY_DECIMAL_FORMAT, "#,##0.00"));
             GlobalSettings global = GlobalSettings.load(store);
             assertThat(global.get(DisplayDefaults.KEY_DECIMAL_FORMAT)).isEqualTo("#,##0.00");
             assertThat(global.get(DisplayDefaults.KEY_NULL_DISPLAY)).isEqualTo("");
@@ -97,8 +96,8 @@ class ConfigAndMetadataTest {
             store.initialize();
             try (Workspace ws = Workspace.createInMemory(locator, store)) {
                 ws.withConnection(c -> {
-                    for (String table : List.of("_JTABULAR_META_", "_JTABULAR_SETTING_", "_JTABULAR_VIEW_",
-                            "_JTABULAR_STYLE_RULE_")) {
+                    for (String table : List.of("_JTABULAR_META_", "_JTABULAR_SETTINGS_", "_JTABULAR_VIEW_",
+                            "_JTABULAR_PIVOT_")) {
                         try (var rs = c.getMetaData().getTables(null, "PUBLIC", table, new String[]{"BASE TABLE"})) {
                             assertThat(rs.next()).as(table).isTrue();
                         }
@@ -113,14 +112,9 @@ class ConfigAndMetadataTest {
                                 "SOURCE_MODE", "BUILDER_JSON", "IS_DEFAULT");
                     }
                     // style rules snapshot from supplied default rules (M3 UI evaluates them)
-                    c.setAutoCommit(false);
-                    try (var ps = c.prepareStatement(
-                            "INSERT INTO _jtabular_style_rule_ (owner_scope, owner_id, ordinal, column_name, "
-                                    + "operator, literal1, fg_argb, bold) VALUES ('DEFAULT','DEFAULT',1,'x','EQ','1',255,TRUE)")) {
-                        ps.executeUpdate();
-                    }
-                    c.commit();
-                    c.setAutoCommit(true);
+                    MetadataSchema.replaceRules(c, "DEFAULT", "DEFAULT", List.of(
+                            new StyleRule("DEFAULT", "DEFAULT", 1, "x", "EQ", "1", null, 255, null,
+                                    true, null)));
                     List<StyleRule> rules = MetadataSchema.readDefaultRules(c);
                     assertThat(rules).hasSize(1);
                     assertThat(rules.get(0).columnName()).isEqualTo("x");
@@ -162,11 +156,12 @@ class ConfigAndMetadataTest {
                         .hasMessageContaining("newer jtabular");
             }
             try (var c = java.sql.DriverManager.getConnection(
-                    net.weichware.jtable.storage.H2Urls.memoryUrl("meta_mig_" + System.nanoTime()), "sa", "")) {
+                    net.weichware.jtable.storage.H2Urls.memoryUrl("meta_old_" + System.nanoTime()), "sa", "")) {
                 MetadataSchema.initialize(c, Map.of(), List.of());
-                MetadataSchema.putMeta(c, "format_version", "0");
-                MetadataSchema.InitResult migrated = MetadataSchema.initialize(c, Map.of(), List.of());
-                assertThat(migrated.migrated()).isTrue();
+                MetadataSchema.putMeta(c, "format_version", "1");
+                assertThatThrownBy(() -> MetadataSchema.initialize(c, Map.of(), List.of()))
+                        .isInstanceOf(StorageException.class)
+                        .hasMessageContaining("unsupported earlier");
                 assertThat(MetadataSchema.getMeta(c, "format_version")).isEqualTo("1");
             }
         }

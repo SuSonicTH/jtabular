@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Resolves OS-specific configuration, settings database, log and workspace locations.
+ * Resolves OS-specific JSON configuration, log and workspace locations.
  *
  * <p>Returned paths are normalized; on real platforms they resolve to absolute paths
  * (injected Windows-style drive paths on a non-Windows test host keep their drive form).
@@ -19,7 +19,7 @@ public final class ConfigLocator {
     public static final String CONFIG_PROPERTY = "jtabular.config";
     public static final String WORKSPACE_PROPERTY = "jtabular.workspaceDir";
     public static final String PORTABLE_FLAG = "--portable";
-    public static final String SETTINGS_DB_PHYSICAL_NAME = "settings.db.mv.db";
+    public static final String SETTINGS_FILE_NAME = "settings.json";
 
     private final Environment environment;
     private final Path jarDir;
@@ -122,13 +122,16 @@ public final class ConfigLocator {
         return configOverride == null && (portableFlag || isPortableInstall(jarDir));
     }
 
-    public Path settingsDbFile() {
-        return configDir().resolve(SETTINGS_DB_PHYSICAL_NAME);
+    public Path settingsFile() {
+        return configDir().resolve(SETTINGS_FILE_NAME);
     }
 
-    /** H2 base path for the settings DB (no {@code .mv.db} suffix). */
-    public Path settingsDbBasePath() {
-        return configDir().resolve("settings.db");
+    public Path formatsDir() {
+        return configDir().resolve("formats");
+    }
+
+    public Path stateDir() {
+        return configDir().resolve("state");
     }
 
     public Path driversDir() {
@@ -216,7 +219,7 @@ public final class ConfigLocator {
     }
 
     private static boolean isPortableInstall(Path jarDir) {
-        return Files.isRegularFile(jarDir.resolve(SETTINGS_DB_PHYSICAL_NAME));
+        return Files.isRegularFile(jarDir.resolve(SETTINGS_FILE_NAME));
     }
 
     private static boolean isNonBlank(String value) {

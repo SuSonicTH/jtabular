@@ -94,7 +94,7 @@ public final class AppContext {
         this.globalDefaultRules = List.copyOf(globalDefaultRules);
         this.uiSettings = new ConcurrentHashMap<>(uiStateSnapshot);
         this.displayFormats = workspace.displayFormats();
-        this.recentFiles.addAll(RecentFiles.parse(uiStateSnapshot.get(RecentFiles.KEY)));
+        this.recentFiles.addAll(RecentFiles.load(settingsStore));
         this.secretStore = new SecretStore(settingsStore);
         this.connectionProfiles = new ConnectionProfileRepository(settingsStore);
         this.driverDownloads = new DriverDownloadManager(settingsStore, config);
@@ -116,11 +116,10 @@ public final class AppContext {
                 throw e; // schema newer than this app: explicit error, never silently ignored
             }
             store.markDegraded(message);
-            initWarning = "Settings database unavailable; using built-in defaults (" + message + ")";
+            initWarning = "Settings unavailable; using built-in defaults (" + message + ")";
         }
         GlobalSettings.Loaded globals = GlobalSettings.loadWithDefaultRules(store);
-        Map<String, String> uiState = store.getScopeWithFallback(
-                SettingsStore.SCOPE_UI, SettingsStore.OWNER_MAIN);
+        Map<String, String> uiState = store.loadUiState();
         Workspace.cleanupStaleWorkspaces(config);
         Workspace workspace = Workspace.createInMemory(config, store,
                 globals.settings(), globals.defaultRules());
@@ -214,7 +213,7 @@ public final class AppContext {
         return List.copyOf(recentFiles);
     }
 
-    /** Persists global display defaults to settings.db (new files / foreign opens only). */
+    /** Persists global display defaults to settings.json (new files / foreign opens only). */
     public void saveGlobalDefaults(Map<String, String> values) {
         Map<String, String> complete = new LinkedHashMap<>(DisplayDefaults.completeSnapshot(values));
         List<String> errors = DisplaySettingsValidator.validate(complete);
@@ -247,7 +246,7 @@ public final class AppContext {
         return globalDefaultRules;
     }
 
-    /** Persists global DEFAULT conditional style rules into settings.db. */
+    /** Persists global DEFAULT conditional style rules into settings.json. */
     public void saveGlobalDefaultRules(List<StyleRule> rules) {
         List<String> errors = StyleRuleValidator.validateUnbound(rules);
         if (!errors.isEmpty()) {
