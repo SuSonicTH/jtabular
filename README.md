@@ -39,6 +39,9 @@ everything since the last successful Save while the original file remains untouc
   constraints and metadata, or rename/delete tables and manage user indexes.
 - **Desktop integration**: explorer tree, closable tabs, light/dark themes, configurable global
   and per-file defaults, with JSON-based configuration and UI state.
+- **Bundled documentation**: offline docs browser (Help → Documentation or F1) with table of
+  contents, full-text search with snippets and in-page highlighting, cross-page links and
+  saved window state.
 
 ## Requirements
 
@@ -101,8 +104,12 @@ and atomic-save lifecycle.
 | New / manage pivots | Pivot menu or toolbar Pivot… on a table/view tab |
 | View picker | Toolbar View combo: Table or any saved view for that table |
 | Export / copy to clipboard | File → Export… / Export to clipboard button (text formats) |
+| Open documentation | Help → Documentation or F1 |
 
 ## How-to guides
+
+The same guides are bundled in the application under **Help → Documentation** (F1), with a
+searchable index and clickable cross-references. Start at [`docs/index.md`](docs/index.md).
 
 - [`docs/projects-and-grid.md`](docs/projects-and-grid.md) — create and open projects, edit rows, sort/filter, save, and configure display settings.
 - [`docs/import-and-export.md`](docs/import-and-export.md) — import CSV/TSV, JSON/NDJSON, XLSX and SQL scripts, and export grid data.
