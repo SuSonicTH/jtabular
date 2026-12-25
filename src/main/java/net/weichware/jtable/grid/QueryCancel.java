@@ -2,6 +2,8 @@ package net.weichware.jtable.grid;
 
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -15,11 +17,54 @@ public final class QueryCancel {
 
     private volatile boolean cancelled;
     private final Set<Statement> activeStatements = ConcurrentHashMap.newKeySet();
+    private final Object listenerLock = new Object();
+    private final Set<Runnable> cancelListeners = new java.util.LinkedHashSet<>();
 
     public void cancel() {
-        cancelled = true;
+        List<Runnable> listeners;
+        synchronized (listenerLock) {
+            cancelled = true;
+            listeners = new ArrayList<>(cancelListeners);
+            cancelListeners.clear();
+        }
         for (Statement statement : activeStatements) {
             cancelStatement(statement);
+        }
+        for (Runnable listener : listeners) {
+            invokeCancelListener(listener);
+        }
+    }
+
+    /** Registers a best-effort callback run on cancellation; returns an unregister handle. */
+    Runnable addCancelListener(Runnable listener) {
+        if (listener == null) {
+            return () -> {
+            };
+        }
+        boolean alreadyCancelled;
+        synchronized (listenerLock) {
+            alreadyCancelled = cancelled;
+            if (!alreadyCancelled) {
+                cancelListeners.add(listener);
+            }
+        }
+        if (alreadyCancelled) {
+            invokeCancelListener(listener);
+            return () -> {
+            };
+        }
+        return () -> {
+            synchronized (listenerLock) {
+                cancelListeners.remove(listener);
+            }
+        };
+    }
+
+    private static void invokeCancelListener(Runnable listener) {
+        try {
+            listener.run();
+        } catch (RuntimeException ignored) {
+            // Cancellation notification is best effort.
         }
     }
 

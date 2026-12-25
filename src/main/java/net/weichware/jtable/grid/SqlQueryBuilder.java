@@ -53,6 +53,23 @@ public final class SqlQueryBuilder {
     }
 
     /**
+     * Key column usable by the dense default-order range fast path: hidden rowid for
+     * tables without a primary key, or a single integer primary-key column. Returns
+     * {@code null} for composite or non-integer primary keys, whose default order needs
+     * key materialization or OFFSET paging.
+     */
+    public static String orderedRangeKeyColumn(TableMeta meta) {
+        if (meta.usesRowId()) {
+            return RowIdentity.ROWID_COLUMN;
+        }
+        if (meta.primaryKeyColumns().size() == 1
+                && meta.primaryKeyColumns().get(0).category() == DataCategory.INTEGER) {
+            return meta.primaryKeyColumns().get(0).name();
+        }
+        return null;
+    }
+
+    /**
      * Fast page query for default ordering by a dense key column (rowid or single numeric
      * primary key): fetches an inclusive key range instead of using {@code OFFSET}, which
      * otherwise scans all skipped rows.

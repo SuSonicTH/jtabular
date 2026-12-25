@@ -33,6 +33,7 @@ import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -417,6 +418,439 @@ class GridSqlTest {
                     List.of(new SortKey("NAME", SortDirection.ASC)))).isTrue();
         } finally {
             store.close();
+        }
+    }
+
+    @Test
+    void defaultOrderKeyRangeFastPathDetectionHandlesDenseGapTextAndCompositeKeys(@TempDir Path root)
+            throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        SettingsStore store = new SettingsStore(locator);
+        store.initialize();
+        try (Workspace ws = Workspace.createInMemory(locator, store)) {
+            ws.withConnection(c -> {
+                try (Statement st = c.createStatement()) {
+                    st.execute("CREATE TABLE dense_pk(id BIGINT PRIMARY KEY, v VARCHAR(10))");
+                    st.execute("INSERT INTO dense_pk VALUES (1, 'a'); INSERT INTO dense_pk VALUES (2, 'b');"
+                            + " INSERT INTO dense_pk VALUES (3, 'c')");
+                    st.execute("CREATE TABLE gap_pk(id BIGINT PRIMARY KEY, v VARCHAR(10))");
+                    st.execute("INSERT INTO gap_pk VALUES (1, 'a'); INSERT INTO gap_pk VALUES (3, 'b');"
+                            + " INSERT INTO gap_pk VALUES (5, 'c')");
+                    st.execute("CREATE TABLE text_pk(id VARCHAR(10) PRIMARY KEY, v VARCHAR(10))");
+                    st.execute("INSERT INTO text_pk VALUES ('a', 'a'); INSERT INTO text_pk VALUES ('b', 'b')");
+                    st.execute("CREATE TABLE composite_pk(a INT, b INT, v VARCHAR(10), PRIMARY KEY(a, b))");
+                    st.execute("INSERT INTO composite_pk VALUES (1, 1, 'x')");
+                    st.execute("CREATE TABLE rowid_table(v VARCHAR(10))");
+                    st.execute("INSERT INTO rowid_table VALUES ('a'); INSERT INTO rowid_table VALUES ('b')");
+                }
+                return null;
+            });
+            TableMeta dense = ws.loadTable(new TableRef("PUBLIC", "DENSE_PK"));
+            TableMeta gap = ws.loadTable(new TableRef("PUBLIC", "GAP_PK"));
+            TableMeta text = ws.loadTable(new TableRef("PUBLIC", "TEXT_PK"));
+            TableMeta composite = ws.loadTable(new TableRef("PUBLIC", "COMPOSITE_PK"));
+            TableMeta rowid = ws.loadTable(new TableRef("PUBLIC", "ROWID_TABLE"));
+
+            assertThat(SqlQueryBuilder.orderedRangeKeyColumn(dense)).isEqualTo("ID");
+            assertThat(SqlQueryBuilder.orderedRangeKeyColumn(gap)).isEqualTo("ID");
+            assertThat(SqlQueryBuilder.orderedRangeKeyColumn(text)).isNull();
+            assertThat(SqlQueryBuilder.orderedRangeKeyColumn(composite)).isNull();
+            assertThat(SqlQueryBuilder.orderedRangeKeyColumn(rowid)).isEqualTo(RowIdentity.ROWID_COLUMN);
+
+            assertThat(GridDataService.isOrderedRangeKeyDense(ws, dense, 3, null)).isTrue();
+            assertThat(GridDataService.isOrderedRangeKeyDense(ws, dense, 4, null)).isFalse();
+            assertThat(GridDataService.isOrderedRangeKeyDense(ws, gap, 3, null)).isFalse();
+            assertThat(GridDataService.isOrderedRangeKeyDense(ws, text, 2, null)).isFalse();
+            assertThat(GridDataService.isOrderedRangeKeyDense(ws, composite, 1, null)).isFalse();
+            assertThat(GridDataService.isOrderedRangeKeyDense(ws, rowid, 2, null)).isTrue();
+
+            // Materialized default order uses PK ordering and pages by position for non-range keys.
+            try (Workspace.Session session = ws.openSession()) {
+                GridDataService.materializeKeys(session, text, FilterSet.empty(), List.of(), "jmat_text");
+                Object[][] page = GridDataService.fetchMaterializedPage(session, text, "jmat_text", 1, 5);
+                assertThat(page.length).isEqualTo(1);
+                assertThat(page[0][0]).isEqualTo("b");
+            }
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    void largeDefaultOrderPrimaryKeyWithoutDenseRangeMaterializesKeys(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        SettingsStore store = new SettingsStore(locator);
+        store.initialize();
+        try (Workspace ws = Workspace.createInMemory(locator, store)) {
+            int rows = GridTuning.DIRECT_SORT_FILTER_ROW_THRESHOLD + 5;
+            ws.withConnection(c -> {
+                try (Statement st = c.createStatement()) {
+                    st.execute("CREATE TABLE dense_pk(id BIGINT PRIMARY KEY, v VARCHAR(20))");
+                    st.execute("INSERT INTO dense_pk SELECT X, 'v' || X FROM SYSTEM_RANGE(1, " + rows + ")");
+                    st.execute("CREATE TABLE gap_pk(id BIGINT PRIMARY KEY, v VARCHAR(20))");
+                    st.execute("INSERT INTO gap_pk SELECT X * 2, 'v' || X FROM SYSTEM_RANGE(1, " + rows + ")");
+                    st.execute("CREATE TABLE text_pk(id VARCHAR(20) PRIMARY KEY, v VARCHAR(20))");
+                    st.execute("INSERT INTO text_pk VALUES ('a', 'a'), ('b', 'b')");
+                }
+                return null;
+            });
+            TableMeta dense = ws.loadTable(new TableRef("PUBLIC", "DENSE_PK"));
+            TableMeta gap = ws.loadTable(new TableRef("PUBLIC", "GAP_PK"));
+            TableMeta text = ws.loadTable(new TableRef("PUBLIC", "TEXT_PK"));
+
+            assertThat(new TableGridBackend(ws, dense).shouldMaterialize(rows, FilterSet.empty(), List.of()))
+                    .isFalse();
+            assertThat(new TableGridBackend(ws, gap).shouldMaterialize(rows, FilterSet.empty(), List.of()))
+                    .isTrue();
+            // Non-integer PKs cannot use the dense range fast path regardless of row count.
+            assertThat(new TableGridBackend(ws, text).shouldMaterialize(300_000, FilterSet.empty(), List.of()))
+                    .isTrue();
+
+            AtomicReference<String> error = new AtomicReference<>();
+            GridDataController controller = new GridDataController(ws, gap, new GridDataController.Listener() {
+                @Override
+                public void onRefreshStarted() {
+                }
+
+                @Override
+                public void onRefreshComplete() {
+                }
+
+                @Override
+                public void onChunkLoaded(int firstRow, int lastRow) {
+                }
+
+                @Override
+                public void onError(String message) {
+                    error.set(message);
+                }
+            }, Runnable::run);
+            controller.refreshAndAwait(FilterSet.empty(), List.of());
+            assertThat(controller.error()).isNull();
+            assertThat(error.get()).isNull();
+            assertThat(controller.isMaterialized()).isTrue();
+            assertThat(controller.serverRowCount()).isEqualTo(rows);
+            int deepRow = rows - 3;
+            assertThat(awaitRow(controller, deepRow)[1]).isEqualTo("v" + (deepRow + 1));
+            controller.close();
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    void denseRangeFetchUsesSnapshotCountAfterConcurrentMidRangeDelete(@TempDir Path root) throws Exception {
+        Env env = env(root,
+                "CREATE TABLE t(id INT PRIMARY KEY, v VARCHAR(20))",
+                "INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e'),"
+                        + "(6,'f'),(7,'g'),(8,'h'),(9,'i'),(10,'j')",
+                "T");
+        try (env) {
+            Workspace ws = env.workspace();
+            TableMeta meta = env.meta();
+            TableGridBackend backend = new TableGridBackend(ws, meta);
+            // Prime the backend's cached dense-key snapshot before the delete.
+            Object[][] initial = backend.fetchDirect(FilterSet.empty(), List.of(), 0, 5, 10, null);
+            assertThat(initial.length).isEqualTo(5);
+            ws.withConnection(c -> {
+                try (Statement st = c.createStatement()) {
+                    st.execute("DELETE FROM t WHERE id = 5");
+                }
+                return null;
+            });
+            // Simulate the commit landing before its generation bump: cached snapshot validation
+            // must reject the stale bounds/count and still return the shifted offset correctly.
+            Object[][] preBumpPage = backend.fetchDirect(FilterSet.empty(), List.of(), 5, 5, 10, null);
+            assertThat(preBumpPage.length).isEqualTo(4);
+            assertThat(preBumpPage[0][0]).isEqualTo(7);
+            assertThat(preBumpPage[3][0]).isEqualTo(10);
+            ws.bumpGeneration();
+            // Refresh-time count (10) is stale; offset 5 in the 9-row snapshot starts at id 7.
+            Object[][] page = GridDataService.fetchDirectPage(ws, meta, FilterSet.empty(), List.of(),
+                    5, 5, 10, null);
+            assertThat(page.length).isEqualTo(4);
+            assertThat(page[0][0]).isEqualTo(7);
+            assertThat(page[3][0]).isEqualTo(10);
+            // The backend's cached snapshot must be invalidated on the generation change too.
+            Object[][] backendPage = backend.fetchDirect(FilterSet.empty(), List.of(), 5, 5, 10, null);
+            assertThat(backendPage.length).isEqualTo(4);
+            assertThat(backendPage[0][0]).isEqualTo(7);
+            assertThat(backendPage[3][0]).isEqualTo(10);
+        }
+    }
+
+    @Test
+    void inPlaceCachedCellUpdateAcknowledgesGenerationForChunksAndSampling(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        SettingsStore store = new SettingsStore(locator);
+        store.initialize();
+        try (Workspace ws = Workspace.createInMemory(locator, store)) {
+            ws.withConnection(c -> {
+                try (Statement st = c.createStatement()) {
+                    st.execute("CREATE TABLE t(id INT PRIMARY KEY, v VARCHAR(20))");
+                    st.execute("INSERT INTO t SELECT X, 'v' || X FROM SYSTEM_RANGE(1, 600)");
+                }
+                return null;
+            });
+            TableMeta meta = ws.loadTable(new TableRef("PUBLIC", "T"));
+            AtomicInteger chunkLoads = new AtomicInteger();
+            AtomicReference<String> error = new AtomicReference<>();
+            GridDataController controller = new GridDataController(ws, meta, new GridDataController.Listener() {
+                @Override
+                public void onRefreshStarted() {
+                }
+
+                @Override
+                public void onRefreshComplete() {
+                }
+
+                @Override
+                public void onChunkLoaded(int firstRow, int lastRow) {
+                    chunkLoads.incrementAndGet();
+                }
+
+                @Override
+                public void onError(String message) {
+                    error.set(message);
+                }
+            }, Runnable::run);
+            controller.refreshAndAwait(FilterSet.empty(), List.of());
+            assertThat(controller.error()).isNull();
+            Object[] row0 = awaitRow(controller, 0);
+            RowIdentity identity = RowIdentity.fromRow(meta, row0);
+
+            // Unrelated global generation bumps must not invalidate Fit Columns sampling.
+            ws.bumpGeneration();
+            Object[][] sampleBeforeEdit =
+                    controller.fetchSampleRows(controller.contentToken(), 10, new QueryCancel());
+            assertThat(sampleBeforeEdit.length).isGreaterThan(0);
+
+            // Simulate a committed in-place edit with its exact edit generation.
+            long editGeneration = ws.bumpGeneration();
+            assertThat(controller.updateCachedCell(identity, "V", "edited", editGeneration)).isZero();
+            int loadsAfterEdit = chunkLoads.get();
+            controller.ensureChunk(2);
+            long deadline = System.currentTimeMillis() + 10_000;
+            while (chunkLoads.get() == loadsAfterEdit && System.currentTimeMillis() < deadline) {
+                Thread.sleep(5);
+            }
+            assertThat(controller.isRowLoaded(2 * GridTuning.CHUNK_SIZE)).isTrue();
+            assertThat(chunkLoads.get()).isGreaterThan(loadsAfterEdit);
+            assertThat(error.get()).isNull();
+            // Sampling (Fit Columns) must remain current immediately after the in-place edit.
+            Object[][] sample = controller.fetchSampleRows(controller.contentToken(), 10, new QueryCancel());
+            assertThat(sample.length).isGreaterThan(0);
+            controller.close();
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    void refreshRetriesAndCompletesWhenGenerationChangesDuringPrepare(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        SettingsStore store = new SettingsStore(locator);
+        store.initialize();
+        try (Workspace ws = Workspace.createInMemory(locator, store)) {
+            ws.withConnection(c -> {
+                try (Statement st = c.createStatement()) {
+                    st.execute("CREATE TABLE t(id INT PRIMARY KEY, v VARCHAR(20))");
+                    st.execute("INSERT INTO t VALUES (1, 'a'), (2, 'b'), (3, 'c')");
+                }
+                return null;
+            });
+            TableMeta meta = ws.loadTable(new TableRef("PUBLIC", "T"));
+            TableGridBackend delegate = new TableGridBackend(ws, meta);
+            AtomicBoolean bumped = new AtomicBoolean();
+            GridBackend backend = new GridBackend() {
+                @Override
+                public TableMeta meta() {
+                    return delegate.meta();
+                }
+
+                @Override
+                public long count(FilterSet filters, QueryCancel cancel) {
+                    long count = delegate.count(filters, cancel);
+                    if (bumped.compareAndSet(false, true)) {
+                        ws.bumpGeneration();
+                    }
+                    return count;
+                }
+
+                @Override
+                public boolean shouldMaterialize(long postFilterCount, FilterSet filters, List<SortKey> sorts) {
+                    return delegate.shouldMaterialize(postFilterCount, filters, sorts);
+                }
+
+                @Override
+                public boolean shouldMaterialize(long postFilterCount, FilterSet filters, List<SortKey> sorts,
+                                                 QueryCancel cancel) {
+                    return delegate.shouldMaterialize(postFilterCount, filters, sorts, cancel);
+                }
+
+                @Override
+                public Object[][] fetchDirect(FilterSet filters, List<SortKey> sorts, long offset, int limit,
+                                              long expectedRowCount, QueryCancel cancel) {
+                    return delegate.fetchDirect(filters, sorts, offset, limit, expectedRowCount, cancel);
+                }
+
+                @Override
+                public Materialization materialize(FilterSet filters, List<SortKey> sorts, QueryCancel cancel) {
+                    return delegate.materialize(filters, sorts, cancel);
+                }
+
+                @Override
+                public Object[][] fetchMaterialized(Materialization materialization, long offset, int limit) {
+                    return delegate.fetchMaterialized(materialization, offset, limit);
+                }
+
+                @Override
+                public void closeMaterialization(Materialization materialization) {
+                    delegate.closeMaterialization(materialization);
+                }
+            };
+            AtomicInteger completions = new AtomicInteger();
+            AtomicReference<String> error = new AtomicReference<>();
+            GridDataController controller = new GridDataController(ws, backend, new GridDataController.Listener() {
+                @Override
+                public void onRefreshStarted() {
+                }
+
+                @Override
+                public void onRefreshComplete() {
+                    completions.incrementAndGet();
+                }
+
+                @Override
+                public void onChunkLoaded(int firstRow, int lastRow) {
+                }
+
+                @Override
+                public void onError(String message) {
+                    error.set(message);
+                }
+            }, Runnable::run);
+            controller.refresh(FilterSet.empty(), List.of());
+            long deadline = System.currentTimeMillis() + 10_000;
+            while ((!controller.isReady() || controller.isLoading() || completions.get() == 0)
+                    && System.currentTimeMillis() < deadline) {
+                Thread.sleep(5);
+            }
+            assertThat(controller.isReady()).isTrue();
+            assertThat(controller.isLoading()).isFalse();
+            assertThat(controller.serverRowCount()).isEqualTo(3);
+            assertThat(controller.error()).isNull();
+            assertThat(error.get()).isNull();
+            assertThat(completions.get()).isEqualTo(1);
+            assertThat(bumped.get()).isTrue();
+            controller.close();
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    void editCoordinatorReportsStoredCoercedValue(@TempDir Path root) throws Exception {
+        Env env = env(root,
+                "CREATE TABLE t(id INT PRIMARY KEY, d DECIMAL(10,2))",
+                "INSERT INTO t VALUES (1, 1.23)",
+                "T");
+        try (env) {
+            Workspace ws = env.workspace();
+            TableMeta meta = env.meta();
+            RowIdentity identity = new RowIdentity(List.of("ID"), List.of(1));
+            AtomicReference<Object> updatedValue = new AtomicReference<>();
+            AtomicReference<Long> updatedGeneration = new AtomicReference<>();
+            CountDownLatch latch = new CountDownLatch(1);
+            AtomicReference<String> updateError = new AtomicReference<>();
+            EditCoordinator coordinator = new EditCoordinator(ws, meta, new EditCoordinator.Listener() {
+                @Override
+                public void onPendingChanged(int pendingCount) {
+                }
+
+                @Override
+                public void onPendingCell(RowIdentity id, String columnName, Object pendingValue) {
+                }
+
+                @Override
+                public void onUpdateFinished(RowIdentity id, String columnName, Object value, boolean wasUpdated,
+                                             boolean rowVisible, boolean rowMissing, String errorMessage) {
+                    updateError.set(errorMessage);
+                    latch.countDown();
+                }
+
+                @Override
+                public void onDeleteFinished(int requested, int count, String errorMessage) {
+                }
+
+                @Override
+                public void onInsertFinished(String errorMessage) {
+                }
+
+                @Override
+                public void onDataChanged() {
+                }
+
+                @Override
+                public void onCellUpdated(RowIdentity id, String columnName, Object value, boolean wasUpdated,
+                                          boolean rowVisible, boolean rowMissing, String errorMessage,
+                                          long workspaceGeneration) {
+                    updatedValue.set(value);
+                    updatedGeneration.set(workspaceGeneration);
+                }
+            }, Runnable::run, () -> FilterSet.empty());
+            long generationBefore = ws.generation();
+            assertThat(coordinator.submitUpdate(identity, meta.column("D"), new BigDecimal("1.239"))).isTrue();
+            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(updateError.get()).isNull();
+            assertThat((BigDecimal) updatedValue.get()).isEqualByComparingTo("1.24");
+            assertThat(updatedGeneration.get()).isEqualTo(ws.generation()).isGreaterThan(generationBefore);
+            assertThat(coordinator.awaitIdle(5000)).isTrue();
+            Object stored = ws.withConnection(c -> EditService.fetchCell(c, meta, "D", identity));
+            assertThat((BigDecimal) stored).isEqualByComparingTo("1.24");
+        }
+    }
+
+    @Test
+    void materializedPageAndSampleQueriesHonorCancellation(@TempDir Path root) throws Exception {
+        Env env = env(root,
+                "CREATE TABLE t(id INT PRIMARY KEY, v VARCHAR(20))",
+                "INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c')",
+                "T");
+        try (env) {
+            Workspace ws = env.workspace();
+            TableMeta meta = env.meta();
+            try (Workspace.Session session = ws.openSession()) {
+                GridDataService.materializeKeys(session, meta, FilterSet.empty(),
+                        List.of(new SortKey("V", SortDirection.DESC)), "jmat_cancel");
+                QueryCancel cancelled = new QueryCancel();
+                cancelled.cancel();
+                assertThatThrownBy(() -> GridDataService.fetchMaterializedPage(session, meta, "jmat_cancel",
+                        0, 10, cancelled)).isInstanceOf(CancellationException.class);
+            }
+            GridDataController controller = new GridDataController(ws, meta, new GridDataController.Listener() {
+                @Override
+                public void onRefreshStarted() {
+                }
+
+                @Override
+                public void onRefreshComplete() {
+                }
+
+                @Override
+                public void onChunkLoaded(int firstRow, int lastRow) {
+                }
+
+                @Override
+                public void onError(String message) {
+                }
+            }, Runnable::run);
+            controller.refreshAndAwait(FilterSet.empty(), List.of());
+            QueryCancel cancelled = new QueryCancel();
+            cancelled.cancel();
+            assertThatThrownBy(() -> controller.fetchSampleRows(controller.contentToken(), 10, cancelled))
+                    .isInstanceOf(CancellationException.class);
+            controller.close();
         }
     }
 

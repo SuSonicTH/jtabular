@@ -17,7 +17,7 @@ import java.util.Map;
 /** Row-level CRUD SQL execution for editable base tables. */
 public final class EditService {
 
-    public record UpdateOutcome(boolean updated, boolean rowVisibleAfterUpdate) {
+    public record UpdateOutcome(boolean updated, boolean rowVisibleAfterUpdate, Object storedValue) {
     }
 
     private EditService() {
@@ -37,17 +37,21 @@ public final class EditService {
                                        Object value, RowIdentity identity, FilterSet filters) throws SQLException {
         requireEditable(meta, column);
         QuerySql query = SqlQueryBuilder.updateSql(meta, column, value, identity);
-        int affected;
-        try (PreparedStatement ps = connection.prepareStatement(query.sql())) {
+        String returningSql = "SELECT " + net.weichware.jtable.storage.SqlIdentifiers.quote(column.name())
+                + " FROM FINAL TABLE (" + query.sql() + ")";
+        Object storedValue;
+        try (PreparedStatement ps = connection.prepareStatement(returningSql)) {
             bind(ps, query.params());
-            affected = ps.executeUpdate();
-        }
-        if (affected == 0) {
-            return new UpdateOutcome(false, false);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    return new UpdateOutcome(false, false, value);
+                }
+                storedValue = TypeConverter.normalize(rs.getObject(1));
+            }
         }
         // The UPDATE already committed (auto-commit). The visibility check is only for the
         // status notice, so a failure there must never turn this into an apparent failed edit.
-        RowIdentity newIdentity = identityAfterEdit(identity, column, value);
+        RowIdentity newIdentity = identityAfterEdit(identity, column, storedValue);
         boolean visible = true;
         try {
             visible = rowMatchesFilters(connection, meta, newIdentity,
@@ -55,7 +59,7 @@ public final class EditService {
         } catch (SQLException | RuntimeException ignored) {
             // best effort status only; update remains committed and must be marked dirty
         }
-        return new UpdateOutcome(true, visible);
+        return new UpdateOutcome(true, visible, storedValue);
     }
 
     public static int delete(Connection connection, TableMeta meta, RowIdentity identity) throws SQLException {

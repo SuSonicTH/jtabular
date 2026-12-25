@@ -198,7 +198,16 @@ public final class VirtualTableModel extends AbstractTableModel {
      * edit cannot change row ordering or filter membership.
      */
     public boolean applyCommittedEdit(RowIdentity identity, String columnName, Object value) {
-        int rowIndex = controller.updateCachedCell(identity, columnName, value);
+        return applyCommittedEdit(identity, columnName, value, -1);
+    }
+
+    /**
+     * Applies a committed edit to the cached row and acknowledges the exact generation
+     * produced by that edit when supplied.
+     */
+    public boolean applyCommittedEdit(RowIdentity identity, String columnName, Object value,
+                                      long editGeneration) {
+        int rowIndex = controller.updateCachedCell(identity, columnName, value, editGeneration);
         if (rowIndex < 0) {
             return false;
         }

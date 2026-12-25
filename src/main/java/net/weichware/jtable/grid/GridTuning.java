@@ -11,7 +11,8 @@ public final class GridTuning {
     /**
      * For base-table sort/filter queries, use the direct SQL path when the (post-filter)
      * row count is at most this threshold; otherwise materialize ordered keys in a
-     * session-local temporary table. Always direct when there is no user sort/filter.
+     * session-local temporary table. Default ordering materializes above the same
+     * threshold when its primary key cannot use the dense range fast path.
      */
     public static final int DIRECT_SORT_FILTER_ROW_THRESHOLD = 250_000;
 

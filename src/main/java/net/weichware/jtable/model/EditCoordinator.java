@@ -43,6 +43,16 @@ public final class EditCoordinator {
                                    boolean rowVisible, boolean rowMissing, String errorMessage) {
             onDataChanged();
         }
+
+        /**
+         * Overload carrying the exact workspace generation produced by this edit, or {@code -1}
+         * when no data changed. Defaults to the legacy callback for existing listeners.
+         */
+        default void onCellUpdated(RowIdentity identity, String columnName, Object value, boolean updated,
+                                   boolean rowVisible, boolean rowMissing, String errorMessage,
+                                   long workspaceGeneration) {
+            onCellUpdated(identity, columnName, value, updated, rowVisible, rowMissing, errorMessage);
+        }
     }
 
     private final Workspace workspace;
@@ -97,14 +107,17 @@ public final class EditCoordinator {
                 boolean updated = false;
                 boolean visible = false;
                 boolean rowMissing = false;
+                Object committedValue = typedValue;
+                long editGeneration = -1;
                 try {
                     EditService.UpdateOutcome outcome = workspace.withConnection(connection ->
                             EditService.update(connection, meta, actual, typedValue, identity, filters));
                     updated = outcome.updated();
                     visible = outcome.rowVisibleAfterUpdate();
                     if (updated) {
+                        committedValue = outcome.storedValue();
                         workspace.markDirty();
-                        workspace.bumpGeneration();
+                        editGeneration = workspace.bumpGeneration();
                     } else {
                         rowMissing = true;
                         error = "Row no longer exists; refreshing";
@@ -116,12 +129,14 @@ public final class EditCoordinator {
                 final boolean visibleAfter = visible;
                 final boolean missing = rowMissing;
                 final String failure = error;
+                final Object callbackValue = committedValue;
+                final long callbackGeneration = editGeneration;
                 dispatch(() -> {
                     try {
-                        listener.onUpdateFinished(identity, actual.name(), typedValue, wasUpdated, visibleAfter,
+                        listener.onUpdateFinished(identity, actual.name(), callbackValue, wasUpdated, visibleAfter,
                                 missing, failure);
-                        listener.onCellUpdated(identity, actual.name(), typedValue, wasUpdated, visibleAfter,
-                                missing, failure);
+                        listener.onCellUpdated(identity, actual.name(), callbackValue, wasUpdated, visibleAfter,
+                                missing, failure, callbackGeneration);
                     } finally {
                         endUpdate(key);
                     }
@@ -133,7 +148,7 @@ public final class EditCoordinator {
             String error = "Could not start update: " + messageOf(e);
             dispatch(() -> {
                 listener.onUpdateFinished(identity, column.name(), typedValue, false, false, false, error);
-                listener.onCellUpdated(identity, column.name(), typedValue, false, false, false, error);
+                listener.onCellUpdated(identity, column.name(), typedValue, false, false, false, error, -1);
             });
             return false;
         }

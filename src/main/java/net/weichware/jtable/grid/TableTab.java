@@ -2997,6 +2997,13 @@ public final class TableTab {
         @Override
         public void onCellUpdated(RowIdentity identity, String columnName, Object value, boolean updated,
                                   boolean rowVisible, boolean rowMissing, String errorMessage) {
+            onCellUpdated(identity, columnName, value, updated, rowVisible, rowMissing, errorMessage, -1);
+        }
+
+        @Override
+        public void onCellUpdated(RowIdentity identity, String columnName, Object value, boolean updated,
+                                  boolean rowVisible, boolean rowMissing, String errorMessage,
+                                  long workspaceGeneration) {
             if (disposed || broken) {
                 return;
             }
@@ -3005,9 +3012,10 @@ public final class TableTab {
                 context.dataChanged();
             }
             if (updated && !rowMissing && rowVisible && !editAffectsSortOrder(columnName)) {
-                model.applyCommittedEdit(identity, columnName, value);
-                updateToolbar();
-                return;
+                if (model.applyCommittedEdit(identity, columnName, value, workspaceGeneration)) {
+                    updateToolbar();
+                    return;
+                }
             }
             if (!updated && !rowMissing) {
                 // Failed/rejected edit: pending cleared back to the unchanged cached value.

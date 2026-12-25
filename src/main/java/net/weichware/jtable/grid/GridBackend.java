@@ -22,12 +22,26 @@ public interface GridBackend {
 
     boolean shouldMaterialize(long postFilterCount, FilterSet filters, List<SortKey> sorts);
 
+    /**
+     * Refreshed materialization decision with cooperative cancellation for probes needed to
+     * choose between the dense default-order range path and materialized keys.
+     */
+    default boolean shouldMaterialize(long postFilterCount, FilterSet filters, List<SortKey> sorts,
+                                      QueryCancel cancel) {
+        return shouldMaterialize(postFilterCount, filters, sorts);
+    }
+
     Object[][] fetchDirect(FilterSet filters, List<SortKey> sorts, long offset, int limit,
                            long expectedRowCount, QueryCancel cancel);
 
     Materialization materialize(FilterSet filters, List<SortKey> sorts, QueryCancel cancel);
 
     Object[][] fetchMaterialized(Materialization materialization, long offset, int limit);
+
+    default Object[][] fetchMaterialized(Materialization materialization, long offset, int limit,
+                                         QueryCancel cancel) {
+        return fetchMaterialized(materialization, offset, limit);
+    }
 
     void closeMaterialization(Materialization materialization);
 

@@ -123,8 +123,9 @@ public final class GridDataController implements AutoCloseable {
     }
 
     private boolean isCurrentContentLocked(long expectedToken) {
-        return !closed && expectedToken == token
-                && (backend.ignoresWorkspaceGeneration() || workspace.generation() == workspaceGeneration);
+        // Token is invalidated by refreshes (filters/sorts/row changes); unrelated global
+        // workspace-generation bumps must not abort column-width sampling on this grid.
+        return !closed && expectedToken == token;
     }
 
     /**
@@ -160,6 +161,12 @@ public final class GridDataController implements AutoCloseable {
         List<ColumnWidthOptimizer.RowRange> ranges =
                 ColumnWidthOptimizer.sampleRanges(capturedRowCount, perRange);
         List<Object[]> collected = new ArrayList<>();
+        QueryCancel operationCancel = new QueryCancel();
+        List<Runnable> unregisterCancel = new ArrayList<>();
+        unregisterCancel.add(effectiveCancel.addCancelListener(operationCancel::cancel));
+        if (refreshCancel != null) {
+            unregisterCancel.add(refreshCancel.addCancelListener(operationCancel::cancel));
+        }
         MaterializationState acquired = null;
         try {
             if (useMaterialized) {
@@ -169,22 +176,28 @@ public final class GridDataController implements AutoCloseable {
                 }
             }
             for (ColumnWidthOptimizer.RowRange range : ranges) {
-                if (samplingCancelled(effectiveCancel, refreshCancel, expectedToken)) {
+                if (samplingCancelled(effectiveCancel, refreshCancel, expectedToken)
+                        || operationCancel.isCancelled()) {
                     throw new CancellationException("Column width sampling cancelled");
                 }
                 Object[][] page = useMaterialized
-                        ? backend.fetchMaterialized(acquired.materialization, range.offset(), range.limit())
+                        ? backend.fetchMaterialized(acquired.materialization, range.offset(), range.limit(),
+                                operationCancel)
                         : backend.fetchDirect(capturedFilters, capturedSorts, range.offset(), range.limit(),
-                                capturedRowCount, effectiveCancel);
+                                capturedRowCount, operationCancel);
                 if (page != null) {
                     collected.addAll(List.of(page));
                 }
             }
-            if (samplingCancelled(effectiveCancel, refreshCancel, expectedToken)) {
+            if (samplingCancelled(effectiveCancel, refreshCancel, expectedToken)
+                    || operationCancel.isCancelled()) {
                 throw new CancellationException("Column width sampling cancelled");
             }
             return collected.toArray(new Object[0][]);
         } finally {
+            for (Runnable unregister : unregisterCancel) {
+                unregister.run();
+            }
             releaseMaterialization(acquired);
         }
     }
@@ -264,51 +277,84 @@ public final class GridDataController implements AutoCloseable {
     }
 
     private Void prepare(long token, FilterSet filters, List<SortKey> sorts, QueryCancel cancel) {
-        GridBackend.Materialization newMaterialization = null;
+        GridBackend.Materialization pendingMaterialization = null;
         try {
-            long count = backend.count(filters, cancel);
-            if (cancel.isCancelled() || !isCurrent(token)) {
-                return null;
-            }
-            if (count > Integer.MAX_VALUE) {
-                fail(token, "Row count (" + count + ") exceeds the grid limit (" + Integer.MAX_VALUE
-                        + " rows)");
-                return null;
-            }
-            boolean useMaterialized = count > 0 && backend.shouldMaterialize(count, filters, sorts);
-            if (useMaterialized) {
-                newMaterialization = backend.materialize(filters, sorts, cancel);
-                if (cancel.isCancelled() || !isCurrent(token)) {
+            while (true) {
+                if (cancel.isCancelled() || !isTokenCurrent(token)) {
                     return null;
                 }
-            }
-            synchronized (lock) {
-                if (closed || token != this.token) {
+                long attemptGeneration;
+                synchronized (lock) {
+                    if (closed || token != this.token) {
+                        return null;
+                    }
+                    attemptGeneration = workspace.generation();
+                    workspaceGeneration = attemptGeneration;
+                }
+                long count = backend.count(filters, cancel);
+                if (cancel.isCancelled() || !isTokenCurrent(token)) {
                     return null;
                 }
-                materializationState = newMaterialization == null ? null
-                        : new MaterializationState(newMaterialization);
-                newMaterialization = null; // ownership transferred to the controller
-                materialized = useMaterialized;
-                rowCount = (int) count;
-                loading = false;
-                ready = true;
-                error = null;
-            }
-            dispatch(() -> {
-                if (isCurrent(token)) {
-                    listener.onRefreshComplete();
+                if (count > Integer.MAX_VALUE) {
+                    fail(token, "Row count (" + count + ") exceeds the grid limit (" + Integer.MAX_VALUE
+                            + " rows)");
+                    return null;
                 }
-            });
+                boolean useMaterialized = count > 0
+                        && backend.shouldMaterialize(count, filters, sorts, cancel);
+                if (cancel.isCancelled() || !isTokenCurrent(token)) {
+                    return null;
+                }
+                if (useMaterialized) {
+                    pendingMaterialization = backend.materialize(filters, sorts, cancel);
+                    if (cancel.isCancelled() || !isTokenCurrent(token)) {
+                        return null;
+                    }
+                }
+                boolean retry = false;
+                synchronized (lock) {
+                    if (closed || token != this.token) {
+                        return null;
+                    }
+                    // A data change during count/probe/materialization means the pieces may not
+                    // come from one snapshot; discard and retry under the current token.
+                    if (!backend.ignoresWorkspaceGeneration()
+                            && workspace.generation() != attemptGeneration) {
+                        retry = true;
+                    } else {
+                        materializationState = pendingMaterialization == null ? null
+                                : new MaterializationState(pendingMaterialization);
+                        pendingMaterialization = null; // ownership transferred to the controller
+                        materialized = useMaterialized;
+                        rowCount = (int) count;
+                        loading = false;
+                        ready = true;
+                        error = null;
+                    }
+                }
+                if (retry) {
+                    if (pendingMaterialization != null) {
+                        backend.closeMaterialization(pendingMaterialization);
+                        pendingMaterialization = null;
+                    }
+                    continue;
+                }
+                dispatch(() -> {
+                    if (isTokenCurrent(token)) {
+                        listener.onRefreshComplete();
+                    }
+                });
+                return null;
+            }
         } catch (CancellationException e) {
-            // Superseded refresh; ignored by generation check.
+            // Superseded refresh; ignored by generation/token check.
         } catch (RuntimeException e) {
-            if (isCurrent(token)) {
+            if (!cancel.isCancelled() && isTokenCurrent(token)) {
                 fail(token, "Could not load table data: " + messageOf(e));
             }
         } finally {
-            if (newMaterialization != null) {
-                backend.closeMaterialization(newMaterialization);
+            if (pendingMaterialization != null) {
+                backend.closeMaterialization(pendingMaterialization);
             }
         }
         return null;
@@ -326,16 +372,26 @@ public final class GridDataController implements AutoCloseable {
         }
         dispatch(() -> listener.onError(message));
         dispatch(() -> {
-            if (isCurrent(token)) {
+            if (isTokenCurrent(token)) {
                 listener.onRefreshComplete();
             }
         });
     }
 
-    private boolean isCurrent(long token) {
+    private boolean isTokenCurrent(long token) {
         synchronized (lock) {
-            return !closed && token == this.token
-                    && (backend.ignoresWorkspaceGeneration() || workspace.generation() == workspaceGeneration);
+            return !closed && token == this.token;
+        }
+    }
+
+    private boolean isChunkCurrentLocked(long expectedToken, long expectedGeneration) {
+        return !closed && expectedToken == token
+                && (backend.ignoresWorkspaceGeneration() || expectedGeneration == workspaceGeneration);
+    }
+
+    private boolean isChunkCurrent(long expectedToken, long expectedGeneration) {
+        synchronized (lock) {
+            return isChunkCurrentLocked(expectedToken, expectedGeneration);
         }
     }
 
@@ -405,6 +461,16 @@ public final class GridDataController implements AutoCloseable {
      * -1 when the row is not currently cached.
      */
     public int updateCachedCell(RowIdentity identity, String columnName, Object value) {
+        return updateCachedCell(identity, columnName, value, -1);
+    }
+
+    /**
+     * Applies a committed cell value and advances the controller's acknowledged workspace
+     * generation to the exact generation produced by that edit (when supplied), without
+     * acknowledging unrelated later changes.
+     */
+    public int updateCachedCell(RowIdentity identity, String columnName, Object value,
+                                long editGeneration) {
         if (identity == null || columnName == null) {
             return -1;
         }
@@ -426,6 +492,11 @@ public final class GridDataController implements AutoCloseable {
                     try {
                         if (RowIdentity.fromRow(meta, row).stableKey().equals(key)) {
                             row[columnIndex] = value;
+                            long acknowledged = editGeneration >= 0
+                                    ? editGeneration : workspace.generation();
+                            if (acknowledged > workspaceGeneration) {
+                                workspaceGeneration = acknowledged;
+                            }
                             return chunkIndex * GridTuning.CHUNK_SIZE + i;
                         }
                     } catch (RuntimeException ignored) {
@@ -455,6 +526,7 @@ public final class GridDataController implements AutoCloseable {
             return;
         }
         long capturedToken;
+        long capturedGeneration;
         boolean useMaterialized;
         MaterializationState capturedState;
         FilterSet capturedFilters;
@@ -474,6 +546,7 @@ public final class GridDataController implements AutoCloseable {
             }
             inFlight.put(chunkIndex, token);
             capturedToken = token;
+            capturedGeneration = workspaceGeneration;
             useMaterialized = materialized;
             capturedState = materializationState;
             capturedFilters = filters;
@@ -505,7 +578,8 @@ public final class GridDataController implements AutoCloseable {
                             }
                             return null;
                         }
-                        page = backend.fetchMaterialized(acquired.materialization, offset, limit);
+                        page = backend.fetchMaterialized(acquired.materialization, offset, limit,
+                                capturedCancel);
                     } else {
                         page = backend.fetchDirect(capturedFilters, capturedSorts, offset, limit,
                                 capturedRowCount, capturedCancel);
@@ -518,15 +592,25 @@ public final class GridDataController implements AutoCloseable {
                     releaseMaterialization(acquired);
                 }
                 boolean current;
+                boolean staleGeneration;
                 synchronized (lock) {
                     Long marker = inFlight.get(chunkIndex);
                     if (marker != null && marker == capturedToken) {
                         inFlight.remove(chunkIndex);
                     }
-                    current = !closed && capturedToken == token;
+                    current = isChunkCurrentLocked(capturedToken, capturedGeneration);
+                    staleGeneration = !closed && capturedToken == token
+                            && !backend.ignoresWorkspaceGeneration()
+                            && capturedGeneration != workspaceGeneration;
                     if (current && failure == null && page != null) {
                         chunks.put(chunkIndex, page);
                     }
+                }
+                if (staleGeneration) {
+                    // An in-place edit advanced the generation while this chunk was in flight;
+                    // discard the old result and fetch it again against the current cache state.
+                    dispatch(() -> ensureChunk(chunkIndex));
+                    return null;
                 }
                 if (!current) {
                     return null;
@@ -541,7 +625,7 @@ public final class GridDataController implements AutoCloseable {
                 if (loaded != null && loaded.length > 0) {
                     int lastRow = firstRow + loaded.length - 1;
                     dispatch(() -> {
-                        if (isCurrent(capturedToken)) {
+                        if (isChunkCurrent(capturedToken, capturedGeneration)) {
                             listener.onChunkLoaded(firstRow, lastRow);
                         }
                     });

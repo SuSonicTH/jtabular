@@ -58,6 +58,20 @@ public final class GridDataService {
         });
     }
 
+    /** Direct OFFSET page query without the dense-key probe (used after a negative cache hit). */
+    public static Object[][] fetchDirectOffsetPage(Workspace workspace, TableMeta meta, FilterSet filters,
+                                                   List<SortKey> sorts, long offset, int limit,
+                                                   QueryCancel cancel) {
+        QueryCancel effectiveCancel = cancel == null ? new QueryCancel() : cancel;
+        return workspace.withConnection(connection -> {
+            if (effectiveCancel.isCancelled()) {
+                throw new CancellationException("Grid query cancelled");
+            }
+            QuerySql query = SqlQueryBuilder.selectPageSql(meta, filters, sorts, offset, limit);
+            return fetchPage(connection, meta, query, limit, effectiveCancel);
+        });
+    }
+
     public static Object[][] fetchDirectPage(Workspace workspace, TableMeta meta, FilterSet filters,
                                              List<SortKey> sorts, long offset, int limit) {
         return fetchDirectPage(workspace, meta, filters, sorts, offset, limit, -1, null);
@@ -75,7 +89,7 @@ public final class GridDataService {
             }
             if (defaultOrder && offset >= 0 && limit > 0) {
                 Object[][] fast = tryFetchOrderedRangePage(connection, meta, offset, limit,
-                        expectedRowCount, effectiveCancel);
+                        effectiveCancel);
                 if (fast != null) {
                     return fast;
                 }
@@ -85,21 +99,150 @@ public final class GridDataService {
         });
     }
 
-    private static Object[][] tryFetchOrderedRangePage(Connection connection, TableMeta meta, long offset,
-                                                       int limit, long expectedRowCount, QueryCancel cancel)
-            throws SQLException {
-        String keyColumn;
-        String keyRef;
-        if (meta.usesRowId()) {
-            keyColumn = RowIdentity.ROWID_COLUMN;
-            keyRef = keyColumn;
-        } else if (meta.primaryKeyColumns().size() == 1
-                && meta.primaryKeyColumns().get(0).category() == net.weichware.jtable.model.DataCategory.INTEGER) {
-            keyColumn = meta.primaryKeyColumns().get(0).name();
-            keyRef = SqlIdentifiers.quote(keyColumn);
-        } else {
+    /** Verified dense default-order key snapshot tied to a workspace generation. */
+    public record DenseKeySnapshot(long generation, String keyColumn, long minKey, long maxKey, long count) {
+    }
+
+    /**
+     * Loads and verifies a dense default-order key snapshot once for a workspace generation.
+     * The single aggregate statement runs in auto-commit mode so H2 can use its direct
+     * row-count lookup; callers cache the result and reuse it across chunk fetches.
+     */
+    public static DenseKeySnapshot loadDenseKeySnapshot(Workspace workspace, TableMeta meta,
+                                                        long expectedRowCount, QueryCancel cancel) {
+        String keyColumn = SqlQueryBuilder.orderedRangeKeyColumn(meta);
+        if (keyColumn == null || expectedRowCount <= 0) {
             return null;
         }
+        QueryCancel effectiveCancel = cancel == null ? new QueryCancel() : cancel;
+        String keyRef = orderedKeyRef(keyColumn);
+        String table = SqlIdentifiers.qualified(meta.ref().schema(), meta.ref().name());
+        return workspace.withConnection(connection -> {
+            if (effectiveCancel.isCancelled()) {
+                throw new CancellationException("Grid query cancelled");
+            }
+            long generationBefore = workspace.generation();
+            KeySnapshot snapshot;
+            try (Statement st = connection.createStatement()) {
+                snapshot = queryKeySnapshot(st, table, keyRef, effectiveCancel);
+            }
+            if (generationBefore != workspace.generation()) {
+                return null;
+            }
+            if (snapshot == null || snapshot.count() != expectedRowCount
+                    || !isDenseKeyRange(snapshot.minKey(), snapshot.maxKey(), snapshot.count())) {
+                return null;
+            }
+            return new DenseKeySnapshot(generationBefore, keyColumn,
+                    snapshot.minKey(), snapshot.maxKey(), snapshot.count());
+        });
+    }
+
+    /**
+     * True when the default-order range fast path can fetch pages without OFFSET: the
+     * ordered key must be a supported key column whose values are dense over the row count.
+     */
+    public static boolean isOrderedRangeKeyDense(Workspace workspace, TableMeta meta,
+                                                 long expectedRowCount, QueryCancel cancel) {
+        return loadDenseKeySnapshot(workspace, meta, expectedRowCount, cancel) != null;
+    }
+
+    /**
+     * Fetches a default-order page using a previously verified dense key snapshot. The live
+     * key bounds/count are revalidated before and after the page query (fast auto-commit
+     * lookups) so a commit that has not yet bumped the workspace generation cannot shift
+     * row offsets. Returns {@code null} when validation fails, so the caller can reload or
+     * fall back to a snapshot-consistent range check.
+     */
+    public static Object[][] fetchOrderedRangePage(Workspace workspace, TableMeta meta,
+                                                   DenseKeySnapshot snapshot, long offset, int limit,
+                                                   QueryCancel cancel) {
+        if (snapshot == null || offset < 0 || limit <= 0) {
+            return null;
+        }
+        if (!snapshot.keyColumn().equals(SqlQueryBuilder.orderedRangeKeyColumn(meta))) {
+            return null;
+        }
+        QueryCancel effectiveCancel = cancel == null ? new QueryCancel() : cancel;
+        String keyRef = orderedKeyRef(snapshot.keyColumn());
+        String table = SqlIdentifiers.qualified(meta.ref().schema(), meta.ref().name());
+        return workspace.withConnection(connection -> {
+            if (workspace.generation() != snapshot.generation()) {
+                return null;
+            }
+            if (effectiveCancel.isCancelled()) {
+                throw new CancellationException("Grid query cancelled");
+            }
+            if (!matchesDenseSnapshot(connection, table, keyRef, snapshot, effectiveCancel)) {
+                return null;
+            }
+            Object[][] page;
+            if (offset >= snapshot.count()) {
+                page = new Object[0][];
+            } else {
+                long firstKey = snapshot.minKey() + offset;
+                long lastKey = (snapshot.maxKey() - firstKey) < ((long) limit - 1L)
+                        ? snapshot.maxKey() : firstKey + ((long) limit - 1L);
+                QuerySql query = SqlQueryBuilder.selectOrderedRangePageSql(meta, snapshot.keyColumn(),
+                        firstKey, lastKey, limit);
+                page = fetchPage(connection, meta, query, limit, effectiveCancel);
+            }
+            if (!matchesDenseSnapshot(connection, table, keyRef, snapshot, effectiveCancel)) {
+                return null;
+            }
+            return workspace.generation() == snapshot.generation() ? page : null;
+        });
+    }
+
+    private static boolean matchesDenseSnapshot(Connection connection, String table, String keyRef,
+                                                DenseKeySnapshot snapshot, QueryCancel cancel)
+            throws SQLException {
+        KeySnapshot live;
+        try (Statement st = connection.createStatement()) {
+            live = queryKeySnapshot(st, table, keyRef, cancel);
+        }
+        return live != null && live.count() == snapshot.count()
+                && live.minKey() == snapshot.minKey()
+                && live.maxKey() == snapshot.maxKey();
+    }
+
+    private record KeySnapshot(long minKey, long maxKey, long count) {
+    }
+
+    private static KeySnapshot queryKeySnapshot(Statement statement, String table, String keyRef,
+                                                QueryCancel cancel) throws SQLException {
+        return runQuery(cancel, statement,
+                "SELECT MIN(" + keyRef + "), MAX(" + keyRef + "), COUNT(*) FROM " + table,
+                rs -> {
+                    if (!rs.next()) {
+                        return new KeySnapshot(0, 0, 0);
+                    }
+                    long count = rs.getLong(3);
+                    if (count <= 0) {
+                        return new KeySnapshot(0, 0, 0);
+                    }
+                    return new KeySnapshot(rs.getLong(1), rs.getLong(2), count);
+                });
+    }
+
+    private static boolean isDenseKeyRange(long minKey, long maxKey, long count) {
+        return count > 0 && maxKey >= minKey
+                && java.math.BigInteger.valueOf(maxKey).subtract(java.math.BigInteger.valueOf(minKey))
+                        .compareTo(java.math.BigInteger.valueOf(count - 1)) == 0;
+    }
+
+    private static String orderedKeyRef(String keyColumn) {
+        return RowIdentity.ROWID_COLUMN.equals(keyColumn) ? keyColumn : SqlIdentifiers.quote(keyColumn);
+    }
+
+    private static Object[][] tryFetchOrderedRangePage(Connection connection, TableMeta meta, long offset,
+                                                       int limit, QueryCancel cancel)
+            throws SQLException {
+        String keyColumn = SqlQueryBuilder.orderedRangeKeyColumn(meta);
+        if (keyColumn == null) {
+            return null;
+        }
+        String keyRef = orderedKeyRef(keyColumn);
         boolean originalAutoCommit = connection.getAutoCommit();
         int originalIsolation = connection.getTransactionIsolation();
         boolean transactional = false;
@@ -113,44 +256,20 @@ public final class GridDataService {
                 transactional = true;
             }
             String table = SqlIdentifiers.qualified(meta.ref().schema(), meta.ref().name());
-            long minKey;
-            long maxKey;
+            KeySnapshot snapshot;
             try (Statement st = connection.createStatement()) {
-                Long min = runQuery(cancel, st,
-                        "SELECT " + keyRef + " FROM " + table + " ORDER BY " + keyRef + " ASC LIMIT 1",
-                        rs -> rs.next() ? rs.getLong(1) : null);
-                if (min == null) {
-                    return new Object[0][];
-                }
-                minKey = min;
-                Long max = runQuery(cancel, st,
-                        "SELECT " + keyRef + " FROM " + table + " ORDER BY " + keyRef + " DESC LIMIT 1",
-                        rs -> rs.next() ? rs.getLong(1) : null);
-                if (max == null) {
-                    return new Object[0][];
-                }
-                maxKey = max;
+                snapshot = queryKeySnapshot(st, table, keyRef, cancel);
             }
-            long count;
-            if (expectedRowCount >= 0) {
-                // The grid already counted total rows during refresh; avoid a per-chunk COUNT(*).
-                count = expectedRowCount;
-            } else {
-                try (Statement st = connection.createStatement()) {
-                    Long total = runQuery(cancel, st, "SELECT COUNT(*) FROM " + table, rs -> {
-                        rs.next();
-                        return rs.getLong(1);
-                    });
-                    count = total == null ? 0 : total;
-                }
-            }
-            if (count == 0) {
+            if (snapshot == null || snapshot.count() == 0) {
                 return new Object[0][];
             }
+            long minKey = snapshot.minKey();
+            long maxKey = snapshot.maxKey();
+            long count = snapshot.count();
             // Only use key arithmetic when the ordered keys are dense; otherwise fall back to OFFSET.
-            if (maxKey < minKey
-                    || java.math.BigInteger.valueOf(maxKey).subtract(java.math.BigInteger.valueOf(minKey))
-                            .compareTo(java.math.BigInteger.valueOf(count - 1)) != 0) {
+            // The count must come from the same snapshot as the bounds, not the refresh-time count,
+            // because a concurrent delete can keep the min/max span while shifting row offsets.
+            if (!isDenseKeyRange(minKey, maxKey, count)) {
                 return null;
             }
             if (offset >= count) {
@@ -303,15 +422,36 @@ public final class GridDataService {
 
     public static Object[][] fetchMaterializedPage(Workspace.Session session, TableMeta meta, String tempName,
                                                    long offset, int limit) {
+        return fetchMaterializedPage(session, meta, tempName, offset, limit, null);
+    }
+
+    public static Object[][] fetchMaterializedPage(Workspace.Session session, TableMeta meta, String tempName,
+                                                   long offset, int limit, QueryCancel cancel) {
+        QueryCancel effectiveCancel = cancel == null ? new QueryCancel() : cancel;
         QuerySql query = SqlQueryBuilder.materializedPageSql(meta, tempName, offset, limit);
         int columnCount = meta.columns().size() + (meta.usesRowId() ? 1 : 0);
         return session.execute(connection -> {
+            if (effectiveCancel.isCancelled()) {
+                throw new CancellationException("Materialized page query cancelled");
+            }
             try (PreparedStatement ps = connection.prepareStatement(query.sql())) {
                 bind(ps, query.params());
-                try (ResultSet rs = ps.executeQuery()) {
-                    return readRows(rs, columnCount, limit);
+                try {
+                    return effectiveCancel.run(ps, () -> {
+                        try (ResultSet rs = ps.executeQuery()) {
+                            return readRows(rs, columnCount, limit);
+                        }
+                    });
+                } catch (SQLException e) {
+                    if (effectiveCancel.isCancelled()) {
+                        throw new CancellationException("Materialized page query cancelled");
+                    }
+                    throw new StorageException("Could not load materialized rows: " + e.getMessage(), e);
                 }
             } catch (SQLException e) {
+                if (effectiveCancel.isCancelled()) {
+                    throw new CancellationException("Materialized page query cancelled");
+                }
                 throw new StorageException("Could not load materialized rows: " + e.getMessage(), e);
             }
         });
