@@ -23,25 +23,30 @@ public record ExportRequest(
         boolean formattedValues,
         String xlsxSheetName,
         ColumnDisplayLayout layout,
-        DisplayFormats formats) {
+        DisplayFormats formats,
+        ExportLineEnding lineEnding) {
 
     public ExportRequest {
         format = format == null ? ExportFormat.CSV : format;
         charset = format == ExportFormat.JSON || format == ExportFormat.NDJSON || format == ExportFormat.SQL
                 ? StandardCharsets.UTF_8 : (charset == null ? StandardCharsets.UTF_8 : charset);
-        if (delimiter == 0) {
-            delimiter = format == ExportFormat.TSV ? '\t' : format.defaultDelimiter();
-        }
-        if (quote == 0) {
-            quote = '"';
-        }
         nullRepresentation = nullRepresentation == null ? "" : nullRepresentation;
         xlsxSheetName = xlsxSheetName == null || xlsxSheetName.isBlank() ? "Export" : xlsxSheetName.trim();
+        lineEnding = lineEnding == null ? ExportLineEnding.LF : lineEnding;
+    }
+
+    /** Creates a request using LF record separators. */
+    public ExportRequest(Path file, ExportFormat format, ExportSource source, boolean includeHeader,
+                         Charset charset, char delimiter, char quote, String nullRepresentation,
+                         boolean formattedValues, String xlsxSheetName, ColumnDisplayLayout layout,
+                         DisplayFormats formats) {
+        this(file, format, source, includeHeader, charset, delimiter, quote, nullRepresentation,
+                formattedValues, xlsxSheetName, layout, formats, ExportLineEnding.LF);
     }
 
     public static ExportRequest of(Path file, ExportFormat format, ExportSource source) {
         return new ExportRequest(file, format, source, true, StandardCharsets.UTF_8,
                 format == ExportFormat.TSV ? '\t' : ',', '"', "", false, "Export", null,
-                DisplayFormats.defaults());
+                DisplayFormats.defaults(), ExportLineEnding.LF);
     }
 }

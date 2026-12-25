@@ -6,7 +6,7 @@ in read-only tabs.
 ## Open the console
 
 - Choose **View → SQL Console**, or
-- Press **Ctrl/Cmd+Backquote**.
+- Press **Alt+S**.
 
 The console opens as a dock below the table area. Toggle it again to hide it, or click its
 top-right **×** button to hide it.

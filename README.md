@@ -80,9 +80,9 @@ and atomic-save lifecycle.
 | Open | Ctrl/Cmd+O |
 | Save / Save As | Ctrl/Cmd+S / Ctrl/Cmd+Shift+S |
 | Exit | Ctrl/Cmd+Q |
-| New Table / Import CSV | Table → New Table… / File → Import CSV/TSV… |
+| New Table / Import CSV | Table → New Table… / File → Import → CSV/TSV… |
 | Settings… | Ctrl/Cmd+, |
-| Toggle SQL console dock | Ctrl/Cmd+Backquote |
+| Toggle Explorer / SQL console dock | Alt+E / Alt+S |
 | Zoom UI in / out | Ctrl+mouse wheel up/down, Ctrl+numpad +/−, or View → Zoom |
 | Select an exact zoom level (50%–200%) | View → Zoom |
 | Run SQL (all statements) | Ctrl/Cmd+Enter in the SQL editor |

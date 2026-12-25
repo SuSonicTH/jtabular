@@ -32,7 +32,7 @@ master password, or delete all remembered passwords.
 
 ## Import tables
 
-1. Choose **File → Import from Database…**.
+1. Choose **File → Import → From Database…**.
 2. Select a saved connection profile (and unlock credentials if prompted).
 3. Browse non-system schemas and select one or more tables.
 4. Review target names and H2 type mappings; fix any loss warnings.

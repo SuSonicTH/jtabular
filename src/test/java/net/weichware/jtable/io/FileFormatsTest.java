@@ -889,6 +889,87 @@ class FileFormatsTest {
         }
     }
 
+    @Test
+    void selectedRowsApplyToRawAndCurrentSourcesIndependently(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        try (SettingsStore store = new SettingsStore(locator); Workspace ws = workspaceWithData(locator, store)) {
+            FilterSet filters = FilterSet.empty().with("ID", ColumnFilter.active(
+                    Map.of(ColumnFilter.keyOf(1), 1, ColumnFilter.keyOf(3), 3), false));
+            ExportSource current = ExportSource.baseTable(ws, meta(ws), filters,
+                    List.of(new SortKey("ID", SortDirection.DESC)));
+            ExportSource raw = base(ws);
+
+            // Display order is 3, 1. Selecting display row 1 identifies record 1, and the raw
+            // target emits it in raw order rather than using the display ordinal.
+            ExportSource selectedRaw = ExportSource.selected(current, raw, new int[]{1});
+            ExportService.TextExportResult result = ExportService.exportText(ws,
+                    new ExportRequest(null, ExportFormat.CSV, selectedRaw, false, StandardCharsets.UTF_8,
+                            ',', '"', "", false, "Export", null, null), null, () -> false);
+            assertThat(result.rowCount()).isEqualTo(1);
+            assertThat(result.text()).startsWith("1,Alice,").doesNotContain("Céline").doesNotContain("Bob");
+
+            // Both selected records follow the target's raw order (1 before 3), regardless of
+            // their reverse order in the filtered/sorted display source.
+            ExportSource both = ExportSource.selected(current, raw, new int[]{0, 1});
+            ExportService.TextExportResult rawOrder = ExportService.exportText(ws,
+                    new ExportRequest(null, ExportFormat.CSV, both, false, StandardCharsets.UTF_8,
+                            ',', '"', "", false, "Export", null, null), null, () -> false);
+            assertThat(rawOrder.rowCount()).isEqualTo(2);
+            assertThat(rawOrder.text().indexOf("1,Alice")).isLessThan(rawOrder.text().indexOf("3,Céline"));
+
+            // Duplicate rows are matched by value with occurrence counts, not by a set of values.
+            ws.withConnection(c -> {
+                try (Statement st = c.createStatement()) {
+                    st.execute("CREATE TABLE dups(v INT)");
+                    st.execute("INSERT INTO dups VALUES (7), (7), (9)");
+                    return null;
+                }
+            });
+            ExportSource dupCurrent = ExportSource.baseTable(ws, ws.loadTable(new TableRef("PUBLIC", "DUPS")),
+                    FilterSet.empty(), List.of(new SortKey("V", SortDirection.ASC)));
+            ExportSource dupRaw = ExportSource.baseTable(ws, ws.loadTable(new TableRef("PUBLIC", "DUPS")),
+                    FilterSet.empty(), List.of());
+            ExportService.TextExportResult oneDuplicate = ExportService.exportText(ws,
+                    new ExportRequest(null, ExportFormat.CSV,
+                            ExportSource.selected(dupCurrent, dupRaw, new int[]{0}), false,
+                            StandardCharsets.UTF_8, ',', '"', "", false, "Export", null, null),
+                    null, () -> false);
+            assertThat(oneDuplicate.rowCount()).isEqualTo(1);
+            assertThat(oneDuplicate.text()).isEqualTo("7\n");
+        }
+    }
+
+    @Test
+    void delimitedExportsSupportNulDelimiterAndSelectableLineEndings(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        try (SettingsStore store = new SettingsStore(locator); Workspace ws = workspaceWithData(locator, store)) {
+            ExportRequest nulRequest = new ExportRequest(null, ExportFormat.CSV, base(ws), true,
+                    StandardCharsets.UTF_8, '\0', '"', "NULL", false, "Export", null, null,
+                    ExportLineEnding.LF);
+            ExportService.TextExportResult nulText = ExportService.exportText(ws, nulRequest, null, () -> false);
+            assertThat(nulText.rowCount()).isEqualTo(3);
+            assertThat(nulText.text()).startsWith("ID\u0000NAME\u0000AMOUNT\u0000ACTIVE\u0000D_DAY\u0000NOTE\n");
+            assertThat(nulText.text()).contains("1\u0000Alice\u00001234.50\u0000true\u00002024-01-02\u0000NULL\n");
+
+            ExportRequest crlfRequest = new ExportRequest(null, ExportFormat.CSV, base(ws), true,
+                    StandardCharsets.UTF_8, ',', '"', "NULL", false, "Export", null, null,
+                    ExportLineEnding.CRLF);
+            ExportService.TextExportResult crlfText = ExportService.exportText(ws, crlfRequest, null, () -> false);
+            assertThat(crlfText.text()).contains("ID,NAME,AMOUNT,ACTIVE,D_DAY,NOTE\r\n");
+            assertThat(crlfText.text()).contains("1,Alice,1234.50,true,2024-01-02,NULL\r\n");
+            // Embedded field newlines keep their original form; only record terminators change.
+            assertThat(crlfText.text()).contains("\"Bob, \"\"B\"\"\nX\",-3.25,false,2024-02-03,ok\r\n");
+            assertThat(crlfText.text()).endsWith("3,Céline,0.00,true,2024-03-04,\"\"\r\n");
+
+            Path file = root.resolve("windows.csv");
+            ExportService.export(ws, new ExportRequest(file, ExportFormat.CSV, base(ws), true,
+                    StandardCharsets.UTF_8, ';', '"', "", false, "Export", null, null,
+                    ExportLineEnding.CRLF), null, () -> false);
+            assertThat(Files.readString(file)).startsWith("ID;NAME;AMOUNT;ACTIVE;D_DAY;NOTE\r\n")
+                    .doesNotContain("NOTE\n");
+        }
+    }
+
     private static long rowCount(Workspace ws, String table) {
         return ws.withConnection(c -> {
             try (Statement st = c.createStatement();
