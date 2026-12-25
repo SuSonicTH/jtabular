@@ -803,9 +803,9 @@ class GridSqlTest {
             assertThat(coordinator.submitUpdate(identity, meta.column("D"), new BigDecimal("1.239"))).isTrue();
             assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(updateError.get()).isNull();
+            assertThat(coordinator.awaitIdle(5000)).isTrue();
             assertThat((BigDecimal) updatedValue.get()).isEqualByComparingTo("1.24");
             assertThat(updatedGeneration.get()).isEqualTo(ws.generation()).isGreaterThan(generationBefore);
-            assertThat(coordinator.awaitIdle(5000)).isTrue();
             Object stored = ws.withConnection(c -> EditService.fetchCell(c, meta, "D", identity));
             assertThat((BigDecimal) stored).isEqualByComparingTo("1.24");
         }

@@ -231,6 +231,8 @@
         <configuration>
           <argLine>-Djava.awt.headless=true</argLine>
           <trimStackTrace>false</trimStackTrace>
+          <forkCount>4</forkCount>
+          <reuseForks>true</reuseForks>
         </configuration>
       </plugin>
       <plugin>
