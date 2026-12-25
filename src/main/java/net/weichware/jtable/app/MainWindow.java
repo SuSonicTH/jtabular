@@ -20,6 +20,7 @@ import net.weichware.jtable.query.SqlExecutionService;
 import net.weichware.jtable.storage.ProjectFiles;
 import net.weichware.jtable.ui.ColumnDisplaySettingsDialog;
 import net.weichware.jtable.ui.CsvWizardDialog;
+import net.weichware.jtable.ui.DocumentationWindow;
 import net.weichware.jtable.ui.ExportDialog;
 import net.weichware.jtable.ui.ForeignImportWizardDialog;
 import net.weichware.jtable.ui.IndexManagerDialog;
@@ -73,6 +74,7 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.Frame;
 import java.awt.GraphicsEnvironment;
 import java.awt.GridLayout;
 import java.awt.Rectangle;
@@ -162,6 +164,7 @@ public final class MainWindow extends JFrame {
     private JMenu recentMenu;
     private JSplitPane verticalSplit;
     private SqlConsolePanel sqlConsolePanel;
+    private DocumentationWindow documentationWindow;
 
     private boolean darkTheme;
     private boolean updatingUi;
@@ -405,6 +408,12 @@ public final class MainWindow extends JFrame {
         menuBar.add(viewMenu);
 
         JMenu helpMenu = new JMenu("Help");
+        helpMenu.setMnemonic(KeyEvent.VK_H);
+        JMenuItem documentationItem = new JMenuItem("Documentation");
+        documentationItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F1, 0));
+        documentationItem.addActionListener(e -> openDocumentation());
+        helpMenu.add(documentationItem);
+        helpMenu.addSeparator();
         JMenuItem aboutItem = new JMenuItem("About jtabular");
         aboutItem.addActionListener(e -> JOptionPane.showMessageDialog(this,
                 "jtabular " + versionString() + "\nNative tabular data tool (M6)",
@@ -412,6 +421,30 @@ public final class MainWindow extends JFrame {
         helpMenu.add(aboutItem);
         menuBar.add(helpMenu);
         return menuBar;
+    }
+
+    /** Opens the documentation browser, or raises the existing documentation window. */
+    public void openDocumentation() {
+        if (documentationWindow != null && documentationWindow.isDisplayable()) {
+            int state = documentationWindow.getExtendedState();
+            if ((state & Frame.ICONIFIED) != 0) {
+                documentationWindow.setExtendedState(DocumentationWindow.stateAfterRaise(state));
+            }
+            documentationWindow.toFront();
+            documentationWindow.requestFocus();
+            return;
+        }
+        DocumentationWindow window = new DocumentationWindow(context, this);
+        window.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent e) {
+                if (documentationWindow == window) {
+                    documentationWindow = null;
+                }
+            }
+        });
+        documentationWindow = window;
+        window.setVisible(true);
     }
 
     private static int menuShortcutMask() {
@@ -730,6 +763,9 @@ public final class MainWindow extends JFrame {
         context.saveUiState(UI_THEME, darkTheme ? "dark" : "light");
         context.saveUiState(UI_SQL_DOCK, Boolean.toString(sqlConsolePanel != null
                 && sqlConsolePanel.isVisible()));
+        if (documentationWindow != null) {
+            documentationWindow.saveState();
+        }
     }
 
     // ---- workspace/tabs/explorer ----

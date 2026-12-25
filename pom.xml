@@ -38,6 +38,7 @@
     <commons-codec.version>1.23.0</commons-codec.version>
     <commons-io.version>2.22.0</commons-io.version>
     <commons-lang3.version>3.22.0</commons-lang3.version>
+    <commonmark.version>0.24.0</commonmark.version>
     <jackson.version>2.23.1</jackson.version>
     <poi.version>6.0.1</poi.version>
     <postgresql.version>42.7.15</postgresql.version>
@@ -120,6 +121,21 @@
       <version>${sqlite.version}</version>
     </dependency>
     <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark</artifactId>
+      <version>${commonmark.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark-ext-gfm-tables</artifactId>
+      <version>${commonmark.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark-ext-autolink</artifactId>
+      <version>${commonmark.version}</version>
+    </dependency>
+    <dependency>
       <groupId>org.projectlombok</groupId>
       <artifactId>lombok</artifactId>
       <version>${lombok.version}</version>
@@ -167,6 +183,24 @@
                   <includes>
                     <include>LICENSE</include>
                     <include>NOTICE</include>
+                  </includes>
+                </resource>
+              </resources>
+            </configuration>
+          </execution>
+          <execution>
+            <id>copy-docs</id>
+            <phase>process-resources</phase>
+            <goals>
+              <goal>copy-resources</goal>
+            </goals>
+            <configuration>
+              <outputDirectory>${project.build.outputDirectory}/net/weichware/jtable/docs</outputDirectory>
+              <resources>
+                <resource>
+                  <directory>${project.basedir}/docs</directory>
+                  <includes>
+                    <include>*.md</include>
                   </includes>
                 </resource>
               </resources>
