@@ -16,6 +16,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * Project-scoped settings stored as a single versioned JSON document inside
@@ -265,6 +266,45 @@ public final class ProjectSettings {
         synchronized (WRITE_LOCK) {
             ObjectNode root = read(connection);
             root.set("styleRules", StyleRulesJson.write(rules));
+            write(connection, root);
+        }
+    }
+
+    /** Reads a top-level JSON section whose entries are name-to-JSON-text values. */
+    public static Map<String, String> readJsonSection(Connection connection, String section)
+            throws SQLException {
+        Map<String, String> result = new LinkedHashMap<>();
+        JsonNode node = read(connection).path(section);
+        if (node.isObject()) {
+            node.fields().forEachRemaining(entry -> {
+                if (entry.getValue().isTextual()) {
+                    result.put(entry.getKey(), entry.getValue().asText());
+                }
+            });
+        }
+        return result;
+    }
+
+    /** Atomically reads, updates and writes a named JSON-text section in the project settings document. */
+    public static void updateJsonSection(Connection connection, String section,
+                                         Function<Map<String, String>, Map<String, String>> update)
+            throws SQLException {
+        synchronized (WRITE_LOCK) {
+            ObjectNode root = read(connection);
+            Map<String, String> current = new LinkedHashMap<>();
+            JsonNode node = root.path(section);
+            if (node.isObject()) {
+                node.fields().forEachRemaining(entry -> {
+                    if (entry.getValue().isTextual()) {
+                        current.put(entry.getKey(), entry.getValue().asText());
+                    }
+                });
+            }
+            Map<String, String> updated = update.apply(current);
+            ObjectNode sectionNode = root.putObject(section);
+            if (updated != null) {
+                updated.forEach(sectionNode::put);
+            }
             write(connection, root);
         }
     }

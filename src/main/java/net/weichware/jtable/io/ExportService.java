@@ -19,6 +19,7 @@ import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 
+import java.io.BufferedOutputStream;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -64,7 +65,23 @@ public final class ExportService {
                         long totalRows);
     }
 
-    public record ExportResult(Path file, long rowCount, long elapsedMillis) {
+    public record ExportResult(Path file, long rowCount, long elapsedMillis,
+                               List<FixedWidthTruncation> truncations) {
+        public ExportResult {
+            truncations = truncations == null ? List.of() : List.copyOf(truncations);
+        }
+
+        public ExportResult(Path file, long rowCount, long elapsedMillis) {
+            this(file, rowCount, elapsedMillis, List.of());
+        }
+
+        public boolean hasWarnings() {
+            return !truncations.isEmpty();
+        }
+
+        public String warningSummary() {
+            return FixedWidthTruncation.summarize(truncations);
+        }
     }
 
     public record TextExportResult(String text, long rowCount, long elapsedMillis) {
@@ -113,14 +130,24 @@ public final class ExportService {
         if (request.format() == ExportFormat.SQL && request.formattedValues()) {
             throw new ExportException("Formatted values are not supported for SQL export; use raw values");
         }
+        if (request.format() == ExportFormat.FIXED_WIDTH) {
+            if (request.fixedWidthSpec() == null) {
+                throw new ExportException("Fixed-width export requires an explicit specification");
+            }
+            try {
+                FixedWidthExportBinding.bind(request.fixedWidthSpec(), request.source().columns());
+            } catch (IllegalArgumentException e) {
+                throw new ExportException(e.getMessage());
+            }
+        }
     }
 
     /** Renders a text-based export (CSV/TSV/JSON/NDJSON/SQL) into memory for clipboard use. */
     public static TextExportResult exportText(Workspace workspace, ExportRequest request,
                                               ProgressListener progress, BooleanSupplier cancelled) {
         validateRequest(request);
-        if (request.format() == ExportFormat.XLSX) {
-            throw new ExportException("Clipboard export is not supported for XLSX");
+        if (request.format() == ExportFormat.XLSX || request.format() == ExportFormat.FIXED_WIDTH) {
+            throw new ExportException("Clipboard export is not supported for " + request.format().displayName());
         }
         long started = System.nanoTime();
         java.io.StringWriter writer = new java.io.StringWriter();
@@ -170,6 +197,7 @@ public final class ExportService {
         long started = System.nanoTime();
         long[] rows = {0};
         Counter counter = new Counter(progress);
+        List<FixedWidthTruncation> truncations = new ArrayList<>();
         boolean installed = false;
         try {
             switch (request.format()) {
@@ -178,6 +206,7 @@ public final class ExportService {
                 case NDJSON -> writeJson(workspace, request, temp, counter, cancelled, true);
                 case XLSX -> writeXlsx(workspace, request, temp, counter, cancelled);
                 case SQL -> writeSql(workspace, request, temp, counter, cancelled);
+                case FIXED_WIDTH -> writeFixedWidth(workspace, request, temp, counter, cancelled, truncations);
                 default -> throw new ExportException("Unsupported export format: " + request.format());
             }
             StorageFiles.replaceWithUniqueBackup(StorageOperations.defaults(), temp, file);
@@ -196,7 +225,7 @@ public final class ExportService {
         }
         rows[0] = counter.rows;
         long elapsed = Math.max(0, (System.nanoTime() - started) / 1_000_000L);
-        return new ExportResult(file, rows[0], elapsed);
+        return new ExportResult(file, rows[0], elapsed, truncations);
     }
 
     /**
@@ -560,6 +589,34 @@ public final class ExportService {
         }
         sb.append(lineEnding.sequence());
         return sb.toString();
+    }
+
+    // ---- fixed width ----
+
+    private static void writeFixedWidth(Workspace workspace, ExportRequest request, Path file,
+                                        Counter counter, BooleanSupplier cancelled,
+                                        List<FixedWidthTruncation> truncations) throws Exception {
+        FixedWidthSpec spec = request.fixedWidthSpec();
+        FixedWidthExportBinding binding = FixedWidthExportBinding.bind(spec, request.source().columns());
+        try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(file))) {
+            FixedWidthRecordWriter writer = new FixedWidthRecordWriter(out, spec, binding.layout(), truncation -> {
+                if (spec.overlongPolicy() == FixedWidthOverlongPolicy.TRUNCATE_WARN) {
+                    truncations.add(truncation);
+                }
+            });
+            request.source().stream(workspace, cancelled, values -> {
+                checkCancelled(cancelled);
+                List<FixedWidthValue> row = new ArrayList<>(spec.columns().size());
+                for (int i = 0; i < spec.columns().size(); i++) {
+                    int sourceIndex = binding.sourceIndexes().get(i);
+                    row.add(FixedWidthExportValues.forColumn(values[sourceIndex], spec.columns().get(i),
+                            request.formattedValues()));
+                }
+                writer.writeRecord(row);
+                counter.increment();
+            });
+            writer.flush();
+        }
     }
 
     // ---- JSON / NDJSON ----

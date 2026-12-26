@@ -65,7 +65,7 @@ public final class ExportDialog {
         filePanel.add(fileField, BorderLayout.CENTER);
         filePanel.add(browseButton, BorderLayout.EAST);
 
-        ExportOptionsTabs formatTabs = new ExportOptionsTabs("Include header row", false, "Export");
+        ExportOptionsTabs formatTabs = new ExportOptionsTabs("Include header row", false, "Export", context);
 
         JPanel commonPanel = new JPanel(new GridBagLayout());
         GridBagConstraints gc = new GridBagConstraints();
@@ -242,9 +242,13 @@ public final class ExportDialog {
                 progressBar.setIndeterminate(false);
                 progressBar.setMaximum(1000);
                 progressBar.setString(rows + " row(s) exported");
-            }, () -> {
+            }, result -> {
                 finished[0] = true;
                 progressDialog.dispose();
+                if (result.hasWarnings()) {
+                    JOptionPane.showMessageDialog(dialog, result.warningSummary(),
+                            "Export completed with truncation warnings", JOptionPane.WARNING_MESSAGE);
+                }
                 dialog.dispose();
             }, error -> {
                 finished[0] = true;
@@ -264,7 +268,7 @@ public final class ExportDialog {
     }
 
     static boolean clipboardAvailable(ExportFormat format) {
-        return format != ExportFormat.XLSX;
+        return format != ExportFormat.XLSX && format != ExportFormat.FIXED_WIDTH;
     }
 
     private static void addRow(JPanel panel, GridBagConstraints gc, int row, String label,
@@ -318,7 +322,13 @@ public final class ExportDialog {
                         JOptionPane.WARNING_MESSAGE);
                 return null;
             }
-            return formatTabs.buildRequest(file, source, tab.displayLayout(), tab.formats());
+            try {
+                return formatTabs.buildRequest(file, source, tab.displayLayout(), tab.formats());
+            } catch (IllegalArgumentException ex) {
+                JOptionPane.showMessageDialog(parent, ex.getMessage(), "Cannot export",
+                        JOptionPane.WARNING_MESSAGE);
+                return null;
+            }
         }
     }
 }

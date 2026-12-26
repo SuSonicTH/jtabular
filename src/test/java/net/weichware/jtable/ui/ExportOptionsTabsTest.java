@@ -115,6 +115,7 @@ class ExportOptionsTabsTest {
         assertThat(ExportDialog.clipboardAvailable(ExportFormat.NDJSON)).isTrue();
         assertThat(ExportDialog.clipboardAvailable(ExportFormat.SQL)).isTrue();
         assertThat(ExportDialog.clipboardAvailable(ExportFormat.XLSX)).isFalse();
+        assertThat(ExportDialog.clipboardAvailable(ExportFormat.FIXED_WIDTH)).isFalse();
     }
 
     @SuppressWarnings("unchecked")

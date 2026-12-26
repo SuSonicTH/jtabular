@@ -7,7 +7,8 @@ public enum ExportFormat {
     JSON("JSON array", ".json", ',', false),
     NDJSON("NDJSON", ".ndjson", ',', false),
     XLSX("Excel workbook (XLSX)", ".xlsx", ',', false),
-    SQL("SQL script", ".sql", ',', false);
+    SQL("SQL script", ".sql", ',', false),
+    FIXED_WIDTH("Fixed width", ".dat", ',', true);
 
     private final String displayName;
     private final String extension;
@@ -34,7 +35,7 @@ public enum ExportFormat {
     }
 
     public boolean binary() {
-        return this == XLSX;
+        return binary;
     }
 
     public static ExportFormat fromFileName(String fileName) {
@@ -53,6 +54,9 @@ public enum ExportFormat {
         }
         if (lower.endsWith(".sql")) {
             return SQL;
+        }
+        if (lower.endsWith(".dat")) {
+            return FIXED_WIDTH;
         }
         return CSV;
     }

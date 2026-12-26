@@ -14,19 +14,23 @@ class ImportMenuTest {
     @Test
     void groupsAllImportActionsUnderImportSubmenu() {
         List<String> invoked = new ArrayList<>();
-        ImportMenu menu = new ImportMenu(() -> invoked.add("csv"), () -> invoked.add("json"),
-                () -> invoked.add("xlsx"), () -> invoked.add("sql"), () -> invoked.add("foreign"));
+        ImportMenu menu = new ImportMenu(() -> invoked.add("csv"), () -> invoked.add("fixed"),
+                () -> invoked.add("auto"), () -> invoked.add("json"), () -> invoked.add("xlsx"),
+                () -> invoked.add("sql"), () -> invoked.add("foreign"));
 
         assertThat(menu.menu.getText()).isEqualTo("Import");
-        assertThat(menu.menu.getItemCount()).isEqualTo(5);
+        assertThat(menu.menu.getItemCount()).isEqualTo(7);
         assertThat(menu.menu.getMenuComponents()).extracting(c -> ((javax.swing.JMenuItem) c).getText())
-                .containsExactly("CSV/TSV…", "JSON/NDJSON…", "XLSX…", "SQL Script…", "From Database…");
+                .containsExactly("CSV/TSV…", "Fixed width…", "Auto-detect…", "JSON/NDJSON…", "XLSX…",
+                        "SQL Script…", "From Database…");
         menu.csvItem.doClick();
+        menu.fixedWidthItem.doClick();
+        menu.autoItem.doClick();
         menu.jsonItem.doClick();
         menu.xlsxItem.doClick();
         menu.sqlItem.doClick();
         menu.foreignItem.doClick();
-        assertThat(invoked).containsExactly("csv", "json", "xlsx", "sql", "foreign");
+        assertThat(invoked).containsExactly("csv", "fixed", "auto", "json", "xlsx", "sql", "foreign");
     }
 
     @Test
