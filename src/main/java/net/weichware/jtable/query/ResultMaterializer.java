@@ -38,11 +38,9 @@ public final class ResultMaterializer {
     private static final AtomicLong TEMP_SEQ = new AtomicLong();
     private static final int INSERT_BATCH = 1_000;
 
-    private enum ValueKind {
-        OBJECT, TEXT, BYTES
-    }
-
-    private record StorageColumn(String h2Type, ValueKind valueKind) {
+    private static net.weichware.jtable.query.ResultStorage.StorageColumn storageColumn(
+            int jdbcType, String typeName, int precision, int scale, DataCategory category) {
+        return ResultStorage.storageColumn(jdbcType, typeName, precision, scale, category);
     }
 
     public static final class CancelledException extends RuntimeException {
@@ -73,7 +71,7 @@ public final class ResultMaterializer {
         ResultSetMetaData metaData = resultSet.getMetaData();
         int columnCount = metaData.getColumnCount();
         List<ColumnMeta> columns = new ArrayList<>(columnCount);
-        List<StorageColumn> storageColumns = new ArrayList<>(columnCount);
+        List<ResultStorage.StorageColumn> storageColumns = new ArrayList<>(columnCount);
         List<String> originalLabels = new ArrayList<>(columnCount);
         Set<String> usedLabels = new HashSet<>();
 
@@ -133,7 +131,8 @@ public final class ResultMaterializer {
     }
 
     private static long fillTemporaryTable(Connection connection, String tempName, ResultSet resultSet,
-                                           List<StorageColumn> storageColumns, BooleanSupplier cancelled,
+                                           List<ResultStorage.StorageColumn> storageColumns,
+                                           BooleanSupplier cancelled,
                                            LongConsumer rowsProgress) throws SQLException {
         String quotedTemp = SqlIdentifiers.quote(tempName);
         StringBuilder ddl = new StringBuilder("CREATE LOCAL TEMPORARY TABLE ").append(quotedTemp)
@@ -158,8 +157,8 @@ public final class ResultMaterializer {
                 checkCancelled(cancelled);
                 Object[] values = new Object[storageColumns.size()];
                 for (int i = 0; i < storageColumns.size(); i++) {
-                    StorageColumn storage = storageColumns.get(i);
-                    values[i] = readValue(resultSet, i + 1, storage);
+                    ResultStorage.StorageColumn storage = storageColumns.get(i);
+                    values[i] = ResultStorage.readValue(resultSet, i + 1, storage);
                 }
                 rowCount++;
                 ps.setLong(1, rowCount);
@@ -203,59 +202,4 @@ public final class ResultMaterializer {
         }
     }
 
-    private static Object readValue(ResultSet resultSet, int index, StorageColumn storage) throws SQLException {
-        return switch (storage.valueKind()) {
-            case TEXT -> resultSet.getString(index);
-            case BYTES -> resultSet.getBytes(index);
-            case OBJECT -> TypeConverter.normalize(resultSet.getObject(index));
-        };
-    }
-
-    private static StorageColumn storageColumn(int jdbcType, String typeName, int precision, int scale,
-                                               DataCategory category) {
-        String upper = typeName.toUpperCase(Locale.ROOT);
-        if (upper.contains("TIMESTAMP WITH TIME ZONE") || jdbcType == Types.TIMESTAMP_WITH_TIMEZONE) {
-            return new StorageColumn("TIMESTAMP WITH TIME ZONE", ValueKind.OBJECT);
-        }
-        if (upper.contains("TIME WITH TIME ZONE") || jdbcType == 2013) {
-            return new StorageColumn("TIME WITH TIME ZONE", ValueKind.OBJECT);
-        }
-        if (upper.contains("TIMESTAMP")) {
-            return new StorageColumn("TIMESTAMP", ValueKind.OBJECT);
-        }
-        if (upper.equals("DATE") || jdbcType == Types.DATE) {
-            return new StorageColumn("DATE", ValueKind.OBJECT);
-        }
-        if (upper.equals("TIME") || jdbcType == Types.TIME) {
-            return new StorageColumn("TIME", ValueKind.OBJECT);
-        }
-        return switch (category) {
-            case BOOLEAN -> new StorageColumn("BOOLEAN", ValueKind.OBJECT);
-            case INTEGER -> new StorageColumn(switch (jdbcType) {
-                case Types.TINYINT -> "TINYINT";
-                case Types.SMALLINT -> "SMALLINT";
-                case Types.INTEGER -> "INTEGER";
-                default -> "BIGINT";
-            }, ValueKind.OBJECT);
-            case DECIMAL -> new StorageColumn(decimalType(precision, scale), ValueKind.OBJECT);
-            case FLOAT -> new StorageColumn("DOUBLE PRECISION", ValueKind.OBJECT);
-            case TEXT -> new StorageColumn("VARCHAR", ValueKind.OBJECT);
-            case LOB -> {
-                if (upper.contains("BINARY") || jdbcType == Types.BLOB || jdbcType == Types.LONGVARBINARY) {
-                    yield new StorageColumn("BLOB", ValueKind.BYTES);
-                }
-                yield new StorageColumn("CLOB", ValueKind.TEXT);
-            }
-            case BINARY -> new StorageColumn("VARBINARY", ValueKind.BYTES);
-            case JSON, OTHER -> new StorageColumn("VARCHAR", ValueKind.TEXT);
-            default -> new StorageColumn("VARCHAR", ValueKind.TEXT);
-        };
-    }
-
-    private static String decimalType(int precision, int scale) {
-        if (precision > 0 && precision <= 100_000 && scale >= 0 && scale <= precision) {
-            return "DECIMAL(" + precision + "," + scale + ")";
-        }
-        return "DECIMAL";
-    }
 }

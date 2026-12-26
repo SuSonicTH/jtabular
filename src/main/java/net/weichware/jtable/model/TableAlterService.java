@@ -1285,6 +1285,8 @@ public final class TableAlterService {
                 } catch (SQLException ignored) {
                     // Older workspaces may not have the pivot table yet.
                 }
+                net.weichware.jtable.diff.DiffDefinitionRepository.renameTableReferences(
+                        connection, plan.oldRef(), plan.newRef());
             }
             List<ProjectSettings.SettingEntry> settings = ProjectSettings.readAllSettings(connection);
             List<ProjectSettings.SettingEntry> newSettings = new ArrayList<>();

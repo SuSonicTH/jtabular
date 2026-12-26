@@ -15,6 +15,15 @@ import net.weichware.jtable.pivot.PivotManagerDialog;
 import net.weichware.jtable.pivot.PivotService;
 import net.weichware.jtable.pivot.PivotTab;
 import net.weichware.jtable.pivot.ResolvedSource;
+import net.weichware.jtable.diff.DiffDefinition;
+import net.weichware.jtable.diff.DiffDefinitionRepository;
+import net.weichware.jtable.diff.DiffResultSession;
+import net.weichware.jtable.diff.DiffSetupController;
+import net.weichware.jtable.diff.DiffSetupDialog;
+import net.weichware.jtable.diff.DiffSource;
+import net.weichware.jtable.diff.DiffTab;
+import net.weichware.jtable.diff.DiffKeyProblem;
+import net.weichware.jtable.diff.KeyFallbackDialog;
 import net.weichware.jtable.query.SqlConsolePanel;
 import net.weichware.jtable.query.SqlExecutionService;
 import net.weichware.jtable.storage.ProjectFiles;
@@ -114,6 +123,9 @@ public final class MainWindow extends JFrame {
     private final List<TableTab> resultTabs = new ArrayList<>();
     private final List<PivotTab> pivotTabs = new ArrayList<>();
     private final Map<PivotTab, JLabel> pivotTitleLabels = new LinkedHashMap<>();
+    private final List<DiffTab> diffTabs = new ArrayList<>();
+    private final Map<DiffTab, JLabel> diffTitleLabels = new LinkedHashMap<>();
+    private final java.util.Set<DiffSetupController> activeDiffControllers = new java.util.LinkedHashSet<>();
     private final Map<TableRef, TableTab> tabsByRef = new LinkedHashMap<>();
     private int resultTabCounter;
 
@@ -124,6 +136,9 @@ public final class MainWindow extends JFrame {
     private final JLabel configLabel = new JLabel();
 
     private record ExplorerView(TableRef table, String viewName) {
+    }
+
+    private record ExplorerDiff(TableRef tableA, String diffName) {
     }
 
     private final DefaultMutableTreeNode rootNode = new DefaultMutableTreeNode("Project");
@@ -358,6 +373,17 @@ public final class MainWindow extends JFrame {
             }
         }));
         tableMenu.add(manageViewsItem);
+        JMenuItem compareTablesItem = new JMenuItem("Compare Tables…");
+        compareTablesItem.addActionListener(e -> {
+            if (!context.isLifecycleBusy() && !pendingWaiterActive) {
+                runAfterPendingEdits(() -> {
+                    if (!context.isLifecycleBusy()) {
+                        DiffSetupDialog.show(this, context, null, null, null);
+                    }
+                });
+            }
+        });
+        tableMenu.add(compareTablesItem);
         menuBar.add(tableMenu);
 
         JMenu pivotMenu = new JMenu("Pivot");
@@ -578,6 +604,8 @@ public final class MainWindow extends JFrame {
                         display = ref.displayName();
                     } else if (user instanceof ExplorerView view) {
                         display = view.viewName();
+                    } else if (user instanceof ExplorerDiff diff) {
+                        display = "Diff: " + diff.diffName();
                     }
                 }
                 return super.getTreeCellRendererComponent(tree, display, sel, expanded, leaf, row, hasFocus);
@@ -594,6 +622,8 @@ public final class MainWindow extends JFrame {
                             context.openTable(ref);
                         } else if (user instanceof ExplorerView view) {
                             context.openTable(view.table(), view.viewName());
+                        } else if (user instanceof ExplorerDiff diff) {
+                            openSavedDiff(diff.tableA(), diff.diffName());
                         }
                     }
                 }
@@ -624,6 +654,7 @@ public final class MainWindow extends JFrame {
         TreePath path = explorerTree.getPathForLocation(e.getX(), e.getY());
         TableRef ref = null;
         String viewName = null;
+        ExplorerDiff diff = null;
         if (path != null) {
             explorerTree.setSelectionPath(path);
             if (path.getLastPathComponent() instanceof DefaultMutableTreeNode node) {
@@ -632,6 +663,9 @@ public final class MainWindow extends JFrame {
                 } else if (node.getUserObject() instanceof ExplorerView view) {
                     ref = view.table();
                     viewName = view.viewName();
+                } else if (node.getUserObject() instanceof ExplorerDiff explorerDiff) {
+                    ref = explorerDiff.tableA();
+                    diff = explorerDiff;
                 }
             }
         }
@@ -654,6 +688,28 @@ public final class MainWindow extends JFrame {
             }
         });
         menu.add(open);
+        if (diff != null) {
+            ExplorerDiff targetDiff = diff;
+            JMenuItem openDiff = new JMenuItem("Open Diff");
+            openDiff.setEnabled(!context.isLifecycleBusy());
+            openDiff.addActionListener(a -> openSavedDiff(targetDiff.tableA(), targetDiff.diffName()));
+            menu.add(openDiff);
+            JMenuItem renameDiff = new JMenuItem("Rename Diff…");
+            renameDiff.setEnabled(!context.isLifecycleBusy());
+            renameDiff.addActionListener(a -> requestRenameDiff(targetDiff.tableA(), targetDiff.diffName()));
+            menu.add(renameDiff);
+            JMenuItem deleteDiff = new JMenuItem("Delete Diff");
+            deleteDiff.setEnabled(!context.isLifecycleBusy());
+            deleteDiff.addActionListener(a -> requestDeleteDiff(targetDiff.tableA(), targetDiff.diffName()));
+            menu.add(deleteDiff);
+        } else if (ref != null) {
+            TableRef compareTable = ref;
+            String compareView = viewName;
+            JMenuItem compareWith = new JMenuItem("Compare with…");
+            compareWith.setEnabled(!context.isLifecycleBusy());
+            compareWith.addActionListener(a -> openCompareWith(compareTable, compareView));
+            menu.add(compareWith);
+        }
         menu.show(explorerTree, e.getX(), e.getY());
     }
 
@@ -754,6 +810,10 @@ public final class MainWindow extends JFrame {
         for (PivotTab tab : pivotTabs) {
             tab.component().repaint();
         }
+        for (DiffTab tab : diffTabs) {
+            tab.applyDarkTheme(darkTheme);
+            tab.component().repaint();
+        }
         repaint();
     }
 
@@ -801,6 +861,12 @@ public final class MainWindow extends JFrame {
         }
         pivotTabs.clear();
         pivotTitleLabels.clear();
+        for (DiffTab tab : new ArrayList<>(diffTabs)) {
+            tab.disposeForLifecycle();
+        }
+        diffTabs.clear();
+        diffTitleLabels.clear();
+        closeActiveDiffControllers();
         tableTabs.clear();
         resultTabs.clear();
         tabsByRef.clear();
@@ -863,6 +929,411 @@ public final class MainWindow extends JFrame {
         tableTabs.add(tab);
         tabsByRef.put(ref, tab);
         addTabComponent(tab, ref.displayName(), ref.displayName());
+    }
+
+    // ---- diff tabs ----
+
+    public void registerDiffController(DiffSetupController controller) {
+        if (controller != null) {
+            activeDiffControllers.add(controller);
+        }
+    }
+
+    public void unregisterDiffController(DiffSetupController controller) {
+        activeDiffControllers.remove(controller);
+    }
+
+    private void closeActiveDiffControllers() {
+        for (DiffSetupController controller : new ArrayList<>(activeDiffControllers)) {
+            try {
+                controller.close();
+            } catch (RuntimeException ignored) {
+                // best effort
+            }
+        }
+        activeDiffControllers.clear();
+    }
+
+    public void showDiffTab(DiffResultSession result, DiffSetupController.TabState state) {
+        if (result == null || state == null) {
+            if (result != null) {
+                result.dispose();
+            }
+            return;
+        }
+        DiffTab tab = new DiffTab(context, result, state);
+        diffTabs.add(tab);
+        addDiffTabComponent(tab);
+    }
+
+    private void addDiffTabComponent(DiffTab tab) {
+        JPanel header = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        header.setOpaque(false);
+        JLabel label = new JLabel(tab.title());
+        JButton close = new JButton("×");
+        close.setToolTipText("Close diff tab");
+        close.setFocusable(false);
+        close.setContentAreaFilled(false);
+        close.setBorderPainted(false);
+        UiSizing.setMargin(close, 0, 2, 0, 2);
+        close.addActionListener(e -> closeDiffTab(tab));
+        header.add(label);
+        header.add(close);
+        diffTitleLabels.put(tab, label);
+        tabs.addTab(tab.title(), tab.component());
+        tabs.setTabComponentAt(tabs.getTabCount() - 1, header);
+        tabs.setToolTipTextAt(tabs.getTabCount() - 1, tab.tooltip());
+        tabs.setSelectedComponent(tab.component());
+        updateActiveStateLabel();
+        updateActions();
+        refreshExplorer();
+    }
+
+    public void closeDiffTab(DiffTab tab) {
+        if (tab == null || context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        if (tab.isModified()) {
+            boolean canSave = tab.canSaveDefinition();
+            Object[] options = canSave ? new Object[]{"Save", "Discard", "Cancel"}
+                    : new Object[]{"Discard", "Cancel"};
+            int choice = JOptionPane.showOptionDialog(this,
+                    canSave
+                            ? "Save changes to diff definition \"" + tab.definitionName() + "\" before closing?"
+                            : "Table A changed from the saved definition anchor; use Configure to Save As.\n"
+                            + "Discard unsaved changes and close?",
+                    "Unsaved diff definition", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE,
+                    null, options, options[0]);
+            int discardIndex = canSave ? 1 : 0;
+            int cancelIndex = canSave ? 2 : 1;
+            if (choice == cancelIndex || choice == JOptionPane.CLOSED_OPTION) {
+                return;
+            }
+            if (canSave && choice == 0) {
+                if (!tab.saveDefinition()) {
+                    showNonModalError("Could not save diff definition",
+                            "The diff definition could not be saved. Fix the configuration and try again.");
+                    return;
+                }
+                context.workspaceStateChanged();
+                refreshExplorer();
+                updateTitle();
+            }
+        }
+        closeDiffTabInternal(tab);
+    }
+
+    private void closeDiffTabInternal(DiffTab tab) {
+        int index = tabs.indexOfComponent(tab.component());
+        tab.dispose();
+        diffTabs.remove(tab);
+        diffTitleLabels.remove(tab);
+        if (index >= 0) {
+            tabs.removeTabAt(index);
+        }
+        updateActiveStateLabel();
+        updateActions();
+    }
+
+    public void refreshDiffTabTitle(DiffTab tab) {
+        JLabel label = diffTitleLabels.get(tab);
+        if (label != null) {
+            label.setText(tab.title());
+        }
+        int index = tabs.indexOfComponent(tab.component());
+        if (index >= 0) {
+            tabs.setTitleAt(index, tab.title());
+            tabs.setToolTipTextAt(index, tab.tooltip());
+        }
+        updateActions();
+    }
+
+    public void configureDiffTab(DiffTab tab) {
+        if (tab == null || tab.isDisposed() || context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        DiffSetupDialog.show(this, context, null, null, null, true, tab, tab.tabState());
+    }
+
+    public void offerDiffConfigureAfterError(DiffTab tab, String message) {
+        JDialog dialog = new JDialog(this, "Diff refresh failed", false);
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JTextArea area = new JTextArea(message == null ? "" : message);
+        area.setEditable(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setBorder(UiSizing.emptyBorder(10, 10, 10, 10));
+        JButton configure = new JButton("Configure…");
+        configure.addActionListener(e -> {
+            dialog.dispose();
+            configureDiffTab(tab);
+        });
+        JButton close = new JButton("Close");
+        close.addActionListener(e -> dialog.dispose());
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        buttons.add(configure);
+        buttons.add(close);
+        dialog.getContentPane().setLayout(new BorderLayout());
+        dialog.getContentPane().add(area, BorderLayout.CENTER);
+        dialog.getContentPane().add(buttons, BorderLayout.SOUTH);
+        UiSizing.setPreferredSize(area, 420, 120);
+        dialog.pack();
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    public void openCompareWith(TableRef table, String viewName) {
+        if (table == null || context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            if (!context.isLifecycleBusy()) {
+                DiffSetupDialog.show(this, context,
+                        new DiffSource(table, viewName), null, null);
+            }
+        });
+    }
+
+    private final java.util.Set<DiffSetupController> backgroundDiffControllers = new java.util.LinkedHashSet<>();
+
+    public void openSavedDiff(TableRef tableA, String name) {
+        if (tableA == null || name == null || context.isLifecycleBusy() || pendingWaiterActive) {
+            return;
+        }
+        for (DiffTab tab : diffTabs) {
+            if (tab.anchor() != null && tab.anchor().equals(tableA) && tab.savedSnapshot() != null
+                    && name.equalsIgnoreCase(tab.definitionName())) {
+                int index = tabs.indexOfComponent(tab.component());
+                if (index >= 0) {
+                    tabs.setSelectedIndex(index);
+                }
+                return;
+            }
+        }
+        runAfterPendingEdits(() -> prepareSavedDiff(tableA, name, false));
+    }
+
+    private void prepareSavedDiff(TableRef tableA, String name, boolean configureOnError) {
+        DiffDefinition definition = DiffDefinitionRepository.find(context.workspace(), tableA, name);
+        if (definition == null) {
+            showNonModalError("Diff not found",
+                    "Diff definition \"" + name + "\" no longer exists for " + tableA.displayName());
+            refreshExplorer();
+            return;
+        }
+        DiffSetupController controller = new DiffSetupController(context.workspace(),
+                context.settingsStore(), context.diffAsyncRunner());
+        controller.loadDefinition(definition);
+        String validation = controller.validate();
+        if (validation != null) {
+            controller.close();
+            offerConfigureMissingDiff(definition, validation);
+            return;
+        }
+        backgroundDiffControllers.add(controller);
+        registerDiffController(controller);
+        boolean[] terminated = {false};
+        controller.setListener(new DiffSetupController.Listener() {
+            @Override
+            public void onResultReady(DiffResultSession result) {
+                if (terminated[0]) {
+                    result.dispose();
+                    return;
+                }
+                terminated[0] = true;
+                backgroundDiffControllers.remove(controller);
+                unregisterDiffController(controller);
+                controller.close();
+                showDiffTab(result, controller.tabState());
+            }
+
+            @Override
+            public void onKeyProblem(DiffKeyProblem problem) {
+                if (!terminated[0]) {
+                    KeyFallbackDialog.show(MainWindow.this, controller, problem);
+                }
+            }
+
+            @Override
+            public void onRedefineKeyRequested() {
+                if (terminated[0]) {
+                    return;
+                }
+                terminated[0] = true;
+                backgroundDiffControllers.remove(controller);
+                unregisterDiffController(controller);
+                controller.close();
+                DiffSetupDialog.show(MainWindow.this, context, null, null, definition);
+            }
+
+            @Override
+            public void onError(String message) {
+                if (terminated[0]) {
+                    return;
+                }
+                terminated[0] = true;
+                backgroundDiffControllers.remove(controller);
+                unregisterDiffController(controller);
+                controller.close();
+                offerConfigureMissingDiff(definition, message);
+            }
+
+            @Override
+            public void onCancelled() {
+                if (terminated[0]) {
+                    return;
+                }
+                terminated[0] = true;
+                backgroundDiffControllers.remove(controller);
+                unregisterDiffController(controller);
+                controller.close();
+            }
+        });
+        controller.startCompare();
+    }
+
+    private void offerConfigureMissingDiff(DiffDefinition definition, String message) {
+        JDialog dialog = new JDialog(this, "Diff cannot open", false);
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JTextArea area = new JTextArea(message == null ? "" : message);
+        area.setEditable(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setBorder(UiSizing.emptyBorder(10, 10, 10, 10));
+        JButton configure = new JButton("Configure…");
+        configure.addActionListener(e -> {
+            dialog.dispose();
+            DiffSetupDialog.show(this, context, null, null, definition);
+        });
+        JButton close = new JButton("Close");
+        close.addActionListener(e -> dialog.dispose());
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        buttons.add(configure);
+        buttons.add(close);
+        dialog.getContentPane().setLayout(new BorderLayout());
+        dialog.getContentPane().add(area, BorderLayout.CENTER);
+        dialog.getContentPane().add(buttons, BorderLayout.SOUTH);
+        UiSizing.setPreferredSize(area, 420, 120);
+        dialog.pack();
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    private void requestRenameDiff(TableRef tableA, String oldName) {
+        String input = JOptionPane.showInputDialog(this, "New diff definition name:", oldName);
+        if (input == null) {
+            return;
+        }
+        try {
+            DiffDefinitionRepository.rename(context.workspace(), tableA, oldName, input.trim());
+            diffDefinitionRenamed(tableA, oldName, input.trim());
+            context.workspaceStateChanged();
+            refreshExplorer();
+        } catch (RuntimeException e) {
+            showNonModalError("Could not rename diff definition", e.getMessage());
+        }
+    }
+
+    private void requestDeleteDiff(TableRef tableA, String name) {
+        if (JOptionPane.showConfirmDialog(this, "Delete diff definition \"" + name + "\"?",
+                "Delete Diff Definition", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+                != JOptionPane.YES_OPTION) {
+            return;
+        }
+        try {
+            DiffDefinitionRepository.delete(context.workspace(), tableA, name);
+            diffDefinitionDeleted(tableA, name);
+            context.workspaceStateChanged();
+            refreshExplorer();
+            updateActions();
+        } catch (RuntimeException e) {
+            showNonModalError("Could not delete diff definition", e.getMessage());
+        }
+    }
+
+
+    public void diffDefinitionRenamed(TableRef tableA, String oldName, String newName) {
+        for (DiffTab tab : new ArrayList<>(diffTabs)) {
+            if (tab.anchor() != null && sameTableRef(tab.anchor(), tableA)
+                    && tab.savedSnapshot() != null && oldName.equalsIgnoreCase(tab.definitionName())) {
+                tab.renamedTo(newName);
+                refreshDiffTabTitle(tab);
+                updateTitle();
+            }
+        }
+        refreshExplorer();
+    }
+
+    public void diffDefinitionDeleted(TableRef tableA, String name) {
+        for (DiffTab tab : new ArrayList<>(diffTabs)) {
+            if (tab.anchor() != null && sameTableRef(tab.anchor(), tableA)
+                    && tab.savedSnapshot() != null && name.equalsIgnoreCase(tab.definitionName())) {
+                tab.definitionDeleted();
+                refreshDiffTabTitle(tab);
+                updateTitle();
+            }
+        }
+        refreshExplorer();
+        updateActions();
+    }
+
+    public void closeDiffTabsForTable(TableRef ref) {
+        if (ref == null) {
+            return;
+        }
+        for (DiffTab tab : new ArrayList<>(diffTabs)) {
+            net.weichware.jtable.diff.DiffConfig config = tab.config();
+            boolean references = config != null && config.sourceA() != null && config.sourceB() != null
+                    && (sameTableRef(config.sourceA().table(), ref) || sameTableRef(config.sourceB().table(), ref));
+            if (references) {
+                closeDiffTabInternal(tab);
+            }
+        }
+    }
+
+    public void diffViewChanged(TableRef table, String viewName) {
+        if (table == null) {
+            return;
+        }
+        for (DiffTab tab : new ArrayList<>(diffTabs)) {
+            net.weichware.jtable.diff.DiffConfig config = tab.config();
+            if (config == null) {
+                continue;
+            }
+            DiffSource a = config.sourceA();
+            DiffSource b = config.sourceB();
+            boolean match = (a != null && sameTableRef(a.table(), table)
+                    && a.viewName() != null && (viewName == null || a.viewName().equalsIgnoreCase(viewName)))
+                    || (b != null && sameTableRef(b.table(), table)
+                    && b.viewName() != null && (viewName == null || b.viewName().equalsIgnoreCase(viewName)));
+            if (match) {
+                closeDiffTabInternal(tab);
+            }
+        }
+    }
+
+    private static boolean sameTableRef(TableRef a, TableRef b) {
+        return a != null && b != null && a.schema().equalsIgnoreCase(b.schema())
+                && a.name().equalsIgnoreCase(b.name());
+    }
+
+    public void closeDiffTabsForLifecycle() {
+        for (DiffTab tab : new ArrayList<>(diffTabs)) {
+            closeDiffTabInternal(tab);
+        }
+        closeActiveDiffControllers();
+        closeActiveBackgroundDiffControllers();
+    }
+
+    private void closeActiveBackgroundDiffControllers() {
+        for (DiffSetupController controller : new ArrayList<>(backgroundDiffControllers)) {
+            try {
+                controller.close();
+            } catch (RuntimeException ignored) {
+                // best effort
+            }
+        }
+        backgroundDiffControllers.clear();
     }
 
     // ---- pivot tabs ----
@@ -1059,6 +1530,20 @@ public final class MainWindow extends JFrame {
                 tab.refresh();
             }
         }
+    }
+
+    private DiffTab activeDiffTab() {
+        int index = tabs.getSelectedIndex();
+        if (index < 0 || index >= tabs.getTabCount()) {
+            return null;
+        }
+        java.awt.Component component = tabs.getComponentAt(index);
+        for (DiffTab tab : diffTabs) {
+            if (tab.component() == component) {
+                return tab;
+            }
+        }
+        return null;
     }
 
     private PivotTab activePivotTab() {
@@ -1325,6 +1810,9 @@ public final class MainWindow extends JFrame {
         for (PivotTab pivot : new ArrayList<>(pivotTabs)) {
             pivot.onWorkspaceSaved();
         }
+        for (DiffTab diffTab : new ArrayList<>(diffTabs)) {
+            diffTab.gridPanel().applyDisplayFormats(context.displayFormats());
+        }
         updateTitle();
         updateActions();
     }
@@ -1467,6 +1955,7 @@ public final class MainWindow extends JFrame {
                 }
             }
             closeResultTabs();
+            closeDiffTabsForLifecycle();
             for (TableTab tab : new ArrayList<>(tableTabs)) {
                 if (!tab.isBroken()) {
                     tab.markBrokenAfterSql("Workspace recovery failed: " + message);
@@ -1490,16 +1979,18 @@ public final class MainWindow extends JFrame {
             } else {
                 sb.append("internal metadata schema recreated");
             }
-            sb.append("; file display defaults restored; views are gone");
+            sb.append("; file display defaults restored; views and saved diff definitions are gone");
             notice = sb.toString();
             showNonModalError("Project workspace recovered", notice);
         } else if (recovery != null && recovery.reopenedAfterShutdown()) {
             closeResultTabs();
+            closeDiffTabsForLifecycle();
             reloadBaseTabsAfterSql();
             notice = "Workspace reopened after SHUTDOWN; data retained";
         } else if (recovery != null && recovery.promotedToFile()) {
             // Promotion closed old materialization sessions even if SHUTDOWN was cancelled/failed.
             closeResultTabs();
+            closeDiffTabsForLifecycle();
             reloadBaseTabsAfterSql();
         } else {
             boolean changed = result.success();
@@ -1574,9 +2065,23 @@ public final class MainWindow extends JFrame {
                 try {
                     List<TableRef> tables = ws.listTables();
                     java.util.Map<TableRef, List<ViewDefinition>> views = ws.viewsByTable();
+                    List<String> diffWarnings = new ArrayList<>();
+                    List<DiffDefinition> diffDefinitions;
+                    try {
+                        diffDefinitions = ws.withConnection(connection ->
+                                DiffDefinitionRepository.listAllLenient(connection, diffWarnings::add));
+                    } catch (RuntimeException e) {
+                        diffDefinitions = List.of();
+                        diffWarnings.add("Could not list saved diffs: " + e.getMessage());
+                    }
+                    final List<DiffDefinition> safeDiffs = diffDefinitions;
+                    final List<String> safeWarnings = diffWarnings;
                     SwingUtilities.invokeLater(() -> {
                         if (ws == context.workspace()) {
-                            updateExplorerTree(tables, views);
+                            updateExplorerTree(tables, views, safeDiffs);
+                            if (!safeWarnings.isEmpty()) {
+                                setStatusMessage(String.join("; ", safeWarnings));
+                            }
                         }
                     });
                 } catch (RuntimeException e) {
@@ -1593,7 +2098,8 @@ public final class MainWindow extends JFrame {
         }
     }
 
-    private void updateExplorerTree(List<TableRef> tables, Map<TableRef, List<ViewDefinition>> viewsByTable) {
+    private void updateExplorerTree(List<TableRef> tables, Map<TableRef, List<ViewDefinition>> viewsByTable,
+                                    List<DiffDefinition> diffDefinitions) {
         Object selected = null;
         TreePath selection = explorerTree.getSelectionPath();
         if (selection != null && selection.getLastPathComponent() instanceof DefaultMutableTreeNode node) {
@@ -1615,6 +2121,19 @@ public final class MainWindow extends JFrame {
                     node.add(viewNode);
                     if (explorerView.equals(selected)) {
                         toSelect = new TreePath(viewNode.getPath());
+                    }
+                }
+            }
+            if (diffDefinitions != null) {
+                for (DiffDefinition definition : diffDefinitions) {
+                    if (!sameTableRef(definition.tableA(), ref)) {
+                        continue;
+                    }
+                    ExplorerDiff explorerDiff = new ExplorerDiff(ref, definition.name());
+                    DefaultMutableTreeNode diffNode = new DefaultMutableTreeNode(explorerDiff);
+                    node.add(diffNode);
+                    if (explorerDiff.equals(selected)) {
+                        toSelect = new TreePath(diffNode.getPath());
                     }
                 }
             }
@@ -1667,6 +2186,11 @@ public final class MainWindow extends JFrame {
     private void updateActiveStateLabel() {
         TableTab tab = activeTab();
         if (tab == null) {
+            DiffTab diffTab = activeDiffTab();
+            if (diffTab != null) {
+                stateLabel.setText("Diff");
+                return;
+            }
             PivotTab pivot = activePivotTab();
             stateLabel.setText(pivot == null ? " " : (pivot.isLoading() ? "Loading pivot…" : "Pivot"));
             return;
@@ -2337,6 +2861,10 @@ public final class MainWindow extends JFrame {
             removeTabForRef(result.oldRef());
             closePivotTabsForTable(result.oldRef());
         }
+        closeDiffTabsForTable(result.oldRef());
+        if (!result.newRef().equals(result.oldRef())) {
+            closeDiffTabsForTable(result.newRef());
+        }
         reloadBaseTabsAfterSql();
         refreshExplorer();
         updateTitle();
@@ -2354,6 +2882,7 @@ public final class MainWindow extends JFrame {
     public void onTableDeleted(TableRef ref) {
         removeTabForRef(ref);
         closePivotTabsForTable(ref);
+        closeDiffTabsForTable(ref);
         reloadBaseTabsAfterSql();
         refreshExplorer();
         updateTitle();

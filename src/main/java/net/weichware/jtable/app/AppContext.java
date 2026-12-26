@@ -297,6 +297,15 @@ public final class AppContext {
             SwingUtilities.invokeLater(() -> onError.accept("Another project operation is in progress"));
             return;
         }
+        MainWindow currentWindow = window;
+        if (currentWindow != null) {
+            Runnable closeDiffs = currentWindow::closeDiffTabsForLifecycle;
+            if (SwingUtilities.isEventDispatchThread()) {
+                closeDiffs.run();
+            } else {
+                SwingUtilities.invokeLater(closeDiffs);
+            }
+        }
         Workspace ws = workspace;
         setLifecycleBusy(true);
         status("Executing SQL…");
@@ -1394,9 +1403,10 @@ public final class AppContext {
                             notice = "Project workspace recovered after destructive SQL; "
                                     + (recovery.recreatedWorkspace() ? "database file recreated"
                                     : "internal metadata schema recreated")
-                                    + "; file display defaults restored; views are gone";
+                                    + "; file display defaults restored; views and saved diff definitions are gone";
                         } else if (current != null) {
                             current.closeResultTabs();
+                            current.closeDiffTabsForLifecycle();
                             current.refreshTabsAfterLifecycle();
                         }
                     }
@@ -1429,6 +1439,67 @@ public final class AppContext {
             setLifecycleBusy(false);
             onError.accept(messageOf(e));
         }
+    }
+
+    /**
+     * Async runner for diff setup/tab background work using the workspace serialized long-op
+     * executor with cancellation handles, progress callbacks and EDT result delivery.
+     */
+    public net.weichware.jtable.diff.DiffSetupController.AsyncRunner diffAsyncRunner() {
+        return (label, cancellation, task, progress, onSuccess, onError) -> {
+            Workspace ws = workspace;
+            java.util.concurrent.Future<?>[] future = new java.util.concurrent.Future<?>[1];
+            try {
+                future[0] = ws.submitLong(() -> {
+                    try {
+                        Object result = task.run(cancellation, rows -> {
+                            if (progress != null) {
+                                SwingUtilities.invokeLater(() -> {
+                                    if (ws == workspace) {
+                                        progress.accept(rows);
+                                    }
+                                });
+                            }
+                        });
+                        SwingUtilities.invokeLater(() -> {
+                            if (ws != workspace) {
+                                if (result instanceof net.weichware.jtable.diff.DiffResultSession session) {
+                                    session.dispose();
+                                } else if (result instanceof AutoCloseable closeable) {
+                                    try {
+                                        closeable.close();
+                                    } catch (Exception ignored) {
+                                        // best effort
+                                    }
+                                }
+                                return;
+                            }
+                            if (onSuccess != null) {
+                                onSuccess.accept(result);
+                            }
+                        });
+                    } catch (Throwable e) {
+                        SwingUtilities.invokeLater(() -> {
+                            if (ws == workspace && onError != null) {
+                                onError.accept(e);
+                            }
+                        });
+                    }
+                    return null;
+                });
+            } catch (RuntimeException e) {
+                if (onError != null) {
+                    onError.accept(e);
+                }
+            }
+            return () -> {
+                cancellation.cancel();
+                java.util.concurrent.Future<?> f = future[0];
+                if (f != null) {
+                    f.cancel(false);
+                }
+            };
+        };
     }
 
     @FunctionalInterface
@@ -1652,8 +1723,12 @@ public final class AppContext {
         }
         if (SwingUtilities.isEventDispatchThread()) {
             current.closeResultTabs();
+            current.closeDiffTabsForLifecycle();
         } else {
-            SwingUtilities.invokeLater(current::closeResultTabs);
+            SwingUtilities.invokeLater(() -> {
+                current.closeResultTabs();
+                current.closeDiffTabsForLifecycle();
+            });
         }
     }
 

@@ -19,6 +19,8 @@ available offline from **Help → Documentation** (or press **F1**).
   tables, and create or drop indexes.
 - [Working with foreign databases](foreign-databases.md) — manage drivers and connections,
   store credentials, and import remote tables.
+- [Comparing tables (Table Diff)](table-diff.md) — compare any two project tables/views with
+  column rules, comparison modes, keys, saved definitions, global presets and styled results.
 
 ## Searching and linking
 

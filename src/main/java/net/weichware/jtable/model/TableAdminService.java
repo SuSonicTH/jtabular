@@ -180,6 +180,26 @@ public final class TableAdminService {
         boolean autoCommit = connection.getAutoCommit();
         try {
             connection.setAutoCommit(false);
+            List<String> removedDiffs = new ArrayList<>();
+            List<String> brokenDiffs = new ArrayList<>();
+            try {
+                brokenDiffs.addAll(net.weichware.jtable.diff.DiffDefinitionRepository
+                        .definitionsReferencingTableB(connection, table));
+                removedDiffs.addAll(net.weichware.jtable.diff.DiffDefinitionRepository
+                        .deleteByTableA(connection, table));
+            } catch (SQLException e) {
+                if (!isMissingDiffTable(e)) {
+                    throw e;
+                }
+            }
+            for (String diff : removedDiffs) {
+                warnings.add("Removed diff definition \"" + diff + "\" belonging to deleted table "
+                        + table.displayName());
+            }
+            for (String diff : brokenDiffs) {
+                warnings.add("Diff definition \"" + diff + "\" references deleted table "
+                        + table.displayName() + " as Table B; it must be reconfigured before use");
+            }
             try (PreparedStatement ps = connection.prepareStatement(
                     "DELETE FROM _jtabular_view_ WHERE schema_name = ? AND table_name = ?")) {
                 ps.setString(1, table.schema());
@@ -255,4 +275,13 @@ public final class TableAdminService {
             }
         }
     }
+
+    private static boolean isMissingDiffTable(SQLException e) {
+        String state = e.getSQLState();
+        String message = e.getMessage();
+        return "42S02".equals(state) || (message != null
+                && message.toLowerCase(java.util.Locale.ROOT).contains("_jtabular_diff_")
+                && message.toLowerCase(java.util.Locale.ROOT).contains("not found"));
+    }
+
 }

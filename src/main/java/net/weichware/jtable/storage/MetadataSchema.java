@@ -48,6 +48,10 @@ public final class MetadataSchema {
             + "schema_name VARCHAR NOT NULL, table_name VARCHAR NOT NULL, pivot_name VARCHAR NOT NULL, "
             + "source_view VARCHAR, spec_json VARCHAR NOT NULL, "
             + "PRIMARY KEY (schema_name, table_name, pivot_name))";
+    public static final String CREATE_DIFF = "CREATE TABLE IF NOT EXISTS _jtabular_diff_ ("
+            + "schema_name VARCHAR NOT NULL, table_name VARCHAR NOT NULL, diff_name VARCHAR NOT NULL, "
+            + "config_json VARCHAR NOT NULL, "
+            + "PRIMARY KEY (schema_name, table_name, diff_name))";
 
     public record InitResult(boolean newlyInitialized, boolean migrated, int formatVersion) {
     }
@@ -62,6 +66,7 @@ public final class MetadataSchema {
             st.executeUpdate(CREATE_SETTING);
             st.executeUpdate(CREATE_VIEW);
             st.executeUpdate(CREATE_PIVOT);
+            st.executeUpdate(CREATE_DIFF);
         }
     }
 
@@ -141,9 +146,9 @@ public final class MetadataSchema {
         try (PreparedStatement ps = connection.prepareStatement(
                 "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'PUBLIC' AND "
                         + "TABLE_NAME IN ('_JTABULAR_META_', '_JTABULAR_SETTINGS_', '_JTABULAR_VIEW_', "
-                        + "'_JTABULAR_PIVOT_')")) {
+                        + "'_JTABULAR_PIVOT_', '_JTABULAR_DIFF_')")) {
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() && rs.getInt(1) == 4;
+                return rs.next() && rs.getInt(1) == 5;
             }
         }
     }

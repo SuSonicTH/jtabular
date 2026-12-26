@@ -35,7 +35,8 @@ class DocCatalogTest {
                 "pivot-tables",
                 "sql-console",
                 "table-management",
-                "foreign-databases");
+                "foreign-databases",
+                "table-diff");
         assertThat(catalog.pages()).allSatisfy(page -> assertThat(page.markdown()).isNotBlank());
     }
 

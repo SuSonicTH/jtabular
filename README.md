@@ -36,6 +36,11 @@ everything since the last successful Save while the original file remains untouc
 - **SQL console**: run scripts and selections in a dockable editor with de-duplicated history
   (re-running an older statement moves it to the top), timing, cancellation, materialized
   result tabs and recovery from destructive SQL.
+- **Table diff**: compare any two project tables or saved views side by side with ignored,
+  unimportant and unmatched column rules, trim/case/numeric-tolerance modes, key fallback and
+  duplicate pairing, saved definitions, global mapping presets, paging/filtering, semantic
+  colored results, summary popup and deterministic interleaved ordering. Diff snapshots are
+  read-only and session-local; see `docs/table-diff.md`.
 - **Table and index management**: modify tables through a safe copy/swap flow that preserves
   constraints and metadata, or rename/delete tables and manage user indexes.
 - **Desktop integration**: explorer tree, closable tabs, light/dark themes, configurable global
@@ -67,7 +72,7 @@ Optional JVM properties/flags:
 
 The config directory holds:
 - `settings.json` — preferences, UI state and default display/style settings;
-- `formats/<format>/<name>.json` — named import specifications (`csv`, `xlsx`);
+- `formats/<format>/<name>.json` — named import specifications (`csv`, `xlsx`) and global table-diff presets (`diff`);
 - `state/` — recent files, SQL history and import history;
 - `connections.json`, `secrets.json` — connection metadata and the separately encrypted credential vault;
 - `drivers/` and `logs/jtabular.log` (rolling 10 MB files, 14 days, 200 MB cap).
@@ -103,6 +108,7 @@ and atomic-save lifecycle.
 | Column filter | Click funnel icon in the rightmost 22 px of a header |
 | Manage views | Table → Manage Views… (or toolbar Views… on a table tab) |
 | New / manage pivots | Pivot menu or toolbar Pivot… on a table/view tab |
+| Compare tables | Table → Compare Tables… or Compare with… on a table/view tab or explorer node |
 | View picker | Toolbar View combo: Table or any saved view for that table |
 | Export / copy to clipboard | File → Export… / Export to clipboard button (text formats) |
 | Export multi-sheet workbook | File → Export Workbook (XLSX)… |
@@ -120,6 +126,7 @@ searchable index and clickable cross-references. Start at [`docs/index.md`](docs
 - [`docs/sql-console.md`](docs/sql-console.md) — run SQL statements, work with result tabs, and recover from destructive SQL.
 - [`docs/foreign-databases.md`](docs/foreign-databases.md) — manage drivers and connections, store credentials, and import remote tables.
 - [`docs/table-management.md`](docs/table-management.md) — modify, rename, and delete tables, and create or drop indexes.
+- [`docs/table-diff.md`](docs/table-diff.md) — compare tables/views with column rules, modes, keys, saved definitions, presets and styled results.
 
 ## License
 

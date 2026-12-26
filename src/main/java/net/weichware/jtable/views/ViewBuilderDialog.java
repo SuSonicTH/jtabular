@@ -832,6 +832,10 @@ public final class ViewBuilderDialog {
                         context.status("View \"" + name + "\" saved");
                         if (context.window() != null) {
                             context.window().refreshPivotTabsForTable(candidate.table());
+                            context.window().diffViewChanged(candidate.table(), name);
+                            if (original != null && !original.name().equalsIgnoreCase(name)) {
+                                context.window().diffViewChanged(candidate.table(), original.name());
+                            }
                             context.window().refreshExplorer();
                         }
                         if (saved.reconciliation() != null && saved.reconciliation().changed()) {

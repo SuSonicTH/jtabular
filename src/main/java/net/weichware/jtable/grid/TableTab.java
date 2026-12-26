@@ -126,6 +126,7 @@ public final class TableTab {
     private final JButton displaySettingsButton = new JButton("Display settings…");
     private final JButton viewsButton = new JButton("Views…");
     private final JButton pivotButton = new JButton("Pivot…");
+    private final JButton compareButton = new JButton("Compare with…");
     private final JButton saveAsViewButton = new JButton("Save as View…");
     private final JLabel infoLabel = new JLabel(" ");
     private final JLabel readOnlyLabel = new JLabel("Read-only");
@@ -337,6 +338,7 @@ public final class TableTab {
             left.add(viewPicker);
             left.add(viewsButton);
             left.add(pivotButton);
+            left.add(compareButton);
         }
         left.add(addButton);
         left.add(deleteButton);
@@ -379,6 +381,12 @@ public final class TableTab {
         pivotButton.addActionListener(e -> {
             if (!disposed && !context.isLifecycleBusy()) {
                 showPivotMenu();
+            }
+        });
+        compareButton.setToolTipText("Compare this table or selected view with another source");
+        compareButton.addActionListener(e -> {
+            if (!disposed && !context.isLifecycleBusy() && context.window() != null && resultSource == null) {
+                context.window().openCompareWith(ref(), currentView == null ? null : currentView.name());
             }
         });
         saveAsViewButton.addActionListener(e -> {
@@ -2137,6 +2145,16 @@ public final class TableTab {
         clearSortItem.setEnabled(!sortState.isEmpty());
         clearSortItem.addActionListener(e2 -> clearSort());
         menu.add(clearSortItem);
+        if (resultSource == null) {
+            menu.addSeparator();
+            JMenuItem compareWithItem = new JMenuItem("Compare with…");
+            compareWithItem.addActionListener(e2 -> {
+                if (!context.isLifecycleBusy() && context.window() != null) {
+                    context.window().openCompareWith(ref(), currentView == null ? null : currentView.name());
+                }
+            });
+            menu.add(compareWithItem);
+        }
         menu.show(table, e.getX(), e.getY());
     }
 

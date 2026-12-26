@@ -181,6 +181,9 @@ public final class ViewManagerDialog {
             try {
                 ViewService.deleteView(context.workspace(), table, selected.name());
                 context.status("Deleted view \"" + selected.name() + "\"");
+                if (context.window() != null) {
+                    context.window().diffViewChanged(table, selected.name());
+                }
                 afterChange.run();
                 updateButtons.run();
             } catch (RuntimeException ex) {

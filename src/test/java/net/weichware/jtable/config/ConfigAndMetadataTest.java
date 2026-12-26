@@ -97,7 +97,7 @@ class ConfigAndMetadataTest {
             try (Workspace ws = Workspace.createInMemory(locator, store)) {
                 ws.withConnection(c -> {
                     for (String table : List.of("_JTABULAR_META_", "_JTABULAR_SETTINGS_", "_JTABULAR_VIEW_",
-                            "_JTABULAR_PIVOT_")) {
+                            "_JTABULAR_PIVOT_", "_JTABULAR_DIFF_")) {
                         try (var rs = c.getMetaData().getTables(null, "PUBLIC", table, new String[]{"BASE TABLE"})) {
                             assertThat(rs.next()).as(table).isTrue();
                         }
