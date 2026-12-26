@@ -43,6 +43,63 @@ Import runs as a single transaction for a new table. If it fails or is cancelled
 table is removed. Appending to an existing table rolls back on failure and leaves the existing
 table intact.
 
+## Import fixed-width files
+
+Fixed-width files use one named **Fixed width** specification shared by import and export. There
+is no header row, automatic type inference, or automatic width inference: the specification
+contains the character set, NUL marker mode, padding byte, line terminator, overlong-value
+policy and the ordered columns (manually entered name, positive byte width, CSV-compatible type
+and date/time pattern, left/right alignment, and whether an empty field imports as `NULL` or
+`""`).
+
+1. Choose **File → Import → Fixed width…** and select the file. A saved specification whose
+   filename pattern matches is loaded automatically; if no pattern matches, the editor starts
+   empty and you enter columns and byte widths manually. Project specifications take precedence
+   over global specifications; within each scope, more specific filename globs win.
+2. Use the byte-aware preview to check the field boundaries and decoded sample fields. Embedded
+   line endings or NUL bytes never split records: the reader consumes each record by its computed
+   byte length (sum of field widths, an extra byte per field for an outside NUL marker, plus the
+   configured terminator).
+3. Save the specification in the project (**Save project…**) or globally (**Save global…**), with
+   optional filename patterns used only for import matching. **File → Import → Auto-detect…**
+   uses these patterns first, before extension-based selection; explicitly choosing a format
+   always wins over a matching pattern. Specifications are saved in the
+   project settings document or under `formats/fixedwidth/<name>.json`; duplicate names are
+   allowed across scopes and labelled with their scope in export choices.
+4. Choose **New table** to create a table from the specification names/types, or **Existing
+   table** to map fields onto existing columns. Matching names are selected initially
+   case-insensitively; unmap fields with `(skip)` or remap them to another destination column. No
+   destination columns are created, unmapped fields are skipped, and existing columns that are
+   not mapped keep their default or become `NULL`.
+5. Click **Import**. Import streams inside the existing transactional path; any malformed record,
+   conversion failure or cancellation rolls back the whole import and removes a newly created
+   table.
+
+Fixed-width rules and limitations:
+
+- Character sets are limited to stateless encodings where byte `0x00` is U+0000 alone
+  (UTF-8, US-ASCII, ISO-8859-1/15, Windows-1250–1258, DOS 437/850, EBCDIC 037/500/1047/1140,
+  Shift-JIS/Windows-31J, EUC-JP, EUC-KR, GB18030 and Big5), filtered by JVM support and without
+  BOM handling.
+- Padding is removed from the aligned side before decoding. A real content byte equal to the
+  padding byte at that side is indistinguishable from padding and is removed; an inside NUL
+  marker on a left-aligned field preserves trailing padding-valued content. Zero padding can
+  consume adjacent zero content bytes on import.
+- With a NUL marker enabled, emitted content (including BLOB bytes) must not contain a zero
+  byte; any remaining zero after truncation fails the export. With the marker off, content zeros
+  are allowed.
+- Values longer than the field's usable capacity follow the overlong policy: fail, truncate with
+  warning, or truncate silently. Text is encoded first, cut to the byte capacity, then cut back to
+  the last complete character; binary values are cut at the byte boundary. The remaining capacity
+  is padded.
+- Unfilled fields import as `NULL` or `""` according to the column setting. Export emits no
+  content for either `NULL` or `""`. BLOB values remain raw bytes; CLOB and other text values use
+  the selected encoding.
+- A non-final record must have the configured terminator; the final record may omit it only when
+  its length is exact. Short records, missing/wrong terminators, wrong marker placement, invalid
+  encoded input and trailing bytes fail with the record number and byte offset.
+- Malformed records and conversion failures always fail rather than being replaced or ignored.
+
 ## Import JSON or NDJSON
 
 1. Choose **File → Import → JSON/NDJSON…**.
@@ -105,8 +162,13 @@ importing tables.
 
 1. Open the table, view, or SQL result tab you want to export.
 2. Choose **File → Export…**.
-3. Choose a format tab: CSV, TSV, JSON array, NDJSON, XLSX, or H2 SQL script. Each tab shows
-   only the options that apply to that format.
+3. Choose a format tab: CSV, TSV, JSON array, NDJSON, XLSX, Fixed width, or H2 SQL script. Each
+   tab shows only the options that apply to that format. For Fixed width, choose a project or
+   global specification explicitly (duplicates are labelled by scope; use **New/Edit…** to create
+   or change one), choose raw or formatted values, and note the suggested `.dat` extension.
+   Fixed-width export binds specification columns to source columns by name case-insensitively;
+   every specification column must exist, extra source columns are ignored, and output follows
+   the specification order. Validation and source binding happen before output is created.
 4. Choose whether to export the current filtered/sorted state or the raw data. This choice is
    independent of **Selected rows only**: when selected-only is enabled, the selected records
    are filtered from the chosen source and appear in that source's order.
@@ -116,10 +178,13 @@ importing tables.
    and formatted values; SQL always uses UTF-8 and raw values.
 6. Choose the output file and click **Export**. For text formats (CSV, TSV, JSON, NDJSON, SQL),
    click **Export to clipboard** to copy the same output without writing a file. The clipboard
-   button is not shown for XLSX.
+   button is not shown for XLSX or fixed width.
 
 Exports write to a temporary file and atomically replace the target on success. If you cancel or
-an error occurs, the existing target file is preserved.
+an error occurs, the existing target file is preserved and the partial output is discarded.
+Fixed-width exports with the "truncate with warning" policy complete with a visible warning
+summary listing affected columns, rows and emitted byte counts; the silent policy truncates
+without a summary.
 
 ## Export a multi-sheet workbook
 

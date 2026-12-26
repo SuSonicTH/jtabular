@@ -23,13 +23,17 @@ everything since the last successful Save while the original file remains untouc
 - **Display settings and conditional styles**: customize column labels, visibility, order,
   width, alignment and number/date formats per table or view. Add ordered conditional style
   rules with colors, bold/italic and live previews.
-- **Import and export**: CSV/TSV, JSON/NDJSON, XLSX and SQL scripts, with preview, type
-  inference, column mapping and atomic or rollback-safe writes. Multi-sheet XLSX import
-  configures each selected sheet independently (target table, header, columns, presets and
-  per-sheet history) and is all-or-nothing across the batch. XLSX export supports both the
-  active table/view/result and a multi-sheet workbook combining project tables, saved views,
-  open result tabs and pivots with editable sheet names. Export to CSV, TSV, JSON, NDJSON,
-  XLSX or SQL, or copy text formats to the clipboard.
+- **Import and export**: CSV/TSV, JSON/NDJSON, XLSX, fixed-width and SQL scripts, with preview,
+  type inference or explicit manual schema, column mapping and atomic or rollback-safe writes.
+  Fixed-width files use a named specification (charset, NUL markers, padding, terminator,
+  overlong policy, ordered columns with byte widths/types/patterns/alignment) stored per project
+  or globally with optional import filename patterns, a byte-aware sample preview, transactional
+  import into new or existing tables, and spec-driven raw/formatted export with truncation
+  warnings. Multi-sheet XLSX import configures each selected sheet independently (target table,
+  header, columns, presets and per-sheet history) and is all-or-nothing across the batch. XLSX
+  export supports both the active table/view/result and a multi-sheet workbook combining project
+  tables, saved views, open result tabs and pivots with editable sheet names. Export to CSV, TSV,
+  JSON, NDJSON, XLSX, fixed width or SQL, or copy text formats to the clipboard.
 - **Foreign databases**: manage JDBC connection profiles, bundled or downloadable drivers
   (including Oracle, Db2, Snowflake, Firebird, HSQLDB, MariaDB and others) and
   encrypted saved passwords, then browse and import remote tables into a project.
@@ -72,7 +76,7 @@ Optional JVM properties/flags:
 
 The config directory holds:
 - `settings.json` — preferences, UI state and default display/style settings;
-- `formats/<format>/<name>.json` — named import specifications (`csv`, `xlsx`) and global table-diff presets (`diff`);
+- `formats/<format>/<name>.json` — named import specifications (`csv`, `xlsx`, `fixedwidth`) and global table-diff presets (`diff`);
 - `state/` — recent files, SQL history and import history;
 - `connections.json`, `secrets.json` — connection metadata and the separately encrypted credential vault;
 - `drivers/` and `logs/jtabular.log` (rolling 10 MB files, 14 days, 200 MB cap).
@@ -120,7 +124,7 @@ The same guides are bundled in the application under **Help → Documentation** 
 searchable index and clickable cross-references. Start at [`docs/index.md`](docs/index.md).
 
 - [`docs/projects-and-grid.md`](docs/projects-and-grid.md) — create and open projects, edit rows, sort/filter, save, and configure display settings.
-- [`docs/import-and-export.md`](docs/import-and-export.md) — import CSV/TSV, JSON/NDJSON, XLSX and SQL scripts, and export grid data.
+- [`docs/import-and-export.md`](docs/import-and-export.md) — import CSV/TSV, JSON/NDJSON, XLSX, fixed-width and SQL scripts, and export grid data.
 - [`docs/views-and-styles.md`](docs/views-and-styles.md) — create SQL or visual-builder views, set default views, and add conditional styles.
 - [`docs/pivot-tables.md`](docs/pivot-tables.md) — create saved pivots, configure fields, filters, aggregations, totals, drill-down, display settings and export.
 - [`docs/sql-console.md`](docs/sql-console.md) — run SQL statements, work with result tabs, and recover from destructive SQL.

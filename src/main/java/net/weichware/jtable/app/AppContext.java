@@ -18,6 +18,8 @@ import net.weichware.jtable.io.ExportCancelledException;
 import net.weichware.jtable.io.ExportException;
 import net.weichware.jtable.io.ExportRequest;
 import net.weichware.jtable.io.ExportService;
+import net.weichware.jtable.io.FixedWidthImportConfig;
+import net.weichware.jtable.io.FixedWidthImportService;
 import net.weichware.jtable.io.WorkbookExportRequest;
 import net.weichware.jtable.io.WorkbookSheet;
 import net.weichware.jtable.io.SqlImportService;
@@ -934,6 +936,73 @@ public final class AppContext {
         }
     }
 
+    /** Runs fixed-width import on the long-op executor with progress/cancel and EDT callbacks. */
+    public void importFixedWidthAsync(FixedWidthImportConfig config, BooleanSupplier cancelled,
+                                      LongConsumer progress, Runnable onSuccess, Consumer<String> onError) {
+        if (lifecycleBusy.getAndSet(true)) {
+            onError.accept("Another project operation is in progress");
+            return;
+        }
+        closeResultTabsBeforeLifecycle();
+        Workspace ws = workspace;
+        setLifecycleBusy(true);
+        status("Importing fixed width…");
+        try {
+            ws.submitLong(() -> {
+                CsvImportService.ImportResult result = null;
+                String error = null;
+                try {
+                    result = FixedWidthImportService.importFixedWidth(ws, config, rows -> {
+                        if (progress != null) {
+                            SwingUtilities.invokeLater(() -> {
+                                if (ws == workspace) {
+                                    progress.accept(rows);
+                                }
+                            });
+                        }
+                    }, cancelled);
+                } catch (Throwable e) {
+                    error = messageOf(e);
+                }
+                final CsvImportService.ImportResult imported = result;
+                final String failure = error;
+                SwingUtilities.invokeLater(() -> {
+                    setLifecycleBusy(false);
+                    MainWindow current = window;
+                    if (ws != workspace) {
+                        if (failure != null) {
+                            onError.accept(failure);
+                        }
+                        return;
+                    }
+                    if (current != null) {
+                        current.refreshTabsAfterLifecycle();
+                        current.refreshExplorer();
+                        current.updateTitle();
+                        current.updateActions();
+                    }
+                    if (failure != null) {
+                        status(failure);
+                        onError.accept(failure);
+                    } else {
+                        status("Imported " + imported.rowCount() + " row(s) into \"" + imported.tableName() + "\"");
+                        if (current != null) {
+                            current.updateTitle();
+                        }
+                        if (onSuccess != null) {
+                            onSuccess.run();
+                        }
+                        openTable(new TableRef("PUBLIC", imported.tableName()));
+                    }
+                });
+                return null;
+            });
+        } catch (RuntimeException e) {
+            setLifecycleBusy(false);
+            onError.accept(messageOf(e));
+        }
+    }
+
     /** True after a failed SQL-script import left partial state until the user resolves it. */
     public boolean isSqlImportPartialStateBlocking() {
         return sqlImportPartialStateBlocking;
@@ -952,6 +1021,16 @@ public final class AppContext {
     /** Runs a streaming export on the long-op executor with progress/cancel and EDT callbacks. */
     public void exportAsync(ExportRequest request, BooleanSupplier cancelled, LongConsumer progress,
                             Runnable onSuccess, Consumer<String> onError) {
+        exportAsync(request, cancelled, progress, result -> {
+            if (onSuccess != null) {
+                onSuccess.run();
+            }
+        }, onError);
+    }
+
+    /** Streaming export overload that hands the completed result (including truncation warnings) to the EDT. */
+    public void exportAsync(ExportRequest request, BooleanSupplier cancelled, LongConsumer progress,
+                            Consumer<ExportService.ExportResult> onSuccess, Consumer<String> onError) {
         if (lifecycleBusy.getAndSet(true)) {
             onError.accept("Another project operation is in progress");
             return;
@@ -995,9 +1074,11 @@ public final class AppContext {
                                 ? "Export cancelled" : failure);
                         onError.accept(failure);
                     } else {
-                        status("Exported " + exported.rowCount() + " row(s) to " + exported.file());
+                        String warning = exported.hasWarnings()
+                                ? " (" + exported.truncations().size() + " truncation warning(s))" : "";
+                        status("Exported " + exported.rowCount() + " row(s) to " + exported.file() + warning);
                         if (onSuccess != null) {
-                            onSuccess.run();
+                            onSuccess.accept(exported);
                         }
                     }
                 });

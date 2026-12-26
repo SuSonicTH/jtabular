@@ -31,6 +31,7 @@ import net.weichware.jtable.ui.ColumnDisplaySettingsDialog;
 import net.weichware.jtable.ui.CsvWizardDialog;
 import net.weichware.jtable.ui.DocumentationWindow;
 import net.weichware.jtable.ui.ExportDialog;
+import net.weichware.jtable.ui.FixedWidthImportWizardDialog;
 import net.weichware.jtable.ui.ForeignImportWizardDialog;
 import net.weichware.jtable.ui.IndexManagerDialog;
 import net.weichware.jtable.ui.TableModificationDialog;
@@ -154,6 +155,8 @@ public final class MainWindow extends JFrame {
     private JMenuItem saveItem;
     private JMenuItem saveAsItem;
     private JMenuItem importItem;
+    private JMenuItem importFixedWidthItem;
+    private JMenuItem importAutoItem;
     private JMenuItem importJsonItem;
     private JMenuItem importXlsxItem;
     private JMenuItem importSqlItem;
@@ -284,11 +287,14 @@ public final class MainWindow extends JFrame {
         saveAsItem.addActionListener(e -> requestSaveAs());
         fileMenu.add(saveAsItem);
         fileMenu.addSeparator();
-        ImportMenu importMenu = new ImportMenu(this::requestImportCsv,
+        ImportMenu importMenu = new ImportMenu(this::requestImportCsv, this::requestImportFixedWidth,
+                this::requestImportAutoDetect,
                 () -> requestImportStructured(ImportFormat.JSON),
                 () -> requestImportStructured(ImportFormat.XLSX),
                 this::requestImportSql, this::requestImportForeign);
         importItem = importMenu.csvItem;
+        importFixedWidthItem = importMenu.fixedWidthItem;
+        importAutoItem = importMenu.autoItem;
         importJsonItem = importMenu.jsonItem;
         importXlsxItem = importMenu.xlsxItem;
         importSqlItem = importMenu.sqlItem;
@@ -2230,6 +2236,8 @@ public final class MainWindow extends JFrame {
             saveItem.setEnabled(!blocked && !partialBlocking);
             saveAsItem.setEnabled(!blocked && !partialBlocking);
             importItem.setEnabled(!blocked && !partialBlocking);
+            importFixedWidthItem.setEnabled(!blocked && !partialBlocking);
+            importAutoItem.setEnabled(!blocked && !partialBlocking);
             importJsonItem.setEnabled(!blocked && !partialBlocking);
             importXlsxItem.setEnabled(!blocked && !partialBlocking);
             importSqlItem.setEnabled(!blocked && !partialBlocking);
@@ -2705,7 +2713,10 @@ public final class MainWindow extends JFrame {
             if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
                 return;
             }
-            StructuredImportWizardDialog.show(this, context, chooser.getSelectedFile().toPath());
+            Path selected = chooser.getSelectedFile().toPath();
+            ImportFormat resolved = ImportFormat.resolve(selected, format, context.workspace(),
+                    context.settingsStore());
+            StructuredImportWizardDialog.show(this, context, selected, resolved);
         });
     }
 
@@ -2913,6 +2924,61 @@ public final class MainWindow extends JFrame {
             if (!context.isLifecycleBusy()) {
                 ForeignImportWizardDialog.show(this, context);
             }
+        });
+    }
+
+    private void requestImportAutoDetect() {
+        if (context.isLifecycleBusy() || pendingWaiterActive
+                || context.isSqlImportPartialStateBlocking()) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            if (context.isLifecycleBusy()) {
+                return;
+            }
+            JFileChooser chooser = new JFileChooser();
+            Path current = context.workspace().targetFile().orElse(null);
+            if (current != null && current.getParent() != null) {
+                chooser.setCurrentDirectory(current.getParent().toFile());
+            } else {
+                chooser.setCurrentDirectory(new File(System.getProperty("user.home", ".")));
+            }
+            chooser.setDialogTitle("Import data file (auto-detect)");
+            chooser.setFileFilter(new FileNameExtensionFilter(
+                    "Data files (*.csv, *.tsv, *.txt, *.dat, *.json, *.ndjson, *.jsonl, *.xlsx, *.sql)",
+                    "csv", "tsv", "txt", "dat", "json", "ndjson", "jsonl", "xlsx", "sql"));
+            chooser.setAcceptAllFileFilterUsed(true);
+            if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+                return;
+            }
+            StructuredImportWizardDialog.show(this, context, chooser.getSelectedFile().toPath());
+        });
+    }
+
+    private void requestImportFixedWidth() {
+        if (context.isLifecycleBusy() || pendingWaiterActive
+                || context.isSqlImportPartialStateBlocking()) {
+            return;
+        }
+        runAfterPendingEdits(() -> {
+            if (context.isLifecycleBusy()) {
+                return;
+            }
+            JFileChooser chooser = new JFileChooser();
+            Path current = context.workspace().targetFile().orElse(null);
+            if (current != null && current.getParent() != null) {
+                chooser.setCurrentDirectory(current.getParent().toFile());
+            } else {
+                chooser.setCurrentDirectory(new File(System.getProperty("user.home", ".")));
+            }
+            chooser.setDialogTitle("Import fixed width");
+            chooser.setFileFilter(new FileNameExtensionFilter("Fixed width (*.dat, *.txt)",
+                    "dat", "txt"));
+            chooser.setAcceptAllFileFilterUsed(true);
+            if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+                return;
+            }
+            FixedWidthImportWizardDialog.show(this, context, chooser.getSelectedFile().toPath());
         });
     }
 

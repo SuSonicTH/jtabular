@@ -62,7 +62,7 @@ public final class PivotExportDialog {
         JTextField fileField = new JTextField(32);
         JButton browseButton = new JButton("Browse…");
         ExportOptionsTabs formatTabs = new ExportOptionsTabs(
-                "Include visible pivot header row(s)", true, "Pivot");
+                "Include visible pivot header row(s)", true, "Pivot", context);
         JLabel hintLabel = new JLabel("Exports visible rows and columns, including subtotals/grand totals and "
                 + "expanded/collapsed state.");
 
@@ -140,16 +140,29 @@ public final class PivotExportDialog {
                 }
             }
             PivotExport export = buildExport(tab);
-            ExportRequest request = formatTabs.buildRequest(file, export.source(), export.layout(),
-                    tab.formats());
+            ExportRequest request;
+            try {
+                request = formatTabs.buildRequest(file, export.source(), export.layout(), tab.formats());
+            } catch (IllegalArgumentException ex) {
+                JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Cannot export",
+                        JOptionPane.WARNING_MESSAGE);
+                return;
+            }
             dialog.dispose();
             if (context == null) {
                 return;
             }
             final Path exportedFile = file;
             context.exportAsync(request, () -> false, null,
-                    () -> JOptionPane.showMessageDialog(parent, "Exported pivot to " + exportedFile, "Export",
-                            JOptionPane.INFORMATION_MESSAGE),
+                    result -> {
+                        String message = "Exported pivot to " + exportedFile;
+                        if (result.hasWarnings()) {
+                            message += "\n\n" + result.warningSummary();
+                        }
+                        JOptionPane.showMessageDialog(parent, message, "Export",
+                                result.hasWarnings() ? JOptionPane.WARNING_MESSAGE
+                                        : JOptionPane.INFORMATION_MESSAGE);
+                    },
                     error -> JOptionPane.showMessageDialog(parent, error, "Export failed",
                             JOptionPane.ERROR_MESSAGE));
         });

@@ -56,8 +56,19 @@ public final class StructuredImportWizardDialog {
     private StructuredImportWizardDialog() {
     }
 
+    /** Implicit file opening: a matching fixed-width spec wins before extension-based selection. */
     public static void show(Component parent, AppContext context, Path file) {
-        ImportFormat requested = ImportFormat.fromFileName(file.getFileName().toString());
+        ImportFormat requested = ImportFormat.resolveImplicit(file, context.workspace(), context.settingsStore());
+        switch (requested) {
+            case FIXED_WIDTH -> FixedWidthImportWizardDialog.show(parent, context, file);
+            case CSV, TSV -> CsvWizardDialog.show(parent, context, file);
+            case SQL -> SqlImportDialog.show(parent, context, file);
+            default -> show(parent, context, file, requested);
+        }
+    }
+
+    /** Explicit structured import choice (never overridden by fixed-width filename patterns). */
+    public static void show(Component parent, AppContext context, Path file, ImportFormat requested) {
         if (requested != ImportFormat.JSON && requested != ImportFormat.NDJSON && requested != ImportFormat.XLSX) {
             JOptionPane.showMessageDialog(parent, "Unsupported structured import format: " + file.getFileName(),
                     "Import", JOptionPane.WARNING_MESSAGE);
