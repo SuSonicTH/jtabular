@@ -57,6 +57,9 @@ Feature how-to documentation is in `docs/`.
 
 ## Conventions
 
+- Prefer the TokenSave MCP tools when available for code discovery and reading (for example
+  `tokensave_context`, `tokensave_search`, `tokensave_read`, `tokensave_callers` and
+  `tokensave_callees`) instead of scanning or grepping the repository manually.
 - Java 25, Maven, Swing/FlatLaf, H2, SLF4J/Logback, JUnit 5 and AssertJ. Keep dependencies
   managed through versions in `pom.xml`.
 - Follow the existing package boundaries and constructor/manual wiring style. Keep UI actions
