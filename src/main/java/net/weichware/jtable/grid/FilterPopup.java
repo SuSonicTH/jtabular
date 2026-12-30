@@ -15,21 +15,25 @@ import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import javax.swing.UIManager;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.FontMetrics;
 import java.awt.Window;
 import java.util.function.Consumer;
 
 /**
  * Modal header-filter popup: searchable multi-value checkbox list with NULL entry,
- * truncation/search hints, Select All/None, Clear Filter and Apply/Cancel.
+ * whole-column patterns/comparisons, truncation hints, Select All/None, Clear Filter and Apply/Cancel.
  */
 public final class FilterPopup {
 
@@ -66,6 +70,7 @@ public final class FilterPopup {
         if (column == null) {
             return;
         }
+        DisplayFormats effectiveFormats = formats == null ? DisplayFormats.defaults() : formats;
         Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
         JDialog dialog = new JDialog(owner, "Filter: "
                 + (columnLabel == null || columnLabel.isBlank() ? columnName : columnLabel),
@@ -77,24 +82,36 @@ public final class FilterPopup {
         java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<?>> activeFuture =
                 new java.util.concurrent.atomic.AtomicReference<>();
 
-        JTextField searchField = new JTextField();
+        JTextField searchField = new JTextField(state.conditionExpression());
         searchField.setEnabled(column.isListable());
-        JPanel top = new JPanel(new BorderLayout(6, 0));
+        searchField.setToolTipText(syntaxHint(column));
+        JPanel searchRow = new JPanel(new BorderLayout(6, 0));
+        searchRow.add(new JLabel("Search or filter:"), BorderLayout.WEST);
+        searchRow.add(searchField, BorderLayout.CENTER);
+        JLabel syntaxLabel = new JLabel(syntaxHint(column));
+        syntaxLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
+        JPanel top = new JPanel();
+        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
         top.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
-        top.add(new JLabel("Search:"), BorderLayout.WEST);
-        top.add(searchField, BorderLayout.CENTER);
+        top.add(searchRow);
+        syntaxLabel.setBorder(UiSizing.emptyBorder(3, 0, 0, 0));
+        syntaxLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        searchRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        top.add(syntaxLabel);
 
         JPanel listPanel = new JPanel();
         listPanel.setLayout(new BoxLayout(listPanel, BoxLayout.Y_AXIS));
         JScrollPane scroll = new JScrollPane(listPanel);
-        UiSizing.setPreferredSize(scroll, 340, 260);
+        UiSizing.setPreferredSize(scroll, 440, 260);
 
-        JLabel hintLabel = new JLabel(" ");
-        JLabel messageLabel = new JLabel(" ");
-        messageLabel.setForeground(new java.awt.Color(180, 60, 40));
+        JTextArea hintLabel = infoArea();
+        JTextArea messageLabel = infoArea();
+        messageLabel.setForeground(new Color(180, 60, 40));
         JPanel footerInfo = new JPanel();
         footerInfo.setLayout(new BoxLayout(footerInfo, BoxLayout.Y_AXIS));
         footerInfo.setBorder(UiSizing.emptyBorder(4, 8, 4, 8));
+        hintLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        messageLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         footerInfo.add(hintLabel);
         footerInfo.add(messageLabel);
 
@@ -103,38 +120,59 @@ public final class FilterPopup {
         JButton clear = new JButton("Clear Filter (All)");
         JButton cancel = new JButton("Cancel");
         JButton apply = new JButton("Apply");
-        JPanel selectRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        selectRow.add(selectAll);
-        selectRow.add(selectNone);
+        JPanel selectRow = new JPanel(new BorderLayout(8, 0));
+        selectRow.setBorder(UiSizing.emptyBorder(2, 8, 4, 8));
+        JPanel selectButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        selectButtons.add(selectAll);
+        selectButtons.add(selectNone);
+        selectRow.add(selectButtons, BorderLayout.WEST);
         JPanel actionRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        actionRow.setBorder(UiSizing.emptyBorder(2, 8, 8, 8));
         actionRow.add(clear);
         actionRow.add(cancel);
         actionRow.add(apply);
-        JPanel buttons = new JPanel(new BorderLayout());
-        buttons.setBorder(UiSizing.emptyBorder(2, 8, 8, 8));
-        buttons.add(selectRow, BorderLayout.WEST);
-        buttons.add(actionRow, BorderLayout.EAST);
+        selectRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        actionRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         Runnable updateFooter = () -> {
-            StringBuilder hint = new StringBuilder("<html>");
+            StringBuilder hint = new StringBuilder();
             if (!column.isListable()) {
                 hint.append("This type cannot be listed; use (All) / (NULL) only.");
             } else {
                 hint.append("Values are filtered by other columns' active filters.");
                 if (state.truncated()) {
-                    hint.append("<br><b>List truncated at ")
-                            .append(GridTuning.FILTER_VALUE_DISPLAY_LIMIT)
-                            .append(" values; refine the search to narrow it.</b>");
+                    hint.append("\nList truncated at ").append(GridTuning.FILTER_VALUE_DISPLAY_LIMIT)
+                            .append(" values; ");
+                    if (state.usesCondition()) {
+                        hint.append("Apply filters every matching row, not only the displayed values.");
+                    } else {
+                        hint.append("refine the search to narrow it.");
+                    }
+                }
+                if (state.usesCondition()) {
+                    hint.append("\nNo values checked: Apply filters the whole column by: ")
+                            .append(state.condition().expression());
+                } else if (!state.selectedValues().isEmpty() && state.condition() != null) {
+                    hint.append("\nThe expression only narrows this list; checked values are applied.");
                 }
                 if (state.selectedNotInLoadedList() > 0) {
-                    hint.append("<br>").append(state.hiddenSelectionNote());
+                    hint.append("\n").append(state.hiddenSelectionNote());
                 }
             }
-            hint.append("</html>");
-            hintLabel.setText(hint.toString());
-            messageLabel.setText(state.message().isEmpty() ? " " : state.message());
+            setWrappedInfo(hintLabel, hint.toString(), dialog);
+            String validation = state.validationMessage();
+            setWrappedInfo(messageLabel, validation.isEmpty()
+                    ? (state.message().isEmpty() ? " " : state.message())
+                    : validation, dialog);
             selectAll.setEnabled(state.selectAllEnabled());
             selectAll.setToolTipText(state.truncated() ? "Refine the search; Select All is disabled for truncated lists" : null);
+            apply.setEnabled(state.isConditionValid());
+            if (state.usesCondition()) {
+                apply.setText(state.condition() instanceof FilterCondition.Pattern ? "Apply Pattern" : "Apply Filter");
+            } else {
+                apply.setText("Apply");
+            }
+            fitFooter(dialog);
         };
 
         Runnable rebuildList = () -> {
@@ -179,13 +217,17 @@ public final class FilterPopup {
                 previous.cancel(false);
             }
             long request = requestSeq.incrementAndGet();
+            if (!state.isConditionValid()) {
+                hintLabel.setText("Fix the filter expression to reload values.");
+                return;
+            }
             String search = searchField.getText();
             hintLabel.setText("Loading values…");
             try {
                 java.util.concurrent.Future<?> future = workspace.submitFetch(() -> {
                     try {
                         DistinctValuesService.DistinctValuesResult result = loader.fetch(
-                                columnName, currentFilters, search, formats);
+                                columnName, currentFilters, search, effectiveFormats);
                         SwingUtilities.invokeLater(() -> {
                             if (!dialog.isDisplayable() || request != requestSeq.get()) {
                                 return;
@@ -197,8 +239,7 @@ public final class FilterPopup {
                         if (!Thread.currentThread().isInterrupted()) {
                             SwingUtilities.invokeLater(() -> {
                                 if (dialog.isDisplayable() && request == requestSeq.get()) {
-                                    hintLabel.setText("<html>Could not load values: "
-                                            + escapeHtml(e.getMessage()) + "</html>");
+                                    hintLabel.setText("Could not load values: " + e.getMessage());
                                 }
                             });
                         }
@@ -211,22 +252,45 @@ public final class FilterPopup {
             }
         };
 
+        Runnable refreshCondition = () -> {
+            try {
+                state.setCondition(FilterCondition.parse(searchField.getText(), column, effectiveFormats));
+            } catch (IllegalArgumentException e) {
+                state.setInvalidCondition(e.getMessage());
+                java.util.concurrent.Future<?> previous = activeFuture.getAndSet(null);
+                if (previous != null) {
+                    previous.cancel(false);
+                }
+                requestSeq.incrementAndGet();
+            }
+            updateFooter.run();
+        };
+
         Timer debounce = new Timer(250, e -> reload.run());
         debounce.setRepeats(false);
         searchField.getDocument().addDocumentListener(new DocumentListener() {
+            private void changed() {
+                refreshCondition.run();
+                if (state.isConditionValid()) {
+                    debounce.restart();
+                } else {
+                    debounce.stop();
+                }
+            }
+
             @Override
             public void insertUpdate(DocumentEvent e) {
-                debounce.restart();
+                changed();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                debounce.restart();
+                changed();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                debounce.restart();
+                changed();
             }
         });
 
@@ -247,6 +311,9 @@ public final class FilterPopup {
         });
         cancel.addActionListener(e -> dialog.dispose());
         apply.addActionListener(e -> {
+            if (!state.isConditionValid()) {
+                return;
+            }
             onApply.accept(state.applyFilter());
             dialog.dispose();
         });
@@ -265,22 +332,77 @@ public final class FilterPopup {
         JPanel content = new JPanel(new BorderLayout());
         content.add(top, BorderLayout.NORTH);
         content.add(scroll, BorderLayout.CENTER);
-        JPanel south = new JPanel(new BorderLayout());
-        south.add(footerInfo, BorderLayout.NORTH);
-        south.add(buttons, BorderLayout.SOUTH);
+        JPanel south = new JPanel();
+        south.setLayout(new BoxLayout(south, BoxLayout.Y_AXIS));
+        south.add(selectRow);
+        south.add(footerInfo);
+        south.add(actionRow);
         content.add(south, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        UiSizing.setWindowSize(dialog, 390, 480);
+        dialog.setResizable(true);
+        dialog.pack();
+        int buttonWidth = Math.max(selectRow.getPreferredSize().width,
+                actionRow.getPreferredSize().width) + 8;
+        int width = Math.max(dialog.getWidth(), buttonWidth);
+        int height = Math.max(dialog.getHeight(), UiSizing.px(500));
+        UiSizing.setWindowMinimumSize(dialog, UiSizing.logicalPixelsCeiling(width),
+                UiSizing.logicalPixelsCeiling(height));
+        UiSizing.setWindowSize(dialog, UiSizing.logicalPixelsCeiling(width),
+                UiSizing.logicalPixelsCeiling(height));
+        UiSizing.clampToScreen(dialog);
         dialog.setLocationRelativeTo(parent);
         rebuildList.run();
         reload.run();
         dialog.setVisible(true);
     }
 
-    private static String escapeHtml(String text) {
-        if (text == null) {
-            return "";
+    private static JTextArea infoArea() {
+        JTextArea area = new JTextArea(1, 38);
+        area.setEditable(false);
+        area.setFocusable(false);
+        area.setOpaque(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setBorder(BorderFactory.createEmptyBorder());
+        area.setFont(UIManager.getFont("Label.font"));
+        return area;
+    }
+
+    /**
+     * Sets wrapped footer text and sizes the text area so no line is clipped. The conservative
+     * character-width estimate is preferable to undercounting and hiding an Apply explanation.
+     */
+    private static void setWrappedInfo(JTextArea area, String text, JDialog dialog) {
+        area.setText(text);
+        FontMetrics metrics = area.getFontMetrics(area.getFont());
+        int available = area.getWidth() > 0 ? area.getWidth() : UiSizing.px(440) - 16;
+        int charWidth = Math.max(1, metrics.charWidth('m'));
+        int charsPerLine = Math.max(8, available / charWidth);
+        int rows = 0;
+        for (String line : text.split("\n", -1)) {
+            rows += Math.max(1, (line.length() + charsPerLine - 1) / charsPerLine);
         }
-        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        area.setRows(Math.max(1, rows));
+    }
+
+    private static void fitFooter(JDialog dialog) {
+        if (!dialog.isDisplayable()) {
+            return;
+        }
+        int needed = dialog.getPreferredSize().height;
+        if (needed > dialog.getHeight()) {
+            dialog.setSize(dialog.getWidth(), needed);
+            UiSizing.clampToScreen(dialog);
+        }
+    }
+
+    private static String syntaxHint(ColumnMeta column) {
+        if (column.category().isNumeric()) {
+            return "Contains search, or > >= < <= != with a number (e.g. >= 10). Leading ! excludes a pattern.";
+        }
+        if (column.category().isTemporal()) {
+            return "Contains search, or > >= < <= != with a date/time (e.g. >= 2024-01-01). Leading ! excludes a pattern.";
+        }
+        return "Contains search; use * and ? for a pattern (e.g. A*). Leading ! excludes it; \\* \\? \\! are literal.";
     }
 }

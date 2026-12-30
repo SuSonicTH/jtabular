@@ -51,16 +51,14 @@ public final class ResultQueryBuilder {
     }
 
     public static QuerySql distinctValuesSql(ResultSource source, String columnName,
-                                              FilterSet otherFilters, String search, int limit) {
+                                              FilterSet otherFilters, FilterCondition condition, int limit) {
         ColumnMeta column = source.requireColumn(columnName);
         String ref = internalRef(source, column.name(), null);
         List<Object> params = new ArrayList<>();
         String where = whereClause(source, otherFilters, null, params);
-        if (search != null && !search.isEmpty()) {
-            String pattern = "%" + SqlQueryBuilder.escapeLike(search.toLowerCase(java.util.Locale.ROOT)) + "%";
-            String searchPredicate = "LOWER(CAST(" + ref + " AS VARCHAR)) LIKE ? ESCAPE '\\'";
+        if (condition != null) {
+            String searchPredicate = SqlQueryBuilder.conditionPredicate(condition, ref, params);
             where = where == null ? searchPredicate : "(" + where + ") AND " + searchPredicate;
-            params.add(pattern);
         }
         String sql = "SELECT DISTINCT " + ref + " FROM " + tableSql(source)
                 + (where == null ? "" : " WHERE " + where)

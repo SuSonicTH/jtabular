@@ -19,12 +19,16 @@ public final class FilterPopupState {
     private boolean listable = true;
     private String search = "";
     private String message = "";
+    private FilterCondition condition;
+    private boolean invalidCondition;
+    private String validationMessage = "";
 
     public FilterPopupState(String columnName, ColumnFilter initial) {
         this.columnName = columnName;
         if (initial != null && initial.isActive()) {
             selectedValues.putAll(initial.selectedValues());
             includeNull = initial.includeNull();
+            condition = initial.condition();
         }
     }
 
@@ -60,6 +64,43 @@ public final class FilterPopupState {
 
     public String search() {
         return search;
+    }
+
+    /** Current valid whole-column condition, or {@code null} when the field is empty/invalid. */
+    public FilterCondition condition() {
+        return condition;
+    }
+
+    public void setCondition(FilterCondition condition) {
+        this.condition = condition;
+        this.invalidCondition = false;
+        this.validationMessage = "";
+        this.message = "";
+    }
+
+    /** Marks the current field text invalid without discarding the loaded list. */
+    public void setInvalidCondition(String message) {
+        this.condition = null;
+        this.invalidCondition = true;
+        this.validationMessage = message == null ? "" : message;
+    }
+
+    public boolean isConditionValid() {
+        return !invalidCondition;
+    }
+
+    public String validationMessage() {
+        return validationMessage;
+    }
+
+    /** True when Apply will filter the whole column instead of using checked values. */
+    public boolean usesCondition() {
+        return selectedValues.isEmpty() && !invalidCondition && condition != null;
+    }
+
+    /** Restores the expression entered for an active condition, or empty text. */
+    public String conditionExpression() {
+        return condition == null ? "" : condition.expression();
     }
 
     public boolean isSelected(String key) {
@@ -178,24 +219,25 @@ public final class FilterPopupState {
      * list plus NULL (or when the column has no NULLs) normalizes to inactive.
      */
     public ColumnFilter applyFilter() {
-        if (selectedValues.isEmpty() && !includeNull) {
-            return ColumnFilter.active(Map.of(), false); // active -> matches no rows (FALSE)
-        }
-        boolean completeList = !truncated && (search == null || search.isEmpty());
-        if (completeList && !selectedValues.isEmpty()) {
-            java.util.Set<String> listedKeys = new java.util.HashSet<>();
-            boolean allListedHaveNull = false;
-            for (DistinctValuesService.FilterValue value : listed) {
-                listedKeys.add(value.key());
+        if (!selectedValues.isEmpty()) {
+            boolean completeList = !truncated && condition == null;
+            if (completeList) {
+                java.util.Set<String> listedKeys = new java.util.HashSet<>();
+                for (DistinctValuesService.FilterValue value : listed) {
+                    listedKeys.add(value.key());
+                }
+                boolean coversAllValues = listedKeys.equals(selectedValues.keySet());
+                boolean nullCoversAll = includeNull || !hasNull;
+                if (coversAllValues && nullCoversAll) {
+                    return ColumnFilter.inactive();
+                }
             }
-            allListedHaveNull = hasNull;
-            boolean coversAllValues = listedKeys.equals(selectedValues.keySet());
-            boolean nullCoversAll = includeNull || !allListedHaveNull;
-            if (coversAllValues && nullCoversAll) {
-                return ColumnFilter.inactive();
-            }
+            return ColumnFilter.active(selectedValues, includeNull);
         }
-        return ColumnFilter.active(selectedValues, includeNull);
+        if (condition != null && !invalidCondition) {
+            return ColumnFilter.activeCondition(condition, includeNull);
+        }
+        return ColumnFilter.active(Map.of(), includeNull); // false unless NULL is selected
     }
 
     /** Explicit Clear Filter action always returns inactive regardless of checkboxes. */

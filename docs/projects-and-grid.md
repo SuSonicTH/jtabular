@@ -49,6 +49,19 @@ You can also create tables by importing a file; see [Importing and exporting dat
 - Shift-click additional headers to add or change multi-column sort priority.
 - Click the filter icon on the right side of a header to open the filter popup.
 - In the filter popup, search and select values, include or exclude NULL, then apply.
+- Search text without wildcards is a case-insensitive contains search. Use `*` for any sequence and `?`
+  for one character to match the whole value (for example `A*` or `*son`). A leading `!` excludes
+  values matching the pattern; `\*`, `\?`, `\!`, and `\\` match those characters literally. Other
+  backslashes are ordinary text, so contains searches for paths still work.
+- Numeric, date, and time columns also accept `>`, `>=`, `<`, `<=`, and `!=` followed by a value in
+  the column's normal input format, for example `>= 100` or `!= 2024-01-01`. On other columns `!=`
+  remains ordinary contains-search text.
+- If no value boxes are checked, applying uses the entered pattern or comparison for the whole column,
+  even when more than 1,000 matching values exist and the preview list is truncated. If values are
+  checked, they are applied and the expression only narrows the list. Use **Clear Filter (All)** to
+  remove both the selection and the expression.
+- NULL is independent of patterns and comparisons: `!=` and inverted patterns do not include NULL
+  unless `(NULL)` is checked.
 - Use **Clear Filters** and **Clear Sort** on the toolbar to remove all active filters or sorts.
 
 ## Adjust column display

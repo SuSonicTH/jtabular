@@ -54,7 +54,8 @@ public final class DistinctValuesService {
                 return new DistinctValuesResult(List.of(), false, hasNull, false);
             }
             int limit = GridTuning.FILTER_VALUE_DISPLAY_LIMIT;
-            QuerySql query = SqlQueryBuilder.distinctValuesSql(meta, columnName, otherFilters, search, limit + 1);
+            FilterCondition condition = FilterCondition.parse(search, column, effectiveFormats);
+            QuerySql query = SqlQueryBuilder.distinctValuesSql(meta, columnName, otherFilters, condition, limit + 1);
             Map<String, FilterValue> values = new LinkedHashMap<>();
             try (PreparedStatement ps = connection.prepareStatement(query.sql())) {
                 bind(ps, query.params());

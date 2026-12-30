@@ -162,15 +162,13 @@ public final class SqlQueryBuilder {
     }
 
     public static QuerySql distinctValuesSql(TableMeta meta, String columnName, FilterSet otherFilters,
-                                             String search, int limit) {
+                                             FilterCondition condition, int limit) {
         ColumnMeta column = requireColumn(meta, columnName);
         List<Object> params = new ArrayList<>();
         String where = whereClause(meta, otherFilters, null, params);
-        if (search != null && !search.isEmpty()) {
-            String pattern = "%" + escapeLike(search.toLowerCase(java.util.Locale.ROOT)) + "%";
-            String searchPredicate = "LOWER(CAST(" + columnSql(null, column.name()) + " AS VARCHAR)) LIKE ? ESCAPE '\\'";
+        if (condition != null) {
+            String searchPredicate = conditionPredicate(condition, columnSql(null, column.name()), params);
             where = where == null ? searchPredicate : "(" + where + ") AND " + searchPredicate;
-            params.add(pattern);
         }
         String ref = columnSql(null, column.name());
         String sql = "SELECT DISTINCT " + ref + " FROM " + tableSql(meta)
@@ -297,6 +295,8 @@ public final class SqlQueryBuilder {
                 }
                 terms.add(ref + " IN (" + String.join(", ", placeholders) + ")");
             }
+        } else if (filter.hasCondition()) {
+            terms.add(conditionPredicate(filter.condition(), ref, params));
         }
         if (filter.includeNull()) {
             terms.add(ref + " IS NULL");
@@ -306,6 +306,21 @@ public final class SqlQueryBuilder {
             return "FALSE";
         }
         return terms.size() == 1 ? terms.get(0) : "(" + String.join(" OR ", terms) + ")";
+    }
+
+    static String conditionPredicate(FilterCondition condition, String ref, List<Object> params) {
+        if (condition instanceof FilterCondition.Comparison comparison) {
+            params.add(comparison.operand());
+            return ref + " " + comparison.operator().sql() + " ?";
+        }
+        FilterCondition.Pattern pattern = (FilterCondition.Pattern) condition;
+        String like = "LOWER(CAST(" + ref + " AS VARCHAR)) LIKE ? ESCAPE '\\'";
+        params.add(pattern.likePattern());
+        if (pattern.inverted()) {
+            // NULL never matches a pattern, including an inverted one; NULL has its own checkbox.
+            return "(" + ref + " IS NOT NULL AND NOT (" + like + "))";
+        }
+        return like;
     }
 
     public static List<OrderTerm> effectiveOrder(TableMeta meta, List<SortKey> sorts) {

@@ -15,19 +15,30 @@ public final class ColumnFilter {
     private final boolean active;
     private final Map<String, Object> selectedValues;
     private final boolean includeNull;
+    private final FilterCondition condition;
 
-    private ColumnFilter(boolean active, Map<String, Object> selectedValues, boolean includeNull) {
+    private ColumnFilter(boolean active, Map<String, Object> selectedValues, boolean includeNull,
+                         FilterCondition condition) {
         this.active = active;
         this.selectedValues = Collections.unmodifiableMap(new LinkedHashMap<>(selectedValues));
         this.includeNull = includeNull;
+        this.condition = condition;
     }
 
     public static ColumnFilter inactive() {
-        return new ColumnFilter(false, Map.of(), false);
+        return new ColumnFilter(false, Map.of(), false, null);
     }
 
     public static ColumnFilter active(Map<String, Object> selectedValues, boolean includeNull) {
-        return new ColumnFilter(true, selectedValues == null ? Map.of() : selectedValues, includeNull);
+        return new ColumnFilter(true, selectedValues == null ? Map.of() : selectedValues, includeNull, null);
+    }
+
+    /** Active whole-column pattern or comparison; value selection is empty. */
+    public static ColumnFilter activeCondition(FilterCondition condition, boolean includeNull) {
+        if (condition == null) {
+            throw new IllegalArgumentException("A filter condition is required");
+        }
+        return new ColumnFilter(true, Map.of(), includeNull, condition);
     }
 
     public boolean isActive() {
@@ -40,6 +51,15 @@ public final class ColumnFilter {
 
     public boolean includeNull() {
         return includeNull;
+    }
+
+    /** Pattern or typed comparison applied when no individual values are selected. */
+    public FilterCondition condition() {
+        return condition;
+    }
+
+    public boolean hasCondition() {
+        return condition != null;
     }
 
     public int selectedCount() {
@@ -68,11 +88,12 @@ public final class ColumnFilter {
             return false;
         }
         return active == that.active && includeNull == that.includeNull
-                && selectedValues.equals(that.selectedValues);
+                && selectedValues.equals(that.selectedValues)
+                && java.util.Objects.equals(condition, that.condition);
     }
 
     @Override
     public int hashCode() {
-        return java.util.Objects.hash(active, selectedValues, includeNull);
+        return java.util.Objects.hash(active, selectedValues, includeNull, condition);
     }
 }

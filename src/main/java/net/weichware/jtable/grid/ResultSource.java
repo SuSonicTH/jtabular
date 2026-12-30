@@ -202,8 +202,9 @@ public final class ResultSource implements AutoCloseable {
                     return new DistinctValuesService.DistinctValuesResult(List.of(), false, hasNull, false);
                 }
                 int limit = GridTuning.FILTER_VALUE_DISPLAY_LIMIT;
+                FilterCondition condition = FilterCondition.parse(search, column, effectiveFormats);
                 QuerySql query = ResultQueryBuilder.distinctValuesSql(this, columnName, otherFilters,
-                        search, limit + 1);
+                        condition, limit + 1);
                 Map<String, DistinctValuesService.FilterValue> values = new LinkedHashMap<>();
                 try (PreparedStatement ps = connection.prepareStatement(query.sql())) {
                     GridDataService.bind(ps, query.params());
