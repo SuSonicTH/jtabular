@@ -12,7 +12,7 @@ import javax.swing.JCheckBox;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
+
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
@@ -46,9 +46,7 @@ public final class WorkbookExportDialog {
     }
 
     public static void show(Component parent, AppContext context, List<WorkbookExportEntry> openEntries) {
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Export Workbook (XLSX)", JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(parent, "Export Workbook (XLSX)");
         AtomicBoolean closed = new AtomicBoolean();
         dialog.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override
@@ -59,12 +57,12 @@ public final class WorkbookExportDialog {
 
         EntryTableModel model = new EntryTableModel();
         JTable table = new JTable(model);
-        table.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
-        table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-        table.getColumnModel().getColumn(0).setMaxWidth(65);
-        table.getColumnModel().getColumn(1).setPreferredWidth(250);
-        table.getColumnModel().getColumn(2).setPreferredWidth(170);
-        table.getColumnModel().getColumn(3).setPreferredWidth(200);
+        TableSupport.configure(table, true);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(0), 65);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(1), 250);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(2), 170);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(3), 200);
+        table.getColumnModel().getColumn(0).setMaxWidth(UiSizing.px(80));
         JScrollPane tableScroll = new JScrollPane(table);
         tableScroll.setBorder(BorderFactory.createTitledBorder("Sheets to export"));
 
@@ -85,6 +83,18 @@ public final class WorkbookExportDialog {
         options.add(formattedCheck);
 
         JTextField fileField = new JTextField(32);
+        String savedExportDir = context.uiState("ui.export.dir", "");
+        String workspaceBase = context.workspace().displayName();
+        if (workspaceBase == null || workspaceBase.isBlank()) {
+            workspaceBase = "workbook";
+        }
+        workspaceBase = workspaceBase.replaceAll("[^A-Za-z0-9._-]+", "_");
+        if (!workspaceBase.toLowerCase(Locale.ROOT).endsWith(".xlsx")) {
+            workspaceBase = workspaceBase + ".xlsx";
+        }
+        String defaultWorkbookPath = savedExportDir.isBlank()
+                ? workspaceBase : Path.of(savedExportDir, workspaceBase).toString();
+        fileField.setText(defaultWorkbookPath);
         JButton browseButton = new JButton("Browse…");
         JPanel filePanel = new JPanel(new BorderLayout(4, 0));
         filePanel.add(fileField, BorderLayout.CENTER);
@@ -95,35 +105,20 @@ public final class WorkbookExportDialog {
         JButton cancelButton = new JButton("Cancel");
         exportButton.setEnabled(false);
 
-        JPanel form = new JPanel(new GridBagLayout());
-        GridBagConstraints gc = new GridBagConstraints();
-        UiSizing.setInsets(gc, 3, 4, 3, 4);
-        gc.anchor = GridBagConstraints.WEST;
-        gc.fill = GridBagConstraints.HORIZONTAL;
-        gc.gridx = 0;
-        gc.gridy = 0;
-        form.add(new JLabel("Output file:"), gc);
-        gc.gridx = 1;
-        gc.weightx = 1;
-        form.add(filePanel, gc);
-        gc.gridx = 0;
-        gc.gridy = 1;
-        gc.gridwidth = 2;
-        form.add(options, gc);
-        gc.gridy = 2;
-        form.add(hintLabel, gc);
-        gc.gridwidth = 1;
-        gc.weightx = 0;
+        FormLayout form = new FormLayout();
+        form.setBorder(UiSizing.emptyBorder(8, 8, 2, 8));
+        form.addRow("outputFile", "Output file:", filePanel, null);
+        form.addFullRow(options);
+        form.addFullRow(hintLabel);
 
         JPanel center = new JPanel(new BorderLayout(0, 6));
         center.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
+        center.add(listButtons, BorderLayout.NORTH);
         center.add(tableScroll, BorderLayout.CENTER);
-        center.add(listButtons, BorderLayout.WEST);
 
         JPanel south = new JPanel(new BorderLayout());
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        buttons.add(exportButton);
-        buttons.add(cancelButton);
+        JPanel buttons = DialogButtons.panel(
+                DialogButtons.primary(exportButton), DialogButtons.cancel(cancelButton));
         south.add(buttons, BorderLayout.EAST);
 
         JPanel content = new JPanel(new BorderLayout(0, 6));
@@ -165,6 +160,10 @@ public final class WorkbookExportDialog {
             chooser.setDialogTitle("Export Workbook");
             chooser.setFileFilter(new FileNameExtensionFilter("Excel workbook (*.xlsx)", "xlsx"));
             chooser.setAcceptAllFileFilterUsed(true);
+            String lastDir = context.uiState("ui.export.dir", "");
+            if (!lastDir.isBlank()) {
+                chooser.setCurrentDirectory(new File(lastDir));
+            }
             if (!fileField.getText().isBlank()) {
                 File current = new File(fileField.getText().trim());
                 if (current.getParentFile() != null) {
@@ -193,27 +192,31 @@ public final class WorkbookExportDialog {
                 selected[i] = row.selected;
                 names.add(row.sheetName);
             }
+            form.clearErrors();
             String selectionError = WorkbookExportCatalog.validateSelection(selected, names);
             if (selectionError != null) {
-                JOptionPane.showMessageDialog(dialog, selectionError, "Export Workbook",
-                        JOptionPane.WARNING_MESSAGE);
+                hintLabel.setForeground(ThemeColors.errorForeground());
+                hintLabel.setText(selectionError);
+                Dialogs.focusComponent(table);
                 return;
             }
             String pathText = fileField.getText() == null ? "" : fileField.getText().trim();
             if (pathText.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, "Choose an output file.", "Export Workbook",
-                        JOptionPane.WARNING_MESSAGE);
+                form.setFieldError("outputFile", "Choose an output file.");
+                form.focusFirstInvalid();
                 return;
             }
             Path file = ExportFormat.XLSX.ensureExtension(Path.of(pathText));
+            fileField.setText(file.toString());
             if (Files.exists(file)) {
-                int confirm = JOptionPane.showConfirmDialog(dialog,
-                        "Replace existing file?\n" + file, "Confirm export overwrite",
-                        JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-                if (confirm != JOptionPane.YES_OPTION) {
+                if (!Dialogs.confirmDestructive(dialog, "Replace File",
+                        "Replace existing file?\n" + file, "Replace")) {
                     return;
                 }
             }
+            context.saveUiState("ui.export.dir", file.toAbsolutePath().getParent() == null ? ""
+                    : file.toAbsolutePath().getParent().toString());
+            context.saveUiState("ui.export.format", ExportFormat.XLSX.name());
             List<WorkbookExportSelection> selections = new ArrayList<>();
             for (int i = 0; i < rows.size(); i++) {
                 if (!selected[i]) {
@@ -223,8 +226,7 @@ public final class WorkbookExportDialog {
             }
             final Path target = file;
             AtomicBoolean cancelled = new AtomicBoolean();
-            JDialog progressDialog = new JDialog(dialog, "Export Workbook",
-                    JDialog.ModalityType.APPLICATION_MODAL);
+            JDialog progressDialog = Dialogs.modal(dialog, "Export Workbook");
             progressDialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
             JProgressBar progressBar = new JProgressBar();
             progressBar.setIndeterminate(true);
@@ -236,14 +238,15 @@ public final class WorkbookExportDialog {
                 cancelExport.setEnabled(false);
                 progressBar.setString("Cancelling…");
             });
-            JPanel progressPanel = new JPanel(new BorderLayout(8, 8));
+            JPanel progressPanel = new JPanel(new BorderLayout(UiSizing.px(8), UiSizing.px(8)));
             progressPanel.setBorder(UiSizing.emptyBorder(12, 12, 8, 12));
             progressPanel.add(progressBar, BorderLayout.CENTER);
-            JPanel progressButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-            progressButtons.add(cancelExport);
-            progressPanel.add(progressButtons, BorderLayout.SOUTH);
-            progressDialog.getContentPane().add(progressPanel);
-            progressDialog.pack();
+            progressPanel.add(DialogButtons.panel(DialogButtons.cancel(cancelExport)), BorderLayout.SOUTH);
+            progressDialog.setContentPane(progressPanel);
+            UiSizing.fitWindow(progressDialog, UiSizing.logicalDimension(320, 120),
+                    UiSizing.logicalDimension(440, 160));
+            Dialogs.installKeyboard(progressDialog.getRootPane(), cancelExport, () -> {
+            }, Dialogs.KeyboardOptions.forBusy());
             progressDialog.setLocationRelativeTo(dialog);
             boolean[] finished = {false};
             context.exportWorkbookAsync(target, selections, headerCheck.isSelected(),
@@ -264,18 +267,17 @@ public final class WorkbookExportDialog {
                             summary.append("\n  ").append(sheet.sheetName()).append(" — ")
                                     .append(sheet.rowCount()).append(" row(s)");
                         }
-                        JOptionPane.showMessageDialog(dialog, summary.toString(), "Export Workbook",
-                                JOptionPane.INFORMATION_MESSAGE);
+                        Dialogs.showMessage(dialog, "Export Workbook", summary.toString());
                         closed.set(true);
                         dialog.dispose();
                     }, error -> {
                         finished[0] = true;
                         progressDialog.dispose();
                         boolean cancel = error.toLowerCase(Locale.ROOT).contains("cancel");
+                        hintLabel.setForeground(cancel ? ThemeColors.mutedForeground() : ThemeColors.errorForeground());
                         hintLabel.setText(cancel ? "Export cancelled" : "Export failed: " + error);
                         if (!cancel) {
-                            JOptionPane.showMessageDialog(dialog, error, "Export failed",
-                                    JOptionPane.ERROR_MESSAGE);
+                            Dialogs.showError(dialog, "Export Failed", error);
                         }
                     });
             if (!finished[0]) {
@@ -290,8 +292,14 @@ public final class WorkbookExportDialog {
             }
         });
 
-        UiSizing.setWindowSize(dialog, 820, 520);
-        dialog.pack();
+        DialogButtons.setDefaultButton(dialog.getRootPane(), exportButton);
+        Dialogs.installKeyboard(dialog.getRootPane(), exportButton, () -> {
+            closed.set(true);
+            dialog.dispose();
+        });
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(640, 420),
+                UiSizing.logicalDimension(840, 560));
+        Dialogs.firstFocus(dialog, fileField);
         dialog.setLocationRelativeTo(parent);
 
         Thread loader = new Thread(() -> {
@@ -309,9 +317,9 @@ public final class WorkbookExportDialog {
                     return;
                 }
                 if (failure != null) {
-                    JOptionPane.showMessageDialog(dialog,
-                            "Could not list workbook export sources: " + failure.getMessage(),
-                            "Export Workbook", JOptionPane.ERROR_MESSAGE);
+                    Dialogs.showError(dialog, "Export Workbook",
+                            "Could not list workbook export sources: " + failure.getMessage());
+                    closed.set(true);
                     dialog.dispose();
                     return;
                 }
@@ -325,7 +333,9 @@ public final class WorkbookExportDialog {
         }, "jt-workbook-catalog");
         loader.setDaemon(true);
         loader.start();
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 
     private static void moveRow(EntryTableModel model, JTable table, int delta) {

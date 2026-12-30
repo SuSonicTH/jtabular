@@ -5,14 +5,12 @@ import net.weichware.jtable.io.FilenamePatterns;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
+import javax.swing.JDialog;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import java.awt.BorderLayout;
 import java.awt.Component;
-import java.awt.FlowLayout;
-import java.awt.GridLayout;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -29,16 +27,22 @@ public final class ImportPatternsPrompt {
      */
     public static Optional<List<String>> prompt(Component parent, List<String> initialPatterns,
                                                String currentFilename) {
+        if (java.awt.GraphicsEnvironment.isHeadless()) {
+            return Optional.empty();
+        }
+        JDialog dialog = Dialogs.modal(parent, "Filename Patterns");
         JTextArea area = new JTextArea(String.join("\n", initialPatterns == null ? List.of() : initialPatterns),
                 4, 36);
         area.setLineWrap(false);
+        javax.swing.JScrollPane scroll = new JScrollPane(area);
+        UiSizing.setPreferredSize(scroll, 420, 110);
         JLabel hint = new JLabel("Optional, one glob per line (* and ?). Matches the filename only.");
-        JPanel panel = new JPanel(new BorderLayout(0, 6));
-        JPanel top = new JPanel(new GridLayout(0, 1, 0, 4));
-        top.add(new JLabel("Suggest this specification when the filename matches:"));
-        top.add(hint);
-        panel.add(top, BorderLayout.NORTH);
-        panel.add(new JScrollPane(area), BorderLayout.CENTER);
+        hint.setForeground(ThemeColors.mutedForeground());
+        FormLayout form = new FormLayout();
+        form.setBorder(UiSizing.emptyBorder(10, 10, 4, 10));
+        form.addFullRow(new JLabel("Suggest this specification when the filename matches:"));
+        form.addFullRow(hint);
+        form.addRow("patterns", "Filename patterns:", scroll, null);
         if (currentFilename != null && !currentFilename.isBlank()) {
             JButton useCurrent = new JButton("Add current filename");
             useCurrent.addActionListener(event -> {
@@ -50,17 +54,13 @@ public final class ImportPatternsPrompt {
                 }
                 area.requestFocusInWindow();
             });
-            JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-            buttons.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
-            buttons.add(useCurrent);
-            panel.add(buttons, BorderLayout.SOUTH);
+            form.addFullRow(useCurrent);
         }
-        while (true) {
-            int choice = JOptionPane.showConfirmDialog(parent, panel, "Filename patterns",
-                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
-            if (choice != JOptionPane.OK_OPTION) {
-                return Optional.empty();
-            }
+        JButton ok = new JButton("OK");
+        JButton cancel = new JButton("Cancel");
+        Optional<List<String>>[] result = new Optional[]{Optional.empty()};
+        ok.addActionListener(event -> {
+            form.clearErrors();
             List<String> raw = new ArrayList<>();
             for (String line : area.getText().split("\\R")) {
                 if (!line.isBlank()) {
@@ -68,11 +68,28 @@ public final class ImportPatternsPrompt {
                 }
             }
             try {
-                return Optional.of(FilenamePatterns.normalize(raw));
+                result[0] = Optional.of(FilenamePatterns.normalize(raw));
+                dialog.dispose();
             } catch (IllegalArgumentException e) {
-                JOptionPane.showMessageDialog(parent, e.getMessage(), "Invalid filename pattern",
-                        JOptionPane.WARNING_MESSAGE);
+                form.setFieldError("patterns", e.getMessage());
+                form.focusFirstInvalid();
             }
+        });
+        cancel.addActionListener(event -> dialog.dispose());
+        JPanel content = new JPanel(new BorderLayout());
+        content.add(form, BorderLayout.CENTER);
+        content.add(DialogButtons.panel(DialogButtons.primary(ok), DialogButtons.cancel(cancel)),
+                BorderLayout.SOUTH);
+        dialog.setContentPane(content);
+        DialogButtons.setDefaultButton(dialog.getRootPane(), ok);
+        Dialogs.installKeyboard(dialog.getRootPane(), ok, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(420, 280),
+                UiSizing.logicalDimension(580, 400));
+        Dialogs.firstFocus(dialog, area);
+        dialog.setLocationRelativeTo(parent);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
         }
+        return result[0];
     }
 }

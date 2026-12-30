@@ -33,14 +33,11 @@ public final class FixedWidthSpecEditDialog {
     public static FixedWidthSpecStore.SavedSpec show(Component parent, AppContext context,
                                                      FixedWidthSpecStore.SavedSpec initial) {
         if (context == null) {
-            JOptionPane.showMessageDialog(parent, "Settings are unavailable.", "Fixed-width specification",
-                    JOptionPane.WARNING_MESSAGE);
+            Dialogs.showMessage(parent, "Fixed-Width Specification", "Settings are unavailable.");
             return null;
         }
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, initial == null ? "New fixed-width specification"
-                : "Edit fixed-width specification", JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(parent, initial == null ? "New Fixed-Width Specification"
+                : "Edit Fixed-Width Specification");
 
         JTextField nameField = new JTextField(24);
         JComboBox<FixedWidthSpecStore.Scope> scopeCombo = new JComboBox<>(FixedWidthSpecStore.Scope.values());
@@ -54,44 +51,24 @@ public final class FixedWidthSpecEditDialog {
             editor.setSpec(initial.spec());
         }
 
-        JPanel form = new JPanel(new GridBagLayout());
+        FormLayout form = new FormLayout();
         form.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
-        GridBagConstraints gc = new GridBagConstraints();
-        UiSizing.setInsets(gc, 2, 4, 2, 4);
-        gc.anchor = GridBagConstraints.WEST;
-        gc.fill = GridBagConstraints.HORIZONTAL;
-        int row = 0;
-        gc.gridx = 0;
-        gc.gridy = row;
-        form.add(new JLabel("Name:"), gc);
-        gc.gridx = 1;
-        form.add(nameField, gc);
-        gc.gridy = ++row;
-        gc.gridx = 0;
-        form.add(new JLabel("Scope:"), gc);
-        gc.gridx = 1;
-        form.add(scopeCombo, gc);
-        gc.gridy = ++row;
-        gc.gridx = 0;
-        form.add(new JLabel("Import filename patterns:"), gc);
-        gc.gridx = 1;
+        form.addRow("name", "Name:", nameField, null);
+        form.addRow("scope", "Scope:", scopeCombo, null);
         JScrollPane patternScroll = new JScrollPane(patternsArea);
-        patternScroll.setPreferredSize(new java.awt.Dimension(300, 48));
-        form.add(patternScroll, gc);
-        gc.gridy = ++row;
-        gc.gridx = 0;
-        gc.gridwidth = 2;
-        form.add(new JLabel("Optional, one glob per line (* and ?); used only for import matching."), gc);
+        UiSizing.setPreferredSize(patternScroll, 300, 48);
+        form.addRow("patterns", "Import filename patterns:", patternScroll,
+                "Optional, one glob per line (* and ?); used only for import matching.");
 
         JButton saveButton = new JButton("Save");
         JButton cancelButton = new JButton("Cancel");
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        buttons.add(saveButton);
-        buttons.add(cancelButton);
+        JPanel buttons = DialogButtons.panel(
+                DialogButtons.primary(saveButton), DialogButtons.cancel(cancelButton));
         cancelButton.addActionListener(e -> dialog.dispose());
 
         FixedWidthSpecStore.SavedSpec[] result = {null};
         saveButton.addActionListener(e -> {
+            form.clearErrors();
             try {
                 editor.stopEditing();
                 FixedWidthSpec spec = editor.getSpec();
@@ -115,12 +92,10 @@ public final class FixedWidthSpecEditDialog {
                     if (initial.scope() == scope) {
                         removeOld = !initial.name().equalsIgnoreCase(normalizedName);
                     } else {
-                        int choice = JOptionPane.showConfirmDialog(dialog,
+                        removeOld = Dialogs.confirmDestructive(dialog, "Move Fixed-Width Specification",
                                 "Saved a copy in the " + scope.label() + " scope. Remove the original "
                                         + initial.scope().label() + " specification \"" + initial.name() + "\"?",
-                                "Move fixed-width specification", JOptionPane.YES_NO_OPTION,
-                                JOptionPane.QUESTION_MESSAGE);
-                        removeOld = choice == JOptionPane.YES_OPTION;
+                                "Move");
                     }
                 }
                 if (removeOld) {
@@ -140,8 +115,13 @@ public final class FixedWidthSpecEditDialog {
                 }
                 dialog.dispose();
             } catch (RuntimeException ex) {
-                JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Invalid fixed-width specification",
-                        JOptionPane.WARNING_MESSAGE);
+                String message = ex.getMessage() == null ? "Invalid fixed-width specification" : ex.getMessage();
+                if (message.toLowerCase(java.util.Locale.ROOT).contains("name")) {
+                    form.setFieldError("name", message);
+                    form.focusFirstInvalid();
+                } else {
+                    form.setGeneralError(message);
+                }
             }
         });
 
@@ -149,9 +129,15 @@ public final class FixedWidthSpecEditDialog {
         dialog.getContentPane().add(form, BorderLayout.NORTH);
         dialog.getContentPane().add(editor, BorderLayout.CENTER);
         dialog.getContentPane().add(buttons, BorderLayout.SOUTH);
-        UiSizing.setWindowSize(dialog, 900, 650);
+        DialogButtons.setDefaultButton(dialog.getRootPane(), saveButton);
+        Dialogs.installKeyboard(dialog.getRootPane(), saveButton, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(680, 520),
+                UiSizing.logicalDimension(960, 680));
+        Dialogs.firstFocus(dialog, nameField);
         dialog.setLocationRelativeTo(parent);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
         return result[0];
     }
 }

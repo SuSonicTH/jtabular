@@ -93,14 +93,13 @@ public final class FixedWidthSpecEditorPanel extends JPanel {
         addRow(options, gc, row++, "Line terminator:", terminatorPanel);
         addRow(options, gc, row, "Overlong values:", overlongCombo);
 
-        columnsTable.setRowHeight(24);
-        columnsTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-        columnsTable.getColumnModel().getColumn(0).setPreferredWidth(130);
-        columnsTable.getColumnModel().getColumn(1).setPreferredWidth(70);
-        columnsTable.getColumnModel().getColumn(2).setPreferredWidth(140);
-        columnsTable.getColumnModel().getColumn(3).setPreferredWidth(150);
-        columnsTable.getColumnModel().getColumn(4).setPreferredWidth(75);
-        columnsTable.getColumnModel().getColumn(5).setPreferredWidth(85);
+        TableSupport.configure(columnsTable, false);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(0), 130);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(1), 70);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(2), 140);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(3), 150);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(4), 75);
+        UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(5), 85);
         columnsTable.getColumnModel().getColumn(2).setCellEditor(new SqlTypeCellEditor(false));
         columnsTable.getColumnModel().getColumn(4)
                 .setCellEditor(new DefaultCellEditor(new JComboBox<>(FixedWidthAlignment.values())));

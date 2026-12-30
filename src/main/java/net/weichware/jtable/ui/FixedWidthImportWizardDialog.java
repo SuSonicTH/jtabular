@@ -12,6 +12,9 @@ import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.model.SchemaIntrospector;
 import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.model.TableRef;
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.DialogButtons;
+import net.weichware.jtable.ui.ThemeColors;
 
 import javax.swing.AbstractCellEditor;
 import javax.swing.BorderFactory;
@@ -26,6 +29,7 @@ import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.table.AbstractTableModel;
@@ -61,8 +65,7 @@ public final class FixedWidthImportWizardDialog {
         try {
             sample = readSample(file);
         } catch (IOException | RuntimeException e) {
-            JOptionPane.showMessageDialog(parent, "Could not read file: " + e.getMessage(),
-                    "Fixed-width import", JOptionPane.ERROR_MESSAGE);
+            Dialogs.showError(parent, "Fixed-Width Import", "Could not read file: " + e.getMessage());
             return;
         }
         FixedWidthSpecStore.SavedSpec matched = FixedWidthSpecStore.findMatchingForFile(
@@ -91,7 +94,7 @@ public final class FixedWidthImportWizardDialog {
         private final JDialog dialog;
         private final FixedWidthSpecEditorPanel editor = new FixedWidthSpecEditorPanel();
         private final FixedWidthPreviewPanel preview = new FixedWidthPreviewPanel();
-        private final JLabel hintLabel = new JLabel(" ");
+        private final JTextArea hintLabel = new JTextArea(" ");
         private final JComboBox<String> targetModeCombo =
                 new JComboBox<>(new String[]{"New table", "Existing table"});
         private final JTextField targetField = new JTextField(22);
@@ -122,8 +125,7 @@ public final class FixedWidthImportWizardDialog {
             this.sample = sample;
             this.sampleComplete = sampleComplete;
             this.matched = matched;
-            Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-            this.dialog = new JDialog(owner, "Import fixed width", JDialog.ModalityType.APPLICATION_MODAL);
+            this.dialog = Dialogs.modal(parent, "Import Fixed Width");
             this.dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
             this.targetField.setText(CsvTableNames.sanitizeFileName(file));
             this.editor.setHintHandler(hintLabel::setText);
@@ -141,22 +143,57 @@ public final class FixedWidthImportWizardDialog {
                 hintLabel.setText("No matching specification — add columns and byte widths manually.");
             }
             updatePreview();
-            UiSizing.setWindowSize(dialog, 1120, 780);
+            hintLabel.setEditable(false);
+            hintLabel.setOpaque(false);
+            hintLabel.setLineWrap(true);
+            hintLabel.setWrapStyleWord(true);
+            hintLabel.setForeground(ThemeColors.mutedForeground());
+            hintLabel.setBorder(null);
+            Runnable escapeOrClose = () -> {
+                if (importing) {
+                    cancelRequested.set(true);
+                    cancelButton.setEnabled(false);
+                    progressBar.setString("Cancelling…");
+                } else {
+                    dialog.dispose();
+                }
+            };
+            DialogButtons.setDefaultButton(dialog.getRootPane(), importButton);
+            Dialogs.installKeyboard(dialog.getRootPane(), importButton, escapeOrClose,
+                    Dialogs.KeyboardOptions.defaults());
+            dialog.addWindowListener(new java.awt.event.WindowAdapter() {
+                @Override
+                public void windowClosing(java.awt.event.WindowEvent e) {
+                    escapeOrClose.run();
+                }
+            });
+            UiSizing.fitWindow(dialog, UiSizing.logicalDimension(820, 580),
+                    UiSizing.logicalDimension(1140, 800));
+            Dialogs.firstFocus(dialog, targetField);
             dialog.setLocationRelativeTo(parent);
-            dialog.setVisible(true);
+            if (!java.awt.GraphicsEnvironment.isHeadless()) {
+                dialog.setVisible(true);
+            }
         }
 
         private void buildUi() {
             dialog.getContentPane().setLayout(new BorderLayout(0, 6));
             JPanel top = new JPanel(new BorderLayout(4, 4));
             top.setBorder(UiSizing.emptyBorder(8, 8, 0, 8));
-            top.add(new JLabel("File: " + file.getFileName() + " (Fixed width)"), BorderLayout.WEST);
-            top.add(hintLabel, BorderLayout.EAST);
+            top.add(new JLabel("File: " + file.getFileName() + " (Fixed Width)"), BorderLayout.WEST);
+            JScrollPane hintScroll = new JScrollPane(hintLabel);
+            hintScroll.setBorder(null);
+            hintScroll.setPreferredSize(UiSizing.logicalDimension(UiSizing.px(340), UiSizing.px(36)));
+            top.add(hintScroll, BorderLayout.CENTER);
 
             editor.addChangeListener(this::onEditorChanged);
-            preview.setPreferredSize(new Dimension(600, 230));
+            UiSizing.setPreferredSize(preview, 600, 230);
+            UiSizing.setMinimumSize(editor, 320, 180);
+            UiSizing.setMinimumSize(preview, 320, 120);
             JSplitPane centerSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, editor, preview);
             centerSplit.setResizeWeight(0.55);
+            centerSplit.setContinuousLayout(true);
+            UiSizing.setDividerFraction(centerSplit, 0.55);
             centerSplit.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 8));
 
             JPanel targetNew = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
@@ -169,11 +206,10 @@ public final class FixedWidthImportWizardDialog {
             existingTop.add(new JLabel("Existing table:"));
             existingTop.add(existingTableCombo);
             targetExisting.add(existingTop, BorderLayout.NORTH);
-            mappingTable.setRowHeight(24);
-            mappingTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-            mappingTable.getColumnModel().getColumn(0).setPreferredWidth(180);
-            mappingTable.getColumnModel().getColumn(1).setPreferredWidth(80);
-            mappingTable.getColumnModel().getColumn(2).setPreferredWidth(220);
+            TableSupport.configure(mappingTable, true);
+            UiSizing.setColumnPreferredWidth(mappingTable.getColumnModel().getColumn(0), 180);
+            UiSizing.setColumnPreferredWidth(mappingTable.getColumnModel().getColumn(1), 80);
+            UiSizing.setColumnPreferredWidth(mappingTable.getColumnModel().getColumn(2), 220);
             mappingTable.getColumnModel().getColumn(2).setCellEditor(new TargetCellEditor(mappingModel));
             JScrollPane mappingScroll = new JScrollPane(mappingTable);
             mappingScroll.setBorder(BorderFactory.createTitledBorder(
@@ -188,7 +224,7 @@ public final class FixedWidthImportWizardDialog {
             modePanel.add(targetModeCombo);
             targetPanel.add(modePanel, BorderLayout.NORTH);
             targetPanel.add(targetCardPanel, BorderLayout.CENTER);
-            targetCardPanel.setPreferredSize(new Dimension(600, 140));
+            UiSizing.setPreferredSize(targetCardPanel, 600, 140);
 
             targetModeCombo.addActionListener(e -> {
                 if (updating) {
@@ -207,9 +243,8 @@ public final class FixedWidthImportWizardDialog {
             specButtons.add(saveProjectButton);
             specButtons.add(saveGlobalButton);
             specButtons.add(loadSpecButton);
-            JPanel actionButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-            actionButtons.add(importButton);
-            actionButtons.add(cancelButton);
+            JPanel actionButtons = DialogButtons.panel(
+                    DialogButtons.primary(importButton), DialogButtons.cancel(cancelButton));
             buttonRow.add(specButtons, BorderLayout.WEST);
             buttonRow.add(actionButtons, BorderLayout.EAST);
             buttonRow.setBorder(UiSizing.emptyBorder(4, 8, 8, 8));
@@ -251,6 +286,11 @@ public final class FixedWidthImportWizardDialog {
                 updating = false;
             }
             showTargetCard();
+        }
+
+        private void showHintError(String message) {
+            hintLabel.setForeground(ThemeColors.errorForeground());
+            hintLabel.setText(message == null ? "" : message);
         }
 
         private void onEditorChanged() {
@@ -350,29 +390,21 @@ public final class FixedWidthImportWizardDialog {
             try {
                 editor.stopEditing();
                 FixedWidthSpec spec = editor.getSpec();
-                Object input = JOptionPane.showInputDialog(dialog, "Specification name:",
-                        "Save fixed-width specification", JOptionPane.QUESTION_MESSAGE, null, null,
-                        currentSpecName);
-                if (input == null) {
+                java.util.Optional<String> input = Dialogs.promptText(dialog,
+                        "Save Fixed-Width Specification", "Specification name:", currentSpecName,
+                        value -> value.isBlank() ? "Enter a name for the specification." : null);
+                if (input.isEmpty()) {
                     return;
                 }
-                String name = input.toString().trim();
-                if (name.isEmpty()) {
-                    JOptionPane.showMessageDialog(dialog, "Enter a name for the specification.",
-                            "Save fixed-width specification", JOptionPane.WARNING_MESSAGE);
-                    return;
-                }
+                String name = input.get();
                 String validatedName = ImportSettingNames.validate(name);
                 Optional<FixedWidthSpecStore.SavedSpec> existing = scope == FixedWidthSpecStore.Scope.PROJECT
                         ? FixedWidthSpecStore.findProject(context.workspace(), validatedName)
                         : FixedWidthSpecStore.findGlobal(context.settingsStore(), validatedName);
                 if (existing.isPresent()) {
-                    int overwrite = JOptionPane.showConfirmDialog(dialog,
+                    if (!Dialogs.confirmDestructive(dialog, "Replace Fixed-Width Specification",
                             "A " + scope.label() + " specification named \"" + existing.get().name()
-                                    + "\" already exists. Replace it?",
-                            "Save fixed-width specification", JOptionPane.YES_NO_OPTION,
-                            JOptionPane.QUESTION_MESSAGE);
-                    if (overwrite != JOptionPane.YES_OPTION) {
+                                    + "\" already exists. Replace it?", "Replace")) {
                         return;
                     }
                 }
@@ -398,8 +430,7 @@ public final class FixedWidthImportWizardDialog {
                     }
                 }
             } catch (RuntimeException e) {
-                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Could not save fixed-width specification",
-                        JOptionPane.WARNING_MESSAGE);
+                showHintError(e.getMessage());
             }
         }
 
@@ -407,23 +438,22 @@ public final class FixedWidthImportWizardDialog {
             List<FixedWidthSpecStore.SavedSpec> presets = FixedWidthSpecStore.listAll(context.workspace(),
                     context.settingsStore());
             if (presets.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, "No fixed-width specifications have been saved yet.",
-                        "Load fixed-width specification", JOptionPane.INFORMATION_MESSAGE);
+                Dialogs.showMessage(dialog, "Load Fixed-Width Specification",
+                        "No fixed-width specifications have been saved yet.");
                 return;
             }
-            JList<FixedWidthSpecStore.SavedSpec> list = new JList<>(presets.toArray(new FixedWidthSpecStore.SavedSpec[0]));
-            list.setSelectedIndex(0);
-            list.setVisibleRowCount(Math.min(10, presets.size()));
-            JPanel panel = new JPanel(new BorderLayout(0, 6));
-            panel.add(new JLabel("Choose a fixed-width specification:"), BorderLayout.NORTH);
-            panel.add(new JScrollPane(list), BorderLayout.CENTER);
-            int choice = JOptionPane.showOptionDialog(dialog, panel, "Load fixed-width specification",
-                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
-                    new Object[]{"Apply", "Cancel"}, "Apply");
-            if (choice != 0 || list.getSelectedIndex() < 0) {
+            List<String> labels = presets.stream().map(FixedWidthSpecStore.SavedSpec::label).toList();
+            java.util.Optional<String> choice = Dialogs.chooseFromList(dialog,
+                    "Load Fixed-Width Specification", "Choose a fixed-width specification:",
+                    labels, 0, "Apply");
+            if (choice.isEmpty()) {
                 return;
             }
-            FixedWidthSpecStore.SavedSpec chosen = list.getSelectedValue();
+            FixedWidthSpecStore.SavedSpec chosen = presets.stream()
+                    .filter(p -> p.label().equals(choice.get())).findFirst().orElse(null);
+            if (chosen == null) {
+                return;
+            }
             editor.setSpec(chosen.spec());
             currentSpecName = chosen.name();
             currentPatterns = chosen.filePatterns();
@@ -450,8 +480,7 @@ public final class FixedWidthImportWizardDialog {
                 }
                 FixedWidthImportService.validateConfig(context.workspace(), config);
             } catch (RuntimeException e) {
-                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Invalid fixed-width import configuration",
-                        JOptionPane.WARNING_MESSAGE);
+                showHintError(e.getMessage());
                 return;
             }
             importing = true;
@@ -474,10 +503,15 @@ public final class FixedWidthImportWizardDialog {
                 cancelButton.setText("Cancel");
                 progressBar.setIndeterminate(false);
                 progressBar.setString("Import failed");
-                hintLabel.setText("Import failed; no table changes were kept");
-                boolean cancelled = error.toLowerCase(Locale.ROOT).contains("cancel");
-                JOptionPane.showMessageDialog(dialog, error, cancelled ? "Import cancelled" : "Import failed",
-                        cancelled ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.ERROR_MESSAGE);
+                boolean cancelled = error != null && error.toLowerCase(Locale.ROOT).contains("cancel");
+                hintLabel.setForeground(cancelled ? ThemeColors.mutedForeground() : ThemeColors.errorForeground());
+                hintLabel.setText(cancelled ? "Import cancelled; no table changes were kept"
+                        : "Import failed; no table changes were kept — " + error);
+                if (cancelled) {
+                    Dialogs.showMessage(dialog, "Import Cancelled", error);
+                } else {
+                    Dialogs.showError(dialog, "Import Failed", error);
+                }
             });
         }
 

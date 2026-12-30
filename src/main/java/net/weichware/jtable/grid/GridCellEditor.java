@@ -154,6 +154,10 @@ public final class GridCellEditor extends AbstractCellEditor implements javax.sw
         }
         parsedValue = value;
         editing = true;
+        // Editor components are not in the table hierarchy while idle, so FlatLaf zoom/theme
+        // updates do not refresh them automatically; adopt the table's current font on edit.
+        textField.setFont(table.getFont());
+        checkBox.setFont(table.getFont());
         if (column.category() == DataCategory.BOOLEAN) {
             activeComponent = checkBox;
             checkBox.setSelected(Boolean.TRUE.equals(value));

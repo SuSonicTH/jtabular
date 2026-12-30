@@ -14,6 +14,9 @@ import net.weichware.jtable.io.CsvTableNames;
 import net.weichware.jtable.io.CsvTypeSpec;
 import net.weichware.jtable.io.CsvValueConverter;
 
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.DialogButtons;
+import net.weichware.jtable.ui.ThemeColors;
 import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultCellEditor;
@@ -29,6 +32,7 @@ import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
@@ -75,8 +79,7 @@ public final class CsvWizardDialog {
         try {
             initial = CsvAnalyzer.analyze(file);
         } catch (IOException | RuntimeException e) {
-            JOptionPane.showMessageDialog(parent, "Could not read CSV file: " + e.getMessage(),
-                    "CSV import", JOptionPane.ERROR_MESSAGE);
+            Dialogs.showError(parent, "CSV Import", "Could not read CSV file: " + e.getMessage());
             return;
         }
         CsvImportSettingsStore.Suggestion previous =
@@ -102,19 +105,13 @@ public final class CsvWizardDialog {
             }
             labels[i] = reason + name + " (" + entry.settings().columns().size() + " columns)";
         }
-        JList<String> list = new JList<>(labels);
-        list.setSelectedIndex(0);
-        list.setVisibleRowCount(Math.min(8, labels.length));
-        JPanel panel = new JPanel(new BorderLayout(0, 6));
-        panel.add(new JLabel("Suggested settings for " + file.getFileName() + ":"), BorderLayout.NORTH);
-        panel.add(new JScrollPane(list), BorderLayout.CENTER);
-        int choice = JOptionPane.showOptionDialog(parent, panel, "Apply suggested import settings?",
-                JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
-                new Object[]{"Apply", "Skip"}, "Apply");
-        if (choice != 0 || list.getSelectedIndex() < 0) {
+        java.util.Optional<String> chosen = Dialogs.chooseFromList(parent, "Apply Suggested Import Settings",
+                "Suggested settings for " + file.getFileName() + ":", List.of(labels), 0, "Apply");
+        if (chosen.isEmpty()) {
             return null;
         }
-        return suggestions.get(list.getSelectedIndex());
+        int index = List.of(labels).indexOf(chosen.get());
+        return index < 0 ? null : suggestions.get(index);
     }
 
     private static final class Wizard {
@@ -140,7 +137,7 @@ public final class CsvWizardDialog {
         private final JTextField targetField = new JTextField(22);
         private List<String> targetTableColumns = List.of();
         private final JLabel fileLabel = new JLabel();
-        private final JLabel hintLabel = new JLabel(" ");
+        private final JTextArea hintLabel = new JTextArea(" ");
         private final JProgressBar progressBar = new JProgressBar();
         private final JButton importButton = new JButton("Import");
         private final JButton cancelButton = new JButton("Cancel");
@@ -163,8 +160,7 @@ public final class CsvWizardDialog {
             this.analysis = analysis;
             this.savedSettings = savedSettings;
             this.currentSettingsName = initialSettingsName == null ? "" : initialSettingsName;
-            Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-            this.dialog = new JDialog(owner, "Import CSV / TSV", JDialog.ModalityType.APPLICATION_MODAL);
+            this.dialog = Dialogs.modal(parent, "Import CSV / TSV");
             this.dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
             this.thousandsCombo.setSelectedIndex(1); // English default: comma grouping
             this.columnModel.setHintHandler(hintLabel::setText);
@@ -207,17 +203,27 @@ public final class CsvWizardDialog {
             } else {
                 loadAnalysisIntoUi();
             }
-            UiSizing.setWindowSize(dialog, 980, 680);
+            hintLabel.setEditable(false);
+            hintLabel.setOpaque(false);
+            hintLabel.setLineWrap(true);
+            hintLabel.setWrapStyleWord(true);
+            hintLabel.setForeground(ThemeColors.mutedForeground());
+            hintLabel.setBorder(null);
+            Runnable escapeOrClose = () -> {
+                if (importing) {
+                    cancelRequested.set(true);
+                    hintLabel.setText("Cancelling import…");
+                    cancelButton.setEnabled(false);
+                } else {
+                    dialog.dispose();
+                }
+            };
+            ImportDialogShell.configureDialog(dialog, importButton, escapeOrClose, targetField);
             dialog.setLocationRelativeTo(parent);
             dialog.addWindowListener(new java.awt.event.WindowAdapter() {
                 @Override
                 public void windowClosing(java.awt.event.WindowEvent e) {
-                    if (importing) {
-                        cancelRequested.set(true);
-                        hintLabel.setText("Cancelling import…");
-                    } else {
-                        dialog.dispose();
-                    }
+                    escapeOrClose.run();
                 }
 
                 @Override
@@ -225,92 +231,70 @@ public final class CsvWizardDialog {
                     stopCharsetDebounce();
                 }
             });
-            dialog.setVisible(true);
+            if (!java.awt.GraphicsEnvironment.isHeadless()) {
+                dialog.setVisible(true);
+            }
         }
 
         private JPanel buildOptions() {
             fileLabel.setText("File: " + analysis.file().getFileName());
-            JPanel panel = new JPanel(new GridBagLayout());
-            panel.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
-            GridBagConstraints gc = new GridBagConstraints();
-            UiSizing.setInsets(gc, 2, 4, 2, 4);
-            gc.anchor = GridBagConstraints.WEST;
-            gc.gridy = 0;
-            gc.gridx = 0;
-            panel.add(fileLabel, gc);
-            gc.gridx = 1;
-            gc.gridwidth = 4;
-            panel.add(hintLabel, gc);
-            gc.gridwidth = 1;
-
-            int row = 1;
-            addLabeled(panel, gc, row, 0, "Encoding:");
-            gc.gridx = 1;
-            panel.add(charsetCombo, gc);
-            addLabeled(panel, gc, row, 2, "Delimiter:");
-            gc.gridx = 3;
-            JPanel delimPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 3, 0));
-            delimPanel.add(delimiterCombo);
-            delimPanel.add(customDelimiterField);
-            panel.add(delimPanel, gc);
-            gc.gridx = 4;
-            panel.add(quoteCombo, gc);
-
-            row++;
-            addLabeled(panel, gc, row, 0, "Quote:");
-            gc.gridx = 1;
-            // Quote combo is placed in row 1 col 4; keep options compact.
-            JPanel row2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-            row2.add(backslashCheck);
-            row2.add(headerCheck);
-            gc.gridx = 1;
-            gc.gridwidth = 2;
-            panel.add(row2, gc);
-            gc.gridwidth = 1;
-            gc.gridx = 3;
-            panel.add(new JLabel("Target table:"), gc);
-            gc.gridx = 4;
-            panel.add(targetField, gc);
-
-            row++;
-            gc.gridy = row;
-            gc.gridx = 0;
-            gc.gridwidth = 5;
-            JPanel namingPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            backslashCheck.setToolTipText("Treat backslash as an escape character inside quoted fields");
+            headerCheck.setToolTipText("Treat the first row as column names rather than data");
             trimHeaderCheck.setToolTipText("Trim leading and trailing whitespace from header names");
             trimColumnsCheck.setToolTipText("Trim leading and trailing whitespace from imported cell values");
             uppercaseSnakeCheck.setToolTipText(
                     "Convert table and column names to UPPERCASE and replace spaces with underscores");
-            namingPanel.add(trimHeaderCheck);
-            namingPanel.add(trimColumnsCheck);
-            namingPanel.add(uppercaseSnakeCheck);
-            panel.add(namingPanel, gc);
-            gc.gridwidth = 1;
-
-            row++;
-            gc.gridy = row;
-            gc.gridx = 0;
-            panel.add(new JLabel("Decimal separator:"), gc);
-            gc.gridx = 1;
-            panel.add(decimalCombo, gc);
-            gc.gridx = 2;
-            panel.add(new JLabel("Thousands separator:"), gc);
-            gc.gridx = 3;
-            panel.add(thousandsCombo, gc);
             decimalCombo.setToolTipText("Separator before the fractional digits in numeric columns");
             thousandsCombo.setToolTipText("Optional digit-grouping separator (must differ from the decimal separator)");
 
-            row++;
-            gc.gridy = row;
-            gc.gridx = 0;
-            panel.add(new JLabel("Existing table:"), gc);
-            gc.gridx = 1;
-            gc.gridwidth = 2;
-            JPanel appendPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+            FormLayout formatForm = new FormLayout();
+            formatForm.setBorder(UiSizing.emptyBorder(6, 8, 6, 8));
+            formatForm.addRow("charset", "Encoding:", charsetCombo, null);
+            JPanel delimPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, UiSizing.px(3), 0));
+            delimPanel.add(delimiterCombo);
+            delimPanel.add(customDelimiterField);
+            formatForm.addRow("delimiter", "Delimiter:", delimPanel, null);
+            formatForm.addRow("quote", "Quote:", quoteCombo, null);
+            formatForm.addRow("decimal", "Decimal separator:", decimalCombo, null);
+            formatForm.addRow("thousands", "Thousands separator:", thousandsCombo, null);
+            formatForm.addFullRow(backslashCheck);
+
+            FormLayout targetForm = new FormLayout();
+            targetForm.setBorder(UiSizing.emptyBorder(6, 8, 6, 8));
+            targetForm.addFullRow(headerCheck);
+            targetForm.addFullRow(trimHeaderCheck);
+            targetForm.addFullRow(trimColumnsCheck);
+            targetForm.addFullRow(uppercaseSnakeCheck);
+            targetForm.addRow("target", "Target table:", targetField, null);
+            JPanel appendPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, UiSizing.px(4), 0));
             appendPanel.add(appendCheck);
             appendPanel.add(appendTableCombo);
-            panel.add(appendPanel, gc);
-            gc.gridwidth = 1;
+            targetForm.addRow("append", "Existing table:", appendPanel,
+                    "Choose an existing table to append rows to instead of creating a new table.");
+
+            JPanel left = new JPanel(new BorderLayout());
+            left.setBorder(BorderFactory.createTitledBorder("Format options"));
+            left.add(formatForm, BorderLayout.CENTER);
+            JPanel right = new JPanel(new BorderLayout());
+            right.setBorder(BorderFactory.createTitledBorder("Data and target"));
+            right.add(targetForm, BorderLayout.CENTER);
+            JPanel columns = new JPanel(new java.awt.GridLayout(1, 2, UiSizing.px(8), 0));
+            columns.add(left);
+            columns.add(right);
+
+            JPanel header = new JPanel(new BorderLayout(UiSizing.px(8), 0));
+            header.setBorder(UiSizing.emptyBorder(6, 8, 0, 8));
+            header.add(fileLabel, BorderLayout.WEST);
+            JScrollPane hintScroll = new JScrollPane(hintLabel);
+            hintScroll.setBorder(null);
+            hintScroll.setPreferredSize(UiSizing.logicalDimension(UiSizing.px(320), UiSizing.px(36)));
+            header.add(hintScroll, BorderLayout.CENTER);
+
+            JPanel panel = new JPanel(new BorderLayout());
+            panel.setBorder(UiSizing.emptyBorder(4, 6, 2, 6));
+            panel.add(header, BorderLayout.NORTH);
+            panel.add(columns, BorderLayout.CENTER);
+
             appendCheck.addActionListener(e -> {
                 if (!updating) {
                     updateAppendMode();
@@ -424,13 +408,14 @@ public final class CsvWizardDialog {
                     reanalyzeFromOptions(null);
                 }
             });
+            DialogButtons.MnemonicAllocator mnemonics = new DialogButtons.MnemonicAllocator();
+            mnemonics.assign(backslashCheck);
+            mnemonics.assign(headerCheck);
+            mnemonics.assign(trimHeaderCheck);
+            mnemonics.assign(trimColumnsCheck);
+            mnemonics.assign(uppercaseSnakeCheck);
+            mnemonics.assign(appendCheck);
             return panel;
-        }
-
-        private void addLabeled(JPanel panel, GridBagConstraints gc, int row, int col, String text) {
-            gc.gridx = col;
-            gc.gridy = row;
-            panel.add(new JLabel(text), gc);
         }
 
         private JPanel buildTables() {
@@ -459,8 +444,7 @@ public final class CsvWizardDialog {
                     "Column names / types / constraints / optional date-time pattern"));
             UiSizing.setPreferredSize(columnsScroll, 900, 170);
 
-            JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, previewScroll, columnsScroll);
-            split.setResizeWeight(0.72);
+            JSplitPane split = ImportDialogShell.previewMappingSplit(previewScroll, columnsScroll, 0.68);
             JPanel panel = new JPanel(new BorderLayout());
             panel.setBorder(UiSizing.emptyBorder(0, 8, 0, 8));
             panel.add(split, BorderLayout.CENTER);
@@ -470,15 +454,10 @@ public final class CsvWizardDialog {
         private JPanel buildSouth() {
             progressBar.setStringPainted(true);
             progressBar.setString("0 rows");
-            JPanel panel = new JPanel(new BorderLayout(8, 4));
-            panel.setBorder(UiSizing.emptyBorder(6, 8, 8, 8));
-            panel.add(progressBar, BorderLayout.CENTER);
-            JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-            buttons.add(saveSettingsButton);
-            buttons.add(loadSettingsButton);
-            buttons.add(importButton);
-            buttons.add(cancelButton);
-            panel.add(buttons, BorderLayout.EAST);
+            progressBar.getAccessibleContext().setAccessibleName("Import progress");
+            JPanel panel = ImportDialogShell.footer(progressBar,
+                    ImportDialogShell.settingsActions(saveSettingsButton, loadSettingsButton),
+                    importButton, cancelButton);
             saveSettingsButton.addActionListener(e -> saveCurrentSettings());
             loadSettingsButton.addActionListener(e -> loadNamedSettings());
             importButton.addActionListener(e -> startImport());
@@ -875,26 +854,19 @@ public final class CsvWizardDialog {
                 config = buildConfig();
                 CsvImportService.validateConfig(null, config);
             } catch (RuntimeException e) {
-                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Cannot save import settings",
-                        JOptionPane.WARNING_MESSAGE);
+                showHintError(e.getMessage());
                 return;
             }
-            Object input = JOptionPane.showInputDialog(dialog, "Settings name:", "Save import settings",
-                    JOptionPane.QUESTION_MESSAGE, null, null, currentSettingsName);
-            if (input == null) {
+            java.util.Optional<String> input = Dialogs.promptText(dialog, "Save Import Settings",
+                    "Settings name:", currentSettingsName, value -> value.isBlank()
+                            ? "Enter a name for the settings." : null);
+            if (input.isEmpty()) {
                 return;
             }
-            String name = input.toString().trim();
-            if (name.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, "Enter a name for the settings.",
-                        "Save import settings", JOptionPane.WARNING_MESSAGE);
-                return;
-            }
+            String name = input.get();
             if (CsvImportSettingsStore.findPreset(context.settingsStore(), name).isPresent()) {
-                int overwrite = JOptionPane.showConfirmDialog(dialog,
-                        "Settings named \"" + name + "\" already exist. Replace them?",
-                        "Save import settings", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
-                if (overwrite != JOptionPane.YES_OPTION) {
+                if (!Dialogs.confirmDestructive(dialog, "Replace Import Settings",
+                        "Settings named \"" + name + "\" already exist. Replace them?", "Replace")) {
                     return;
                 }
             }
@@ -908,10 +880,9 @@ public final class CsvWizardDialog {
             try {
                 CsvImportSettingsStore.savePreset(context.settingsStore(), name, patterns.get(), config);
                 currentSettingsName = name;
-                hintLabel.setText("Saved import settings \"" + name + "\"");
+                showHintInfo("Saved import settings \"" + name + "\"");
             } catch (RuntimeException e) {
-                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Could not save import settings",
-                        JOptionPane.WARNING_MESSAGE);
+                showHintError(e.getMessage());
             }
         }
 
@@ -919,25 +890,21 @@ public final class CsvWizardDialog {
             List<CsvImportSettingsStore.SavedPreset> presets =
                     CsvImportSettingsStore.listPresets(context.settingsStore());
             if (presets.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, "No named import settings have been saved yet.",
-                        "Load import settings", JOptionPane.INFORMATION_MESSAGE);
+                Dialogs.showMessage(dialog, "Load Import Settings",
+                        "No named import settings have been saved yet.");
                 return;
             }
-            String[] labels = presets.stream().map(CsvImportSettingsStore.SavedPreset::name)
-                    .toArray(String[]::new);
-            JList<String> list = new JList<>(labels);
-            list.setSelectedIndex(0);
-            list.setVisibleRowCount(Math.min(10, labels.length));
-            JPanel panel = new JPanel(new BorderLayout(0, 6));
-            panel.add(new JLabel("Choose saved import settings to apply to this file:"), BorderLayout.NORTH);
-            panel.add(new JScrollPane(list), BorderLayout.CENTER);
-            int choice = JOptionPane.showOptionDialog(dialog, panel, "Load import settings",
-                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
-                    new Object[]{"Apply", "Cancel"}, "Apply");
-            if (choice != 0 || list.getSelectedIndex() < 0) {
+            List<String> names = presets.stream().map(CsvImportSettingsStore.SavedPreset::name).toList();
+            java.util.Optional<String> choice = Dialogs.chooseFromList(dialog, "Load Import Settings",
+                    "Choose saved import settings to apply to this file:", names, 0, "Apply");
+            if (choice.isEmpty()) {
                 return;
             }
-            CsvImportSettingsStore.SavedPreset chosen = presets.get(list.getSelectedIndex());
+            CsvImportSettingsStore.SavedPreset chosen = presets.stream()
+                    .filter(p -> p.name().equals(choice.get())).findFirst().orElse(null);
+            if (chosen == null) {
+                return;
+            }
             CsvImportConfig p = chosen.settings();
             CsvImportConfig withFile = new CsvImportConfig(analysis.file(), p.charset(), p.delimiter(),
                     p.quote(), p.backslashEscape(), p.hasHeader(), p.columns(), p.targetTableName(),
@@ -945,7 +912,7 @@ public final class CsvWizardDialog {
                     p.numberFormat());
             applyLoadedSettings(withFile);
             currentSettingsName = chosen.name();
-            hintLabel.setText("Loaded import settings \"" + chosen.name() + "\"");
+            showHintInfo("Loaded import settings \"" + chosen.name() + "\"");
         }
 
         private void stopCharsetDebounce() {
@@ -979,8 +946,10 @@ public final class CsvWizardDialog {
                 CsvImportSettingsStore.recordApplied(context.settingsStore(), config.file(),
                         currentSettingsName, config);
             } catch (RuntimeException e) {
-                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Invalid import configuration",
-                        JOptionPane.WARNING_MESSAGE);
+                showHintError(e.getMessage());
+                if (columnsTable.isEnabled()) {
+                    Dialogs.focusComponent(columnsTable);
+                }
                 return;
             }
             importing = true;
@@ -1003,12 +972,26 @@ public final class CsvWizardDialog {
                 cancelButton.setText("Cancel");
                 progressBar.setIndeterminate(false);
                 progressBar.setString("Import failed");
-                hintLabel.setText("Import failed; no table was created");
-                JOptionPane.showMessageDialog(dialog, error,
-                        error.toLowerCase().contains("cancel") ? "Import cancelled" : "Import failed",
-                        error.toLowerCase().contains("cancel") ? JOptionPane.INFORMATION_MESSAGE
-                                : JOptionPane.ERROR_MESSAGE);
+                boolean cancelled = error != null && error.toLowerCase().contains("cancel");
+                hintLabel.setForeground(cancelled ? ThemeColors.mutedForeground() : ThemeColors.errorForeground());
+                hintLabel.setText(cancelled ? "Import cancelled; no table was created"
+                        : "Import failed; no table was created — " + error);
+                if (cancelled) {
+                    Dialogs.showMessage(dialog, "Import Cancelled", error);
+                } else {
+                    Dialogs.showError(dialog, "Import Failed", error);
+                }
             });
+        }
+
+        private void showHintError(String message) {
+            hintLabel.setForeground(ThemeColors.errorForeground());
+            hintLabel.setText(message == null ? "" : message);
+        }
+
+        private void showHintInfo(String message) {
+            hintLabel.setForeground(ThemeColors.mutedForeground());
+            hintLabel.setText(message == null ? "" : message);
         }
 
         private void setControlsEnabled(boolean enabled) {

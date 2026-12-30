@@ -26,40 +26,54 @@ public final class StyleRuleEditorDialog {
                                                             List<StyleRule> initialRules,
                                                             Function<List<StyleRule>, List<String>> validator,
                                                             String ownerScope, String ownerId) {
-        Window owner = parent == null ? null : javax.swing.SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, title, JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(parent, title);
         StyleRuleEditorPanel panel = new StyleRuleEditorPanel(initialRules, List.of(), true, validator,
                 ownerScope, ownerId);
         JLabel hint = new JLabel("<html>These default rules apply to any table or view whose own rule list is "
                 + "empty. Rules are evaluated in order; first match wins. Column is matched by source name or "
                 + "display label; literal values are parsed using the target column type.</html>");
         hint.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
+        hint.setForeground(ThemeColors.mutedForeground());
         JButton ok = new JButton("OK");
         JButton cancel = new JButton("Cancel");
+        JLabel errorLabel = new JLabel(" ");
+        errorLabel.setForeground(ThemeColors.errorForeground());
+        errorLabel.setVisible(false);
+        errorLabel.setBorder(UiSizing.emptyBorder(2, 8, 2, 8));
         final List<StyleRule>[] result = new List[1];
         ok.addActionListener(e -> {
             List<String> errors = panel.validationErrors();
             if (!errors.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, String.join("\n", errors),
-                        "Invalid style rules", JOptionPane.WARNING_MESSAGE);
+                errorLabel.setText("<html>" + String.join("<br>", errors.stream()
+                        .map(msg -> msg.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")).toList())
+                        + "</html>");
+                errorLabel.setVisible(true);
+                Dialogs.focusComponent(panel);
                 return;
             }
             result[0] = panel.getRules();
             dialog.dispose();
         });
         cancel.addActionListener(e -> dialog.dispose());
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
-        buttons.add(ok);
-        buttons.add(cancel);
+        JPanel buttons = DialogButtons.panel(
+                DialogButtons.primary(ok), DialogButtons.cancel(cancel));
+        JPanel north = new JPanel(new BorderLayout());
+        north.add(hint, BorderLayout.NORTH);
+        north.add(errorLabel, BorderLayout.SOUTH);
         JPanel content = new JPanel(new BorderLayout());
-        content.add(hint, BorderLayout.NORTH);
+        content.add(north, BorderLayout.NORTH);
         content.add(panel, BorderLayout.CENTER);
         content.add(buttons, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        dialog.pack();
+        DialogButtons.setDefaultButton(dialog.getRootPane(), ok);
+        Dialogs.installKeyboard(dialog.getRootPane(), ok, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(680, 420),
+                UiSizing.logicalDimension(960, 640));
+        Dialogs.firstFocus(dialog, panel);
         dialog.setLocationRelativeTo(parent);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
         return Optional.ofNullable(result[0]);
     }
 }

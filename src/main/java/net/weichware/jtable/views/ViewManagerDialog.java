@@ -4,7 +4,12 @@ import net.weichware.jtable.app.AppContext;
 import net.weichware.jtable.grid.TableTab;
 import net.weichware.jtable.model.TableRef;
 
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.DialogButtons;
+import net.weichware.jtable.ui.TableSupport;
+import net.weichware.jtable.ui.ThemeColors;
 import net.weichware.jtable.ui.UiSizing;
+import net.weichware.jtable.ui.WrapLayout;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JDialog;
@@ -80,13 +85,10 @@ public final class ViewManagerDialog {
             return;
         }
         TableRef table = tab.ref();
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Views — " + table.displayName(), JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(parent, "Views — " + table.displayName());
         ManagerModel model = new ManagerModel();
         JTable tableComponent = new JTable(model);
-        tableComponent.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        UiSizing.setRowHeight(tableComponent, 24);
+        TableSupport.configure(tableComponent, true);
         UiSizing.setColumnPreferredWidth(tableComponent.getColumnModel().getColumn(0), 150);
         UiSizing.setColumnPreferredWidth(tableComponent.getColumnModel().getColumn(1), 80);
         UiSizing.setColumnPreferredWidth(tableComponent.getColumnModel().getColumn(2), 60);
@@ -105,12 +107,12 @@ public final class ViewManagerDialog {
             try {
                 model.setViews(context.workspace().listViews(table));
             } catch (RuntimeException e) {
-                JOptionPane.showMessageDialog(dialog, ViewService.messageOf(e), "Could not load views",
-                        JOptionPane.WARNING_MESSAGE);
+                Dialogs.showError(dialog, "Could Not Load Views", ViewService.messageOf(e));
             }
         };
         reload[0].run();
 
+        tableComponent.getAccessibleContext().setAccessibleName("Saved views");
         tableComponent.addMouseListener(new java.awt.event.MouseAdapter() {
             @Override
             public void mouseClicked(java.awt.event.MouseEvent e) {
@@ -143,6 +145,20 @@ public final class ViewManagerDialog {
         };
         tableComponent.getSelectionModel().addListSelectionListener(e -> updateButtons.run());
         updateButtons.run();
+        tableComponent.getInputMap(javax.swing.JComponent.WHEN_FOCUSED).put(
+                javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0), "editView");
+        tableComponent.getActionMap().put("editView", new javax.swing.AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                ViewDefinition selected = model.at(tableComponent.getSelectedRow());
+                if (selected != null && !context.isLifecycleBusy()) {
+                    ViewBuilderDialog.showEdit(dialog, context, table, selected, afterChange);
+                    reload[0].run();
+                    updateButtons.run();
+                }
+            }
+        });
+
 
         newButton.addActionListener(e -> {
             if (!context.isLifecycleBusy()) {
@@ -176,6 +192,10 @@ public final class ViewManagerDialog {
         deleteButton.addActionListener(e -> {
             ViewDefinition selected = model.at(tableComponent.getSelectedRow());
             if (selected == null) {
+                return;
+            }
+            if (!Dialogs.confirmDestructive(dialog, "Delete View",
+                    "Delete view \"" + selected.name() + "\" on " + table.displayName() + "?", "Delete")) {
                 return;
             }
             try {
@@ -216,7 +236,7 @@ public final class ViewManagerDialog {
         });
         closeButton.addActionListener(e -> dialog.dispose());
 
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 4));
+        JPanel buttons = new JPanel(new WrapLayout(FlowLayout.LEFT, UiSizing.px(4), UiSizing.px(2)));
         buttons.add(newButton);
         buttons.add(editButton);
         buttons.add(duplicateButton);
@@ -224,10 +244,8 @@ public final class ViewManagerDialog {
         buttons.add(setDefaultButton);
         buttons.add(clearDefaultButton);
         JPanel bottom = new JPanel(new BorderLayout());
-        bottom.add(buttons, BorderLayout.WEST);
-        JPanel closePanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 4));
-        closePanel.add(closeButton);
-        bottom.add(closePanel, BorderLayout.EAST);
+        bottom.add(buttons, BorderLayout.CENTER);
+        bottom.add(DialogButtons.panel(DialogButtons.cancel(closeButton)), BorderLayout.EAST);
 
         JLabel hint = new JLabel("<html>The default view opens automatically when this table tab is opened; "
                 + "if a default view is broken the tab falls back to Table with a notice. Deleting a default "
@@ -238,13 +256,18 @@ public final class ViewManagerDialog {
         content.add(new JScrollPane(tableComponent), BorderLayout.CENTER);
         content.add(bottom, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        UiSizing.setWindowPreferredSize(dialog, 820, 420);
-        dialog.pack();
+        DialogButtons.setDefaultButton(dialog.getRootPane(), closeButton);
+        Dialogs.installKeyboard(dialog.getRootPane(), closeButton, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(620, 380),
+                UiSizing.logicalDimension(860, 520));
+        Dialogs.firstFocus(dialog, tableComponent);
         dialog.setLocationRelativeTo(parent);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 
     private static void showError(JDialog dialog, RuntimeException error, String title) {
-        JOptionPane.showMessageDialog(dialog, ViewService.messageOf(error), title, JOptionPane.WARNING_MESSAGE);
+        Dialogs.showError(dialog, title, ViewService.messageOf(error));
     }
 }

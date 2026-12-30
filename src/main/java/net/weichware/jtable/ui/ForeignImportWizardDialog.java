@@ -11,6 +11,9 @@ import net.weichware.jtable.model.SchemaIntrospector;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.security.JdbcConnectionFactory;
 import net.weichware.jtable.security.SecretStore;
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.DialogButtons;
+import net.weichware.jtable.ui.ThemeColors;
 
 import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
@@ -27,6 +30,7 @@ import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.table.AbstractTableModel;
@@ -61,14 +65,12 @@ public final class ForeignImportWizardDialog {
         try {
             profiles = context.connectionProfiles().list();
         } catch (RuntimeException e) {
-            JOptionPane.showMessageDialog(parent, "Could not read connection profiles: " + e.getMessage(),
-                    "Foreign import", JOptionPane.ERROR_MESSAGE);
+            Dialogs.showError(parent, "Foreign Import", "Could not read connection profiles: " + e.getMessage());
             return;
         }
         if (profiles.isEmpty()) {
-            JOptionPane.showMessageDialog(parent,
-                    "No connection profiles yet. Add one in File → Settings… → Connections.",
-                    "Foreign import", JOptionPane.INFORMATION_MESSAGE);
+            Dialogs.showMessage(parent, "Foreign Import",
+                    "No connection profiles yet. Add one in Tools → Connections….");
             return;
         }
         new Wizard(parent, context, profiles).show();
@@ -83,7 +85,7 @@ public final class ForeignImportWizardDialog {
         private final JButton connectButton = new JButton("Connect");
         private final JButton previewButton = new JButton("Preview Rows…");
         private final JComboBox<String> schemaCombo = new JComboBox<>();
-        private final JLabel hintLabel = new JLabel("Choose a connection profile and click Connect.");
+        private final JTextArea hintLabel = new JTextArea("Choose a connection profile and click Connect.");
         private final TableModel tablesModel = new TableModel();
         private final JTable tablesTable = new JTable(tablesModel);
         private final ColumnsModel columnsModel = new ColumnsModel();
@@ -117,16 +119,49 @@ public final class ForeignImportWizardDialog {
             this.parent = parent;
             this.context = context;
             this.profiles = profiles;
-            Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-            this.dialog = new JDialog(owner, "Import from Database", JDialog.ModalityType.APPLICATION_MODAL);
+            this.dialog = Dialogs.modal(parent, "Import from Database");
             this.dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
         }
 
         void show() {
             buildUi();
-            UiSizing.setWindowSize(dialog, 1040, 680);
+            hintLabel.setEditable(false);
+            hintLabel.setOpaque(false);
+            hintLabel.setLineWrap(true);
+            hintLabel.setWrapStyleWord(true);
+            hintLabel.setForeground(ThemeColors.mutedForeground());
+            hintLabel.setBorder(null);
+            Runnable escapeOrClose = () -> {
+                if (importing) {
+                    cancelRequested.set(true);
+                    cancelButton.setEnabled(false);
+                    hintLabel.setText("Cancelling import…");
+                    progressBar.setString("Cancelling…");
+                } else {
+                    dispose();
+                }
+            };
+            DialogButtons.setDefaultButton(dialog.getRootPane(), importButton);
+            Dialogs.installKeyboard(dialog.getRootPane(), importButton, escapeOrClose,
+                    Dialogs.KeyboardOptions.defaults());
+            dialog.addWindowListener(new java.awt.event.WindowAdapter() {
+                @Override
+                public void windowClosing(java.awt.event.WindowEvent e) {
+                    escapeOrClose.run();
+                }
+
+                @Override
+                public void windowClosed(java.awt.event.WindowEvent e) {
+                    dispose();
+                }
+            });
+            UiSizing.fitWindow(dialog, UiSizing.logicalDimension(820, 560),
+                    UiSizing.logicalDimension(1080, 720));
+            Dialogs.firstFocus(dialog, profileCombo);
             dialog.setLocationRelativeTo(parent);
-            dialog.setVisible(true);
+            if (!java.awt.GraphicsEnvironment.isHeadless()) {
+                dialog.setVisible(true);
+            }
         }
 
         private void buildUi() {
@@ -153,7 +188,10 @@ public final class ForeignImportWizardDialog {
             profileRow.add(schemaCombo);
             profileRow.add(previewButton);
             top.add(profileRow, BorderLayout.NORTH);
-            top.add(hintLabel, BorderLayout.SOUTH);
+            JScrollPane hintScroll = new JScrollPane(hintLabel);
+            hintScroll.setBorder(null);
+            hintScroll.setPreferredSize(UiSizing.logicalDimension(UiSizing.px(400), UiSizing.px(34)));
+            top.add(hintScroll, BorderLayout.SOUTH);
             connectButton.addActionListener(e -> connect());
             previewButton.addActionListener(e -> showPreviewSelected());
             previewButton.setEnabled(false);
@@ -181,8 +219,7 @@ public final class ForeignImportWizardDialog {
                 }
             });
 
-            UiSizing.setRowHeight(tablesTable, 22);
-            tablesTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+            TableSupport.configure(tablesTable, false);
             UiSizing.setColumnPreferredWidth(tablesTable.getColumnModel().getColumn(0), 55);
             UiSizing.setColumnPreferredWidth(tablesTable.getColumnModel().getColumn(1), 200);
             UiSizing.setColumnPreferredWidth(tablesTable.getColumnModel().getColumn(2), 120);
@@ -197,8 +234,7 @@ public final class ForeignImportWizardDialog {
             JScrollPane tablesScroll = new JScrollPane(tablesTable);
             tablesScroll.setBorder(BorderFactory.createTitledBorder("Tables (check to import; edit target names)"));
 
-            UiSizing.setRowHeight(columnsTable, 22);
-            columnsTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+            TableSupport.configure(columnsTable, false);
             UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(0), 180);
             UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(1), 160);
             UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(2), 170);
@@ -206,17 +242,20 @@ public final class ForeignImportWizardDialog {
             JScrollPane columnsScroll = new JScrollPane(columnsTable);
             columnsScroll.setBorder(BorderFactory.createTitledBorder(
                     "Columns for selected table (edit target names / H2 types)"));
+            UiSizing.setMinimumSize(tablesScroll, 320, 150);
+            UiSizing.setMinimumSize(columnsScroll, 320, 130);
             JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, tablesScroll, columnsScroll);
             split.setResizeWeight(0.55);
+            split.setContinuousLayout(true);
+            UiSizing.setDividerFraction(split, 0.55);
 
             progressBar.setStringPainted(true);
             progressBar.setString("Ready");
             JPanel south = new JPanel(new BorderLayout(8, 4));
             south.setBorder(UiSizing.emptyBorder(4, 8, 8, 8));
             south.add(progressBar, BorderLayout.CENTER);
-            JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-            buttons.add(importButton);
-            buttons.add(cancelButton);
+            JPanel buttons = DialogButtons.panel(
+                    DialogButtons.primary(importButton), DialogButtons.cancel(cancelButton));
             south.add(buttons, BorderLayout.EAST);
 
             dialog.getContentPane().setLayout(new BorderLayout());
@@ -234,23 +273,6 @@ public final class ForeignImportWizardDialog {
                     hintLabel.setText("Cancelling import…");
                     progressBar.setString("Cancelling…");
                 } else {
-                    dispose();
-                }
-            });
-            dialog.addWindowListener(new java.awt.event.WindowAdapter() {
-                @Override
-                public void windowClosing(java.awt.event.WindowEvent e) {
-                    if (importing) {
-                        cancelRequested.set(true);
-                        cancelButton.setEnabled(false);
-                        hintLabel.setText("Cancelling import…");
-                    } else {
-                        dispose();
-                    }
-                }
-
-                @Override
-                public void windowClosed(java.awt.event.WindowEvent e) {
                     dispose();
                 }
             });
@@ -379,8 +401,7 @@ public final class ForeignImportWizardDialog {
                             hintLabel.setText("Connection failed: "
                                     + (cause.getMessage() == null ? cause.toString() : cause.getMessage()));
                             updateImportEnabled();
-                            JOptionPane.showMessageDialog(dialog, hintLabel.getText(), "Connection failed",
-                                    JOptionPane.ERROR_MESSAGE);
+                            Dialogs.showError(dialog, "Connection Failed", hintLabel.getText());
                         }
                     } finally {
                         WaitCursor.pop();
@@ -615,9 +636,9 @@ public final class ForeignImportWizardDialog {
                             previewTable.setEnabled(false);
                             JScrollPane scroll = new JScrollPane(previewTable);
                             UiSizing.setPreferredSize(scroll, 720, 280);
-                            JOptionPane.showMessageDialog(dialog, scroll,
+                            Dialogs.showContent(dialog,
                                     "Preview: " + info.displayName() + " (first " + preview.rows().size() + " rows)",
-                                    JOptionPane.INFORMATION_MESSAGE);
+                                    scroll, "Close");
                         });
                     } catch (Exception e) {
                         SwingUtilities.invokeLater(() -> {
@@ -625,9 +646,8 @@ public final class ForeignImportWizardDialog {
                                 return;
                             }
                             updatePreviewButton();
-                            JOptionPane.showMessageDialog(dialog,
-                                    "Could not preview table: " + e.getMessage(),
-                                    "Preview failed", JOptionPane.ERROR_MESSAGE);
+                            Dialogs.showError(dialog, "Preview Failed",
+                                    "Could not preview table: " + e.getMessage());
                         });
                     }
                 });
@@ -657,10 +677,10 @@ public final class ForeignImportWizardDialog {
                     String key = keyOf(row.info);
                     List<ColumnMapping> mappings = mappingByTable.get(key);
                     if (mappings == null || mappings.isEmpty()) {
-                        JOptionPane.showMessageDialog(dialog,
-                                "Select table \"" + row.info().displayName()
-                                        + "\" to load its columns before importing.",
-                                "Foreign import", JOptionPane.WARNING_MESSAGE);
+                        hintLabel.setForeground(ThemeColors.errorForeground());
+                        hintLabel.setText("Select table \"" + row.info().displayName()
+                                + "\" to load its columns before importing.");
+                        Dialogs.focusComponent(tablesTable);
                         return;
                     }
                     List<ForeignImportConfig.ForeignColumnSpec> columns = new ArrayList<>();
@@ -673,8 +693,9 @@ public final class ForeignImportWizardDialog {
                     targets.add(row.targetName);
                 }
                 if (specs.isEmpty()) {
-                    JOptionPane.showMessageDialog(dialog, "Check at least one table to import.",
-                            "Foreign import", JOptionPane.WARNING_MESSAGE);
+                    hintLabel.setForeground(ThemeColors.errorForeground());
+                    hintLabel.setText("Check at least one table to import.");
+                    Dialogs.focusComponent(tablesTable);
                     return;
                 }
                 ForeignImportConfig config = new ForeignImportConfig(specs);
@@ -689,8 +710,8 @@ public final class ForeignImportWizardDialog {
                 }
                 beginImport(config, targets);
             } catch (RuntimeException e) {
-                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Invalid foreign import configuration",
-                        JOptionPane.WARNING_MESSAGE);
+                hintLabel.setForeground(ThemeColors.errorForeground());
+                hintLabel.setText(e.getMessage() == null ? "Invalid foreign import configuration" : e.getMessage());
             }
         }
 
@@ -752,10 +773,11 @@ public final class ForeignImportWizardDialog {
                         cancelButton.setText("Cancel");
                         updateImportEnabled();
                         updatePreviewButton();
-                        JOptionPane.showMessageDialog(dialog, sb.toString(),
-                                result.cancelled() ? "Import cancelled" : "Foreign import failed",
-                                result.cancelled() ? JOptionPane.INFORMATION_MESSAGE
-                                        : JOptionPane.ERROR_MESSAGE);
+                        if (result.cancelled()) {
+                            Dialogs.showMessage(dialog, "Import Cancelled", sb.toString());
+                        } else {
+                            Dialogs.showError(dialog, "Foreign Import Failed", sb.toString());
+                        }
                     }, error -> {
                         importing = false;
                         progressBar.setIndeterminate(false);
@@ -770,8 +792,7 @@ public final class ForeignImportWizardDialog {
                         cancelButton.setText("Cancel");
                         updateImportEnabled();
                         updatePreviewButton();
-                        JOptionPane.showMessageDialog(dialog, error, "Foreign import failed",
-                                JOptionPane.ERROR_MESSAGE);
+                        Dialogs.showError(dialog, "Foreign Import Failed", error);
                     });
         }
     }

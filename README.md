@@ -47,8 +47,9 @@ everything since the last successful Save while the original file remains untouc
   read-only and session-local; see `docs/table-diff.md`.
 - **Table and index management**: modify tables through a safe copy/swap flow that preserves
   constraints and metadata, or rename/delete tables and manage user indexes.
-- **Desktop integration**: explorer tree, closable tabs, light/dark themes, configurable global
-  and per-file defaults, with JSON-based configuration and UI state.
+- **Desktop integration**: resizable explorer tree, closable tabs with Ctrl/Cmd+W, light/dark
+  themes, immediate-effect Connections/Drivers managers under Tools, configurable global and
+  per-file defaults, and persisted split panes, with JSON-based configuration and UI state.
 - **Bundled documentation**: offline docs browser (Help → Documentation or F1) with table of
   contents, full-text search with snippets and in-page highlighting, cross-page links and
   saved window state.
@@ -95,6 +96,8 @@ and atomic-save lifecycle.
 | Exit | Ctrl/Cmd+Q |
 | New Table / Import CSV | Table → New Table… / File → Import → CSV/TSV… |
 | Settings… | Ctrl/Cmd+, |
+| Connections / Drivers managers | Tools → Connections… / Tools → Drivers… |
+| Close active tab | Ctrl/Cmd+W |
 | Toggle Explorer / SQL console dock | Alt+E / Alt+S |
 | Zoom UI in / out | Ctrl+mouse wheel up/down, Ctrl+numpad +/−, or View → Zoom |
 | Select an exact zoom level (50%–200%) | View → Zoom |
@@ -109,7 +112,9 @@ and atomic-save lifecycle.
 | Set selected cell to NULL | Ctrl/Cmd+0 or context menu |
 | Add row / delete selected rows | Insert / Delete or toolbar buttons |
 | Sort header | Click header (Shift-click for multi-sort priority) |
-| Column filter | Click funnel icon in the rightmost 22 px of a header |
+| Column filter | Click funnel icon in the rightmost 22 px of a header, or Alt+Down / Ctrl/Cmd+Shift+F on the active column |
+| Open Explorer item / context menu | Enter / Shift+F10 (or context-menu key) |
+| Open selected view or pivot in managers | Enter (or double-click) |
 | Manage views | Table → Manage Views… (or toolbar Views… on a table tab) |
 | New / manage pivots | Pivot menu or toolbar Pivot… on a table/view tab |
 | Compare tables | Table → Compare Tables… or Compare with… on a table/view tab or explorer node |

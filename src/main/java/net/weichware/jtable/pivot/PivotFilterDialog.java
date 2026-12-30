@@ -5,7 +5,13 @@ import net.weichware.jtable.grid.GridTuning;
 import net.weichware.jtable.model.StyleOperator;
 import net.weichware.jtable.storage.Workspace;
 
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.FilterValueListView;
+import net.weichware.jtable.ui.FormLayout;
+import net.weichware.jtable.ui.DialogButtons;
+import net.weichware.jtable.ui.ThemeColors;
 import net.weichware.jtable.ui.UiSizing;
+import net.weichware.jtable.ui.WrapLayout;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -58,9 +64,7 @@ public final class PivotFilterDialog {
                                              Function<PivotSpec.FieldFilter, String> validator) {
         PivotSpec.FieldFilter initial = spec.fieldFilters().getOrDefault(field,
                 PivotSpec.FieldFilter.inactive(field));
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Filter: " + field, JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(parent, "Filter: " + field);
 
         JComboBox<String> modeCombo = new JComboBox<>(new String[]{"All values", "Include selected values",
                 "Exclude selected values"});
@@ -68,14 +72,9 @@ public final class PivotFilterDialog {
             modeCombo.setSelectedIndex(initial.exclude() ? 2 : 1);
         }
         JTextField searchField = new JTextField();
-        JPanel listPanel = new JPanel();
-        listPanel.setLayout(new BoxLayout(listPanel, BoxLayout.Y_AXIS));
-        JScrollPane scroll = new JScrollPane(listPanel);
-        UiSizing.setPreferredSize(scroll, 340, 230);
-
         JLabel hintLabel = new JLabel(" ");
         JLabel messageLabel = new JLabel(" ");
-        messageLabel.setForeground(new java.awt.Color(180, 60, 40));
+        messageLabel.setForeground(ThemeColors.errorForeground());
 
         Set<String> selectedKeys = new LinkedHashSet<>();
         if (initial.selectionActive()) {
@@ -87,11 +86,12 @@ public final class PivotFilterDialog {
         boolean[] hasNull = {false};
         boolean[] listable = {true};
 
-        JButton selectAll = new JButton("Select All");
-        JButton selectNone = new JButton("Select None");
         JButton clear = new JButton("Clear Filter");
         JButton cancel = new JButton("Cancel");
         JButton apply = new JButton("Apply");
+        clear.setMnemonic(java.awt.event.KeyEvent.VK_F);
+        apply.setMnemonic(java.awt.event.KeyEvent.VK_P);
+        cancel.setMnemonic(java.awt.event.KeyEvent.VK_C);
 
         JComboBox<String> operatorCombo = new JComboBox<>();
         operatorCombo.addItem(NONE_OPERATOR);
@@ -122,8 +122,8 @@ public final class PivotFilterDialog {
             int mode = modeCombo.getSelectedIndex();
             boolean listEnabled = mode != 0;
             searchField.setEnabled(listEnabled && listable[0]);
-            selectAll.setEnabled(listEnabled && listable[0] && !truncated[0]);
-            selectNone.setEnabled(listEnabled && listable[0]);
+            searchField.setToolTipText(listEnabled && listable[0] ? null
+                    : "Choose Include or Exclude selected values to search the list");
             StringBuilder hint = new StringBuilder("<html>");
             if (!listable[0]) {
                 hint.append("This type cannot be listed; only conditions and NULL filtering are available.");
@@ -148,43 +148,81 @@ public final class PivotFilterDialog {
             messageLabel.setText(" ");
         };
 
+        FilterValueListView view = new FilterValueListView(new FilterValueListView.Adapter() {
+            @Override
+            public boolean listable() {
+                return listable[0];
+            }
+
+            @Override
+            public boolean truncated() {
+                return truncated[0];
+            }
+
+            @Override
+            public boolean listEnabled() {
+                return modeCombo.getSelectedIndex() != 0;
+            }
+
+            @Override
+            public boolean hasNull() {
+                return hasNull[0];
+            }
+
+            @Override
+            public boolean nullSelected() {
+                return nullSelected[0];
+            }
+
+            @Override
+            public boolean nullEnabled() {
+                return modeCombo.getSelectedIndex() != 0 || operatorSelectedIsNull(operatorCombo);
+            }
+
+            @Override
+            public List<FilterValueListView.ValueItem> values() {
+                return known.values().stream()
+                        .map(item -> new FilterValueListView.ValueItem(item.key(), item.value(),
+                                item.displayText()))
+                        .toList();
+            }
+
+            @Override
+            public boolean isSelected(String key) {
+                return selectedKeys.contains(key);
+            }
+
+            @Override
+            public void toggleNull() {
+                nullSelected[0] = !nullSelected[0];
+            }
+
+            @Override
+            public boolean toggleValue(String key, Object typedValue) {
+                if (selectedKeys.contains(key)) {
+                    selectedKeys.remove(key);
+                    return false;
+                }
+                selectedKeys.add(key);
+                return true;
+            }
+
+            @Override
+            public void selectAll() {
+                selectedKeys.addAll(known.keySet());
+            }
+
+            @Override
+            public void selectNone() {
+                selectedKeys.clear();
+                nullSelected[0] = false;
+            }
+        }, updateFooter);
         Runnable rebuildList = () -> {
-            listPanel.removeAll();
-            boolean listEnabled = modeCombo.getSelectedIndex() != 0;
-            if (!listable[0]) {
-                listPanel.add(new JLabel("No value list is available for this column type."));
-            }
-            if (hasNull[0]) {
-                JCheckBox nullBox = new JCheckBox("(NULL)", nullSelected[0]);
-                nullBox.setEnabled(listEnabled || operatorSelectedIsNull(operatorCombo));
-                nullBox.addActionListener(e -> {
-                    nullSelected[0] = nullBox.isSelected();
-                    updateFooter.run();
-                });
-                listPanel.add(nullBox);
-            }
-            for (PivotDistinctService.ValueItem item : known.values()) {
-                JCheckBox box = new JCheckBox(item.displayText(), selectedKeys.contains(item.key()));
-                box.setEnabled(listEnabled);
-                box.setToolTipText(item.displayText());
-                box.addActionListener(e -> {
-                    if (box.isSelected()) {
-                        selectedKeys.add(item.key());
-                    } else {
-                        selectedKeys.remove(item.key());
-                    }
-                    updateFooter.run();
-                });
-                listPanel.add(box);
-            }
-            if (known.isEmpty() && !hasNull[0] && listable[0]) {
-                listPanel.add(new JLabel("No values match the current filters/search."));
-            }
-            listPanel.add(Box.createVerticalGlue());
-            listPanel.revalidate();
-            listPanel.repaint();
+            view.rebuild();
             updateFooter.run();
         };
+        operatorCombo.addActionListener(e -> rebuildList.run());
 
         AtomicLong requestSeq = new AtomicLong();
         AtomicReference<Future<?>> activeFuture = new AtomicReference<>();
@@ -254,15 +292,6 @@ public final class PivotFilterDialog {
             }
             rebuildList.run();
         });
-        selectAll.addActionListener(e -> {
-            selectedKeys.addAll(known.keySet());
-            rebuildList.run();
-        });
-        selectNone.addActionListener(e -> {
-            selectedKeys.clear();
-            nullSelected[0] = false;
-            rebuildList.run();
-        });
         clear.addActionListener(e -> {
             selectedKeys.clear();
             nullSelected[0] = false;
@@ -287,8 +316,9 @@ public final class PivotFilterDialog {
                     selected, selectionActive && nullSelected[0], condition);
             String error = validator == null ? null : validator.apply(filter);
             if (error != null) {
-                messageLabel.setText(error);
-                JOptionPane.showMessageDialog(dialog, error, "Invalid filter", JOptionPane.WARNING_MESSAGE);
+                messageLabel.setText(error == null ? " " : error);
+                hintLabel.setText("<html><b>Fix the highlighted filter settings and try again.</b></html>");
+                Dialogs.focusComponent(literal1.isEnabled() ? literal1 : operatorCombo);
                 return;
             }
             dialog.getRootPane().putClientProperty("filter", filter);
@@ -296,7 +326,7 @@ public final class PivotFilterDialog {
             dialog.dispose();
         });
 
-        JPanel conditionPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        JPanel conditionPanel = new JPanel(new WrapLayout(FlowLayout.LEFT, UiSizing.px(4), UiSizing.px(2)));
         conditionPanel.add(new JLabel("Condition:"));
         conditionPanel.add(operatorCombo);
         conditionPanel.add(new JLabel("Value:"));
@@ -304,37 +334,18 @@ public final class PivotFilterDialog {
         conditionPanel.add(new JLabel("And:"));
         conditionPanel.add(literal2);
 
-        JPanel top = new JPanel(new GridBagLayout());
+        FormLayout top = new FormLayout();
         top.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
-        GridBagConstraints gc = new GridBagConstraints();
-        UiSizing.setInsets(gc, 2, 4, 2, 4);
-        gc.anchor = GridBagConstraints.WEST;
-        gc.fill = GridBagConstraints.HORIZONTAL;
-        gc.gridx = 0;
-        gc.gridy = 0;
-        top.add(new JLabel("Values:"), gc);
-        gc.gridx = 1;
-        gc.weightx = 1;
-        top.add(modeCombo, gc);
-        gc.gridx = 0;
-        gc.gridy = 1;
-        gc.weightx = 0;
-        top.add(new JLabel("Search:"), gc);
-        gc.gridx = 1;
-        gc.weightx = 1;
-        top.add(searchField, gc);
-        gc.gridx = 0;
-        gc.gridy = 2;
-        gc.gridwidth = 2;
-        top.add(conditionPanel, gc);
+        top.addRow("mode", "Values:", modeCombo, null);
+        top.addRow("search", "Search:", searchField, null);
+        top.addFullRow(conditionPanel);
+        top.addFullRow(new JLabel("Condition uses the selected operator and value(s); leave operator as (none) for value-only filters."));
 
-        JPanel selectRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        selectRow.add(selectAll);
-        selectRow.add(selectNone);
-        JPanel actionRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        actionRow.add(clear);
-        actionRow.add(cancel);
-        actionRow.add(apply);
+        JPanel selectRow = view.selectionBar();
+        JPanel actionRow = DialogButtons.panel(
+                DialogButtons.primary(apply),
+                DialogButtons.secondary(clear),
+                DialogButtons.cancel(cancel));
         JPanel buttons = new JPanel(new BorderLayout());
         buttons.setBorder(UiSizing.emptyBorder(2, 8, 8, 8));
         buttons.add(selectRow, BorderLayout.WEST);
@@ -348,13 +359,17 @@ public final class PivotFilterDialog {
 
         JPanel content = new JPanel(new BorderLayout());
         content.add(top, BorderLayout.NORTH);
-        content.add(scroll, BorderLayout.CENTER);
+        content.add(view, BorderLayout.CENTER);
         JPanel south = new JPanel(new BorderLayout());
         south.add(info, BorderLayout.NORTH);
         south.add(buttons, BorderLayout.SOUTH);
         content.add(south, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        dialog.pack();
+        DialogButtons.setDefaultButton(dialog.getRootPane(), apply);
+        Dialogs.installKeyboard(dialog.getRootPane(), apply, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(440, 380),
+                UiSizing.logicalDimension(600, 560));
+        Dialogs.firstFocus(dialog, modeCombo);
         dialog.setLocationRelativeTo(parent);
         dialog.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override
@@ -368,7 +383,9 @@ public final class PivotFilterDialog {
         });
 
         reload.run();
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
         if (Boolean.TRUE.equals(dialog.getRootPane().getClientProperty("applied"))) {
             Object result = dialog.getRootPane().getClientProperty("filter");
             if (result instanceof PivotSpec.FieldFilter filter) {

@@ -4,7 +4,13 @@ import net.weichware.jtable.app.AppContext;
 import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.model.ColumnMeta;
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.DialogButtons;
+import net.weichware.jtable.ui.FormLayout;
+import net.weichware.jtable.ui.TableSupport;
+import net.weichware.jtable.ui.ThemeColors;
 import net.weichware.jtable.ui.UiSizing;
+import net.weichware.jtable.ui.WrapLayout;
 import net.weichware.jtable.views.ViewDefinition;
 
 import javax.swing.AbstractCellEditor;
@@ -100,7 +106,10 @@ public final class DiffSetupDialog extends JDialog implements DiffSetupControlle
             }
         });
         refreshAll();
-        pack();
+        DialogButtons.setDefaultButton(getRootPane(), compareButton);
+        Dialogs.installKeyboard(getRootPane(), compareButton, this::cancelAndClose);
+        UiSizing.fitWindow(this, UiSizing.logicalDimension(760, 520), UiSizing.logicalDimension(1100, 700));
+        Dialogs.firstFocus(this, sourceACombo);
         setLocationRelativeTo(owner);
     }
 
@@ -119,8 +128,7 @@ public final class DiffSetupDialog extends JDialog implements DiffSetupControlle
         } else {
             List<DiffSource> available = controller.availableSources();
             if (available.isEmpty()) {
-                JOptionPane.showMessageDialog(parent, "No base tables are available to compare.",
-                        "Compare Tables", JOptionPane.WARNING_MESSAGE);
+                Dialogs.showMessage(parent, "Compare Tables", "No base tables are available to compare.");
                 return;
             }
             DiffSource a = sourceA != null ? sourceA : available.get(0);
@@ -162,46 +170,57 @@ public final class DiffSetupDialog extends JDialog implements DiffSetupControlle
     }
 
     private void buildUi() {
-        JPanel content = new JPanel(new BorderLayout(6, 6));
+        JPanel content = new JPanel(new BorderLayout(UiSizing.px(6), UiSizing.px(6)));
         content.setBorder(UiSizing.emptyBorder(8, 8, 8, 8));
-        JPanel top = new JPanel(new GridBagLayout());
-        GridBagConstraints gc = new GridBagConstraints();
-        gc.insets = new Insets(2, 3, 2, 3);
-        gc.anchor = GridBagConstraints.WEST;
-        gc.fill = GridBagConstraints.HORIZONTAL;
-        int row = 0;
-        addRow(top, gc, row++, "Table A:", sourceACombo, "Table B:", sourceBCombo);
-        addRow(top, gc, row++, "Name:", nameField, "Saved:", definitionCombo);
-        JPanel defButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
-        defButtons.add(loadButton);
-        defButtons.add(saveButton);
-        defButtons.add(saveAsButton);
-        defButtons.add(renameButton);
-        defButtons.add(deleteButton);
-        addWide(top, gc, row++, defButtons);
-        JPanel presetPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
-        presetPanel.add(new JLabel("Preset:"));
-        presetPanel.add(presetCombo);
-        presetPanel.add(applyPresetButton);
-        presetPanel.add(savePresetButton);
-        presetPanel.add(deletePresetButton);
-        presetPanel.add(autoMatchButton);
-        presetPanel.add(removeRuleButton);
-        addWide(top, gc, row++, presetPanel);
+        FormLayout definitionForm = new FormLayout();
+        definitionForm.setBorder(UiSizing.emptyBorder(4, 6, 4, 6));
+        definitionForm.addRow("tableA", "Table A:", sourceACombo, null);
+        definitionForm.addRow("tableB", "Table B:", sourceBCombo, null);
+        JPanel savedRow = new JPanel(new WrapLayout(FlowLayout.LEFT, UiSizing.px(4), UiSizing.px(2)));
+        savedRow.add(definitionCombo);
+        savedRow.add(loadButton);
+        savedRow.add(saveButton);
+        savedRow.add(saveAsButton);
+        savedRow.add(renameButton);
+        savedRow.add(deleteButton);
+        definitionForm.addRow("saved", "Saved:", savedRow, null);
+        definitionForm.addRow("name", "Name:", nameField, null);
+        JPanel definitionSection = new JPanel(new BorderLayout());
+        definitionSection.setBorder(BorderFactory.createTitledBorder("Definition"));
+        definitionSection.add(definitionForm, BorderLayout.CENTER);
 
+        FormLayout presetForm = new FormLayout();
+        presetForm.setBorder(UiSizing.emptyBorder(4, 6, 4, 6));
+        JPanel presetRow = new JPanel(new WrapLayout(FlowLayout.LEFT, UiSizing.px(4), UiSizing.px(2)));
+        presetRow.add(presetCombo);
+        presetRow.add(applyPresetButton);
+        presetRow.add(savePresetButton);
+        presetRow.add(deletePresetButton);
+        presetRow.add(autoMatchButton);
+        presetRow.add(removeRuleButton);
+        presetForm.addRow("preset", "Preset:", presetRow, null);
+        JPanel presetSection = new JPanel(new BorderLayout());
+        presetSection.setBorder(BorderFactory.createTitledBorder("Preset and column rules"));
+        presetSection.add(presetForm, BorderLayout.CENTER);
+
+        JPanel top = new JPanel(new BorderLayout(UiSizing.px(6), UiSizing.px(4)));
+        top.add(definitionSection, BorderLayout.NORTH);
+        top.add(presetSection, BorderLayout.SOUTH);
         content.add(top, BorderLayout.NORTH);
         configureRulesTable();
-        content.add(new JScrollPane(rulesTable), BorderLayout.CENTER);
+        JScrollPane rulesScroll = new JScrollPane(rulesTable,
+                javax.swing.ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        content.add(rulesScroll, BorderLayout.CENTER);
 
         JPanel bottom = new JPanel(new BorderLayout());
         JPanel labels = new JPanel(new java.awt.GridLayout(2, 1));
         labels.add(statusLabel);
-        warningLabel.setForeground(new java.awt.Color(160, 80, 0));
+        warningLabel.setForeground(ThemeColors.warningForeground());
         labels.add(warningLabel);
         bottom.add(labels, BorderLayout.CENTER);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 2));
-        buttons.add(cancelButton);
-        buttons.add(compareButton);
+        JPanel buttons = DialogButtons.panel(
+                DialogButtons.primary(compareButton), DialogButtons.cancel(cancelButton));
         bottom.add(buttons, BorderLayout.EAST);
         content.add(bottom, BorderLayout.SOUTH);
         setContentPane(content);
@@ -282,10 +301,9 @@ public final class DiffSetupDialog extends JDialog implements DiffSetupControlle
     }
 
     private void configureRulesTable() {
-        rulesTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        rulesTable.setRowHeight(24);
+        TableSupport.configure(rulesTable, true);
+        rulesTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
         rulesTable.setFillsViewportHeight(true);
-        rulesTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
         TableColumn bColumn = rulesTable.getColumnModel().getColumn(RuleTableModel.COL_B);
         DefaultCellEditor bEditor = new DefaultCellEditor(new JComboBox<String>());
         bEditor.setClickCountToStart(1);
@@ -297,7 +315,7 @@ public final class DiffSetupDialog extends JDialog implements DiffSetupControlle
         modeColumn.setCellEditor(modeEditor);
         int[] widths = {160, 160, 48, 60, 88, 170, 80, 80, 95, 150};
         for (int i = 0; i < widths.length && i < rulesTable.getColumnCount(); i++) {
-            rulesTable.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+            UiSizing.setColumnPreferredWidth(rulesTable.getColumnModel().getColumn(i), widths[i]);
         }
     }
 
@@ -437,8 +455,7 @@ public final class DiffSetupDialog extends JDialog implements DiffSetupControlle
     }
 
     private boolean confirmOverwrite(String message) {
-        return JOptionPane.showConfirmDialog(this, message + "\nOverwrite?", "Confirm Overwrite",
-                JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION;
+        return Dialogs.confirmDestructive(this, "Confirm Overwrite", message + "\nOverwrite?", "Overwrite");
     }
 
     private void doRename() {
@@ -458,9 +475,8 @@ public final class DiffSetupDialog extends JDialog implements DiffSetupControlle
         if (config == null || config.sourceA() == null || selected == null) {
             return;
         }
-        if (JOptionPane.showConfirmDialog(this, "Delete diff definition \"" + selected + "\"?",
-                "Delete Diff Definition", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
-                != JOptionPane.YES_OPTION) {
+        if (!Dialogs.confirmDestructive(this, "Delete Diff Definition",
+                "Delete diff definition \"" + selected + "\"?", "Delete")) {
             return;
         }
         try {
@@ -490,10 +506,12 @@ public final class DiffSetupDialog extends JDialog implements DiffSetupControlle
 
     private void doSavePreset() {
         String suggested = nameField.getText().isBlank() ? "Preset" : nameField.getText().trim();
-        String name = JOptionPane.showInputDialog(this, "Global preset name:", suggested);
-        if (name == null) {
+        java.util.Optional<String> input = Dialogs.promptText(this, "Save Global Preset",
+                "Global preset name:", suggested, value -> value.isBlank() ? "Enter a preset name." : null);
+        if (input.isEmpty()) {
             return;
         }
+        String name = input.get();
         try {
             if (!controller.savePreset(name, false)) {
                 statusLabel.setText(controller.validationError() == null
@@ -518,9 +536,8 @@ public final class DiffSetupDialog extends JDialog implements DiffSetupControlle
         if (selected == null) {
             return;
         }
-        if (JOptionPane.showConfirmDialog(this, "Delete global diff preset \"" + selected + "\"?",
-                "Delete Preset", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
-                != JOptionPane.YES_OPTION) {
+        if (!Dialogs.confirmDestructive(this, "Delete Preset",
+                "Delete global diff preset \"" + selected + "\"?", "Delete")) {
             return;
         }
         controller.deletePreset(selected.toString());
@@ -610,9 +627,9 @@ public final class DiffSetupDialog extends JDialog implements DiffSetupControlle
     }
 
     private void showError(String message) {
+        statusLabel.setForeground(ThemeColors.errorForeground());
         statusLabel.setText(message == null ? "Error" : message);
-        JOptionPane.showMessageDialog(this, message == null ? "Error" : message, "Table Diff",
-                JOptionPane.WARNING_MESSAGE);
+        warningLabel.setText(message == null ? " " : "<html>" + escapeHtml(message) + "</html>");
     }
 
     private void cancelAndClose() {

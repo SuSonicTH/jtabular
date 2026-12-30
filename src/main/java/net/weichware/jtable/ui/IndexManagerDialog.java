@@ -45,19 +45,14 @@ public final class IndexManagerDialog {
 
     public static void show(Component parent, AppContext context, TableTab tab) {
         if (tab == null || !tab.isEditableSource() || tab.currentView() != null) {
-            JOptionPane.showMessageDialog(parent, "Select an editable base table first.", "Index Manager",
-                    JOptionPane.INFORMATION_MESSAGE);
+            Dialogs.showMessage(parent, "Index Manager", "Select an editable base table first.");
             return;
         }
         TableRef ref = tab.ref();
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Index Manager: " + ref.displayName(),
-                JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(parent, "Index Manager: " + ref.displayName());
         IndexTableModel model = new IndexTableModel();
         JTable table = new JTable(model);
-        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        UiSizing.setRowHeight(table, 22);
+        TableSupport.configure(table, true);
         UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(0), 220);
         UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(1), 70);
         UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(2), 300);
@@ -73,8 +68,7 @@ public final class IndexManagerDialog {
         buttons.add(createButton);
         buttons.add(dropButton);
         buttons.add(refreshButton);
-        JPanel rightButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 2));
-        rightButtons.add(closeButton);
+        JPanel rightButtons = DialogButtons.panel(DialogButtons.cancel(closeButton));
         JPanel south = new JPanel(new BorderLayout());
         south.setBorder(UiSizing.emptyBorder(4, 8, 8, 8));
         south.add(buttons, BorderLayout.WEST);
@@ -105,14 +99,12 @@ public final class IndexManagerDialog {
             }
             IndexInfo index = model.indexes.get(row);
             if (index.primaryKey() || index.generated()) {
-                JOptionPane.showMessageDialog(dialog, "Primary-key/system indexes cannot be dropped.",
-                        "Index Manager", JOptionPane.WARNING_MESSAGE);
+                Dialogs.showMessage(dialog, "Index Manager",
+                        "Primary-key/system indexes cannot be dropped.");
                 return;
             }
-            int confirm = JOptionPane.showConfirmDialog(dialog,
-                    "Drop index \"" + index.name() + "\"?", "Drop index",
-                    JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-            if (confirm != JOptionPane.YES_OPTION) {
+            if (!Dialogs.confirmDestructive(dialog, "Drop Index",
+                    "Drop index \"" + index.name() + "\"?", "Drop")) {
                 return;
             }
             dropButton.setEnabled(false);
@@ -124,8 +116,7 @@ public final class IndexManagerDialog {
                 refresh.accept("Dropped index \"" + index.name() + "\"");
             }, failure -> {
                 if (!disposed[0] && dialog.isDisplayable()) {
-                    JOptionPane.showMessageDialog(dialog, failure.message(), "Could not drop index",
-                            JOptionPane.ERROR_MESSAGE);
+                    Dialogs.showError(dialog, "Could Not Drop Index", failure.message());
                     updateButtons(model, table, dropButton);
                 }
             });
@@ -139,9 +130,15 @@ public final class IndexManagerDialog {
         dialog.getContentPane().add(south, BorderLayout.SOUTH);
         updateButtons(model, table, dropButton);
         refresh.accept(null);
-        UiSizing.setWindowSize(dialog, 760, 420);
+        DialogButtons.setDefaultButton(dialog.getRootPane(), closeButton);
+        Dialogs.installKeyboard(dialog.getRootPane(), closeButton, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(560, 340),
+                UiSizing.logicalDimension(780, 480));
+        Dialogs.firstFocus(dialog, table);
         dialog.setLocationRelativeTo(parent);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 
     private static void loadIndexes(AppContext context, TableRef ref, IndexTableModel model,
@@ -192,8 +189,7 @@ public final class IndexManagerDialog {
     private static void showCreateDialog(JDialog owner, AppContext context, TableTab tab,
                                          java.util.function.Consumer<String> onCreated,
                                          JLabel managerStatus, java.util.function.Consumer<String> refreshManager) {
-        JDialog dialog = new JDialog(owner, "Create Index", JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(owner, "Create Index");
         TableRef ref = tab.ref();
         JTextField nameField = new JTextField("ix_" + ref.name().toLowerCase(Locale.ROOT) + "_1", 24);
         JCheckBox uniqueCheck = new JCheckBox("Unique index");
@@ -204,7 +200,7 @@ public final class IndexManagerDialog {
         JComboBox<String> availableCombo = new JComboBox<>(columnNames.toArray(new String[0]));
         IndexColumnModel columnModel = new IndexColumnModel();
         JTable selectedTable = new JTable(columnModel);
-        UiSizing.setRowHeight(selectedTable, 22);
+        TableSupport.configure(selectedTable, true);
         UiSizing.setColumnPreferredWidth(selectedTable.getColumnModel().getColumn(0), 180);
         UiSizing.setColumnPreferredWidth(selectedTable.getColumnModel().getColumn(1), 70);
         JButton addColumn = new JButton("Add →");
@@ -243,9 +239,8 @@ public final class IndexManagerDialog {
         center.add(columnsPanel, BorderLayout.CENTER);
         center.add(hint, BorderLayout.SOUTH);
         form.add(center, BorderLayout.CENTER);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        buttons.add(saveButton);
-        buttons.add(cancelButton);
+        JPanel buttons = DialogButtons.panel(
+                DialogButtons.primary(saveButton), DialogButtons.cancel(cancelButton));
         JPanel south = new JPanel(new BorderLayout());
         south.setBorder(UiSizing.emptyBorder(4, 8, 8, 8));
         south.add(buttons, BorderLayout.EAST);
@@ -295,16 +290,21 @@ public final class IndexManagerDialog {
                             return;
                         }
                         saveButton.setEnabled(true);
-                        JOptionPane.showMessageDialog(dialog, failure.message(), "Could not create index",
-                                JOptionPane.ERROR_MESSAGE);
+                        Dialogs.showError(dialog, "Could Not Create Index", failure.message());
                     });
         });
         dialog.getContentPane().setLayout(new BorderLayout());
         dialog.getContentPane().add(form, BorderLayout.CENTER);
         dialog.getContentPane().add(south, BorderLayout.SOUTH);
-        UiSizing.setWindowSize(dialog, 640, 380);
+        DialogButtons.setDefaultButton(dialog.getRootPane(), saveButton);
+        Dialogs.installKeyboard(dialog.getRootPane(), saveButton, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(480, 320),
+                UiSizing.logicalDimension(640, 420));
+        Dialogs.firstFocus(dialog, nameField);
         dialog.setLocationRelativeTo(owner);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 
     private static final class IndexColumnRow {

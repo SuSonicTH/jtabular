@@ -18,7 +18,10 @@ import net.weichware.jtable.model.TypeConverter;
 import net.weichware.jtable.query.ResultMaterializer;
 import net.weichware.jtable.storage.Workspace;
 
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.ThemeColors;
 import net.weichware.jtable.ui.UiSizing;
+import net.weichware.jtable.ui.WrapLayout;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -261,6 +264,16 @@ public final class PivotTab {
         }
     }
 
+    /** Reapplies theme-aware label colours after a light/dark switch. */
+    public void refreshAppearance() {
+        errorLabel.setForeground(ThemeColors.errorForeground());
+        noticeLabel.setForeground(ThemeColors.warningForeground());
+        statusLabel.setForeground(ThemeColors.mutedForeground());
+        errorLabel.repaint();
+        noticeLabel.repaint();
+        component().repaint();
+    }
+
     /** Re-renders after project/workspace display settings change without re-querying. */
     public void onWorkspaceSaved() {
         if (disposed) {
@@ -296,9 +309,9 @@ public final class PivotTab {
     private void buildUi() {
         titleLabel.setFont(titleLabel.getFont().deriveFont(Font.BOLD));
         statusLabel.setBorder(UiSizing.emptyBorder(2, 8, 2, 8));
-        errorLabel.setForeground(new Color(170, 40, 30));
+        errorLabel.setForeground(ThemeColors.errorForeground());
         errorLabel.setBorder(UiSizing.emptyBorder(2, 8, 2, 8));
-        noticeLabel.setForeground(new Color(100, 90, 30));
+        noticeLabel.setForeground(ThemeColors.warningForeground());
         noticeLabel.setBorder(UiSizing.emptyBorder(2, 8, 2, 8));
 
         refreshButton.addActionListener(e -> refresh());
@@ -317,9 +330,8 @@ public final class PivotTab {
             }
         });
 
-        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
+        JPanel toolbar = new JPanel(new WrapLayout(FlowLayout.LEFT, UiSizing.px(6), UiSizing.px(3)));
         toolbar.add(titleLabel);
-        toolbar.add(new JLabel("  "));
         toolbar.add(layoutCombo);
         toolbar.add(refreshButton);
         toolbar.add(copyButton);
@@ -834,39 +846,27 @@ public final class PivotTab {
             showError(structural);
             return;
         }
-        String name = null;
-        while (true) {
-            String suggested = name == null ? "Pivot 1" : name;
-            String input = (String) JOptionPane.showInputDialog(panel, "Pivot name:", "Save Pivot",
-                    JOptionPane.PLAIN_MESSAGE, null, null, suggested);
-            if (input == null) {
-                return;
-            }
-            String trial = input.trim();
-            String nameError = PivotDefinition.validateName(trial);
-            if (nameError != null) {
-                JOptionPane.showMessageDialog(panel, nameError, "Invalid pivot name",
-                        JOptionPane.WARNING_MESSAGE);
-                name = trial;
-                continue;
-            }
-            boolean exists;
-            try {
-                exists = workspace.withConnection(c -> PivotRepository.exists(c, source.table(), trial));
-            } catch (RuntimeException e) {
-                showError(messageOf(e));
-                return;
-            }
-            if (exists) {
-                JOptionPane.showMessageDialog(panel, "A pivot named \"" + trial
-                        + "\" already exists for this table.", "Pivot name",
-                        JOptionPane.WARNING_MESSAGE);
-                name = trial;
-                continue;
-            }
-            name = trial;
-            break;
+        java.util.Optional<String> input = Dialogs.promptText(panel, "Save Pivot", "Pivot name:", "Pivot 1",
+                trial -> {
+                    String nameError = PivotDefinition.validateName(trial);
+                    if (nameError != null) {
+                        return nameError;
+                    }
+                    try {
+                        boolean exists = workspace.withConnection(c ->
+                                PivotRepository.exists(c, source.table(), trial));
+                        if (exists) {
+                            return "A pivot named \"" + trial + "\" already exists for this table.";
+                        }
+                    } catch (RuntimeException e) {
+                        return messageOf(e);
+                    }
+                    return null;
+                });
+        if (input.isEmpty()) {
+            return;
         }
+        String name = input.get();
         PivotDefinition def = new PivotDefinition(source.table(), name, source.viewName(), spec);
         try {
             List<String> keys = result == null || result.isEmpty() ? List.of() : result.columnKeys();
@@ -888,8 +888,7 @@ public final class PivotTab {
                 context.status("Pivot \"" + name + "\" saved");
             }
         } catch (PivotService.PivotException e) {
-            JOptionPane.showMessageDialog(panel, e.getMessage(), "Could not save pivot",
-                    JOptionPane.ERROR_MESSAGE);
+            Dialogs.showError(panel, "Could Not Save Pivot", e.getMessage());
             showError(e.getMessage());
         }
     }
@@ -1124,8 +1123,7 @@ public final class PivotTab {
         try {
             drill = PivotSqlBuilder.drillSql(source, spec, formats, row.rowScope(), dc.column().colScope());
         } catch (RuntimeException e) {
-            JOptionPane.showMessageDialog(panel, e.getMessage(), "Cannot drill down",
-                    JOptionPane.WARNING_MESSAGE);
+            Dialogs.showMessage(panel, "Cannot Drill Down", e.getMessage());
             return;
         }
         String title = (pivotName == null ? "Pivot" : pivotName) + " detail — " + dc.column().title();
@@ -1379,9 +1377,9 @@ public final class PivotTab {
                     : header.getFont().deriveFont(Font.BOLD));
             setBackground(header.getBackground());
             setForeground(header.getForeground());
-            setPreferredSize(new Dimension(UiSizing.px(displayColumn == null ? 80 : displayColumn.width()),
-                    UiSizing.px(Math.max(23, result == null ? 23
-                            : Math.max(1, result.headerRows()) * 23))));
+            setPreferredSize(UiSizing.dimension(displayColumn == null ? 80 : displayColumn.width(),
+                    Math.max(23, result == null ? 23
+                            : Math.max(1, result.headerRows()) * 23)));
             return this;
         }
 
@@ -1449,7 +1447,7 @@ public final class PivotTab {
     private static final class UIManagerColor {
         static Color gridColor() {
             Color color = javax.swing.UIManager.getColor("Table.gridColor");
-            return color == null ? new Color(180, 180, 180) : color;
+            return color == null ? ThemeColors.mutedForeground() : color;
         }
     }
 }

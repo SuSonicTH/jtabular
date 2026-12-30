@@ -5,7 +5,7 @@ in read-only tabs.
 
 ## Open the console
 
-- Choose **View → SQL Console**, or
+- Choose **View → SQL Console** (Alt+S), or
 - Press **Alt+S**.
 
 The console opens as a dock below the table area. Toggle it again to hide it, or click its
@@ -51,3 +51,5 @@ The console detects destructive statements such as `SHUTDOWN`, `DROP ALL OBJECTS
 - notifies you that saved views were lost.
 
 If workspace recovery fails, jtabular offers to discard the project or reopen the original file.
+
+The SQL console dock is a resizable split pane; its divider position is remembered between sessions, and long error details are shown in a wrapping, copyable area inside the dock.

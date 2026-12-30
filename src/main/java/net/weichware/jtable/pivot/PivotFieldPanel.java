@@ -4,7 +4,9 @@ import net.weichware.jtable.config.DisplayFormats;
 import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.storage.Workspace;
 
+import net.weichware.jtable.ui.Dialogs;
 import net.weichware.jtable.ui.UiSizing;
+import net.weichware.jtable.ui.WrapLayout;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListModel;
 import javax.swing.DropMode;
@@ -122,7 +124,8 @@ public final class PivotFieldPanel extends JPanel {
         this.onChange = onChange == null ? s -> { } : onChange;
         this.allColumns = source.meta().columns();
         setBorder(UiSizing.emptyBorder(6, 6, 6, 6));
-        UiSizing.setPreferredSize(this, 310, 620);
+        UiSizing.setPreferredSize(this, 320, 620);
+        UiSizing.setMinimumSize(this, 280, 420);
 
         buildSourcePanel();
         buildAreaPanels();
@@ -164,6 +167,12 @@ public final class PivotFieldPanel extends JPanel {
         JButton addColumns = new JButton("Add to Columns");
         JButton addRows = new JButton("Add to Rows");
         JButton addValues = new JButton("Add to Values");
+        net.weichware.jtable.ui.DialogButtons.MnemonicAllocator mnemonics =
+                new net.weichware.jtable.ui.DialogButtons.MnemonicAllocator();
+        mnemonics.assign(addFilters);
+        mnemonics.assign(addColumns);
+        mnemonics.assign(addRows);
+        mnemonics.assign(addValues);
         addFilters.addActionListener(e -> addSelectedSourceField(Area.FILTERS));
         addColumns.addActionListener(e -> addSelectedSourceField(Area.COLUMNS));
         addRows.addActionListener(e -> addSelectedSourceField(Area.ROWS));
@@ -249,7 +258,7 @@ public final class PivotFieldPanel extends JPanel {
         JScrollPane scroll = new JScrollPane(list);
         UiSizing.setPreferredSize(scroll, 270, height);
         panel.add(scroll, BorderLayout.CENTER);
-        JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 3, 0));
+        JPanel buttonPanel = new JPanel(new WrapLayout(FlowLayout.LEFT, UiSizing.px(3), UiSizing.px(2)));
         for (JButton button : buttons) {
             if (button != null) {
                 UiSizing.setMargin(button, 1, 5, 1, 5);
@@ -409,8 +418,7 @@ public final class PivotFieldPanel extends JPanel {
     private void addSelectedSourceField(Area area) {
         FieldEntry entry = sourceList.getSelectedValue();
         if (entry == null) {
-            JOptionPane.showMessageDialog(this, "Select a source field first.", "Pivot",
-                    JOptionPane.INFORMATION_MESSAGE);
+            Dialogs.showMessage(this, "Pivot", "Select a source field first.");
             return;
         }
         addField(entry.name(), area, null);

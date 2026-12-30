@@ -13,7 +13,10 @@ import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.storage.Workspace;
 
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.DialogButtons;
 import net.weichware.jtable.ui.ExportOptionsTabs;
+import net.weichware.jtable.ui.FormLayout;
 import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -50,49 +53,51 @@ public final class PivotExportDialog {
 
     public static void show(Component parent, AppContext context, PivotTab tab) {
         if (tab == null || tab.result() == null || tab.result().isEmpty()) {
-            JOptionPane.showMessageDialog(parent, "There is no pivot result to export.", "Export",
-                    JOptionPane.INFORMATION_MESSAGE);
+            Dialogs.showMessage(parent, "Export", "There is no pivot result to export.");
             return;
         }
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Export Pivot", JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(parent, "Export Pivot");
 
         JTextField fileField = new JTextField(32);
         JButton browseButton = new JButton("Browse…");
         ExportOptionsTabs formatTabs = new ExportOptionsTabs(
                 "Include visible pivot header row(s)", true, "Pivot", context);
-        JLabel hintLabel = new JLabel("Exports visible rows and columns, including subtotals/grand totals and "
-                + "expanded/collapsed state.");
+        JLabel hintLabel = new JLabel("<html>Exports visible rows and columns, including subtotals/grand totals and "
+                + "expanded/collapsed state.</html>");
+        String savedFormat = context == null ? "" : context.uiState("ui.export.format", "");
+        try {
+            if (!savedFormat.isBlank()) {
+                formatTabs.selectFormat(ExportFormat.valueOf(savedFormat));
+            }
+        } catch (RuntimeException ignored) {
+            // default tab
+        }
+        String defaultDir = context == null ? "" : context.uiState("ui.export.dir", "");
+        String baseName = tab.pivotName() == null || tab.pivotName().isBlank() ? "pivot" : tab.pivotName();
+        Path defaultPath = defaultDir.isBlank() ? Path.of(baseName + formatTabs.selectedFormat().extension())
+                : Path.of(defaultDir, baseName + formatTabs.selectedFormat().extension());
+        fileField.setText(defaultPath.toString());
+        String[] lastDefaultPath = {defaultPath.toString()};
+        formatTabs.addChangeListener(e -> {
+            String current = fileField.getText() == null ? "" : fileField.getText().trim();
+            if (current.isEmpty() || current.equals(lastDefaultPath[0])) {
+                String dir = context == null ? "" : context.uiState("ui.export.dir", "");
+                Path next = dir.isBlank()
+                        ? Path.of(baseName + formatTabs.selectedFormat().extension())
+                        : Path.of(dir, baseName + formatTabs.selectedFormat().extension());
+                fileField.setText(next.toString());
+                lastDefaultPath[0] = next.toString();
+            }
+        });
 
-        JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBorder(UiSizing.emptyBorder(10, 10, 6, 10));
-        GridBagConstraints gc = new GridBagConstraints();
-        UiSizing.setInsets(gc, 3, 4, 3, 4);
-        gc.anchor = GridBagConstraints.WEST;
-        gc.fill = GridBagConstraints.HORIZONTAL;
         JPanel filePanel = new JPanel(new BorderLayout(4, 0));
         filePanel.add(fileField, BorderLayout.CENTER);
         filePanel.add(browseButton, BorderLayout.EAST);
-        gc.gridx = 0;
-        gc.gridy = 0;
-        gc.gridwidth = 1;
-        gc.weightx = 0;
-        panel.add(new JLabel("Output file:"), gc);
-        gc.gridx = 1;
-        gc.weightx = 1;
-        panel.add(filePanel, gc);
-        gc.gridx = 0;
-        gc.gridy = 1;
-        gc.gridwidth = 2;
-        gc.weightx = 1;
-        gc.weighty = 1;
-        gc.fill = GridBagConstraints.BOTH;
-        panel.add(formatTabs, gc);
-        gc.gridy = 2;
-        gc.weighty = 0;
-        gc.fill = GridBagConstraints.HORIZONTAL;
-        panel.add(hintLabel, gc);
+        FormLayout panel = new FormLayout();
+        panel.setBorder(UiSizing.emptyBorder(10, 10, 6, 10));
+        panel.addRow("outputFile", "Output file:", filePanel, null);
+        panel.addFullRow(formatTabs);
+        panel.addFullRow(hintLabel);
 
         browseButton.addActionListener(e -> {
             ExportFormat format = formatTabs.selectedFormat();
@@ -100,6 +105,10 @@ public final class PivotExportDialog {
             chooser.setDialogTitle("Export Pivot to File");
             chooser.setFileFilter(new FileNameExtensionFilter(format.displayName() + " (*"
                     + format.extension() + ")", format.extension().substring(1)));
+            String lastDir = context == null ? "" : context.uiState("ui.export.dir", "");
+            if (!lastDir.isBlank()) {
+                chooser.setCurrentDirectory(new File(lastDir));
+            }
             if (!fileField.getText().isBlank()) {
                 File current = new File(fileField.getText().trim());
                 if (current.getParentFile() != null) {
@@ -114,24 +123,22 @@ public final class PivotExportDialog {
 
         JButton exportButton = new JButton("Export");
         JButton cancelButton = new JButton("Cancel");
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
-        buttons.add(exportButton);
-        buttons.add(cancelButton);
+        JPanel buttons = DialogButtons.panel(
+                DialogButtons.primary(exportButton), DialogButtons.cancel(cancelButton));
         cancelButton.addActionListener(e -> dialog.dispose());
         exportButton.addActionListener(e -> {
             ExportFormat format = formatTabs.selectedFormat();
             String pathText = fileField.getText() == null ? "" : fileField.getText().trim();
+            panel.clearErrors();
             if (pathText.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, "Choose an output file.", "Export",
-                        JOptionPane.WARNING_MESSAGE);
+                panel.setFieldError("outputFile", "Choose an output file.");
+                panel.focusFirstInvalid();
                 return;
             }
             Path file = format.ensureExtension(Path.of(pathText));
             if (Files.exists(file)) {
-                int confirm = JOptionPane.showConfirmDialog(dialog,
-                        "Replace existing file?\n" + file, "Confirm export overwrite",
-                        JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-                if (confirm != JOptionPane.YES_OPTION) {
+                if (!Dialogs.confirmDestructive(dialog, "Replace File",
+                        "Replace existing file?\n" + file, "Replace")) {
                     return;
                 }
             }
@@ -140,9 +147,14 @@ public final class PivotExportDialog {
             try {
                 request = formatTabs.buildRequest(file, export.source(), export.layout(), tab.formats());
             } catch (IllegalArgumentException ex) {
-                JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Cannot export",
-                        JOptionPane.WARNING_MESSAGE);
+                panel.setGeneralError(ex.getMessage());
                 return;
+            }
+            if (context != null) {
+                context.saveUiState("ui.export.format", format.name());
+                if (file.toAbsolutePath().getParent() != null) {
+                    context.saveUiState("ui.export.dir", file.toAbsolutePath().getParent().toString());
+                }
             }
             dialog.dispose();
             if (context == null) {
@@ -154,22 +166,27 @@ public final class PivotExportDialog {
                         String message = "Exported pivot to " + exportedFile;
                         if (result.hasWarnings()) {
                             message += "\n\n" + result.warningSummary();
+                            Dialogs.showValidation(parent, "Export Completed with Truncation Warnings", message);
+                        } else {
+                            Dialogs.showMessage(parent, "Export", message);
                         }
-                        JOptionPane.showMessageDialog(parent, message, "Export",
-                                result.hasWarnings() ? JOptionPane.WARNING_MESSAGE
-                                        : JOptionPane.INFORMATION_MESSAGE);
                     },
-                    error -> JOptionPane.showMessageDialog(parent, error, "Export failed",
-                            JOptionPane.ERROR_MESSAGE));
+                    error -> Dialogs.showError(parent, "Export Failed", error));
         });
 
         JPanel content = new JPanel(new BorderLayout());
         content.add(panel, BorderLayout.CENTER);
         content.add(buttons, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        UiSizing.setWindowSize(dialog, 620, 380);
+        DialogButtons.setDefaultButton(dialog.getRootPane(), exportButton);
+        Dialogs.installKeyboard(dialog.getRootPane(), exportButton, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(500, 340),
+                UiSizing.logicalDimension(680, 480));
+        Dialogs.firstFocus(dialog, fileField);
         dialog.setLocationRelativeTo(parent);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 
     record PivotExport(ExportSource source, ColumnDisplayLayout layout) {

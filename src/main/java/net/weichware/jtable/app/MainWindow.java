@@ -28,6 +28,11 @@ import net.weichware.jtable.query.SqlConsolePanel;
 import net.weichware.jtable.query.SqlExecutionService;
 import net.weichware.jtable.storage.ProjectFiles;
 import net.weichware.jtable.ui.ColumnDisplaySettingsDialog;
+import net.weichware.jtable.ui.ConnectionsManagerDialog;
+import net.weichware.jtable.ui.DialogButtons;
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.DriversManagerDialog;
+import net.weichware.jtable.ui.ThemeColors;
 import net.weichware.jtable.ui.CsvWizardDialog;
 import net.weichware.jtable.ui.DocumentationWindow;
 import net.weichware.jtable.ui.ExportDialog;
@@ -61,6 +66,7 @@ import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
+import javax.swing.JRadioButtonMenuItem;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
@@ -117,6 +123,10 @@ public final class MainWindow extends JFrame {
     private static final String UI_LEFT = "ui.leftPanel";
     private static final String UI_SQL_DOCK = "ui.sqlDock";
     private static final String UI_BOUNDS = "ui.windowBounds";
+    private static final String UI_EXPLORER_FRACTION = "ui.explorer.fraction";
+    private static final String UI_SQL_DOCK_FRACTION = "ui.sqlDock.fraction";
+    private static final double DEFAULT_EXPLORER_FRACTION = 0.20;
+    private static final double DEFAULT_SQL_DOCK_FRACTION = 0.72;
 
     private final AppContext context;
     private final JTabbedPane tabs = new JTabbedPane();
@@ -183,6 +193,26 @@ public final class MainWindow extends JFrame {
     private static boolean zoomInputInstalled;
     private JMenu recentMenu;
     private JSplitPane verticalSplit;
+    private JSplitPane horizontalSplit;
+    private double explorerFraction = DEFAULT_EXPLORER_FRACTION;
+    private double sqlDockFraction = DEFAULT_SQL_DOCK_FRACTION;
+    private final JPopupMenu explorerPopup = new JPopupMenu() {
+        @Override
+        public void show(Component invoker, int x, int y) {
+            TreePath path = explorerTree.getSelectionPath();
+            if (invoker instanceof JTree tree && pointerAt(tree, x, y)) {
+                path = explorerPathAt(x, y);
+                if (path != null) {
+                    tree.setSelectionPath(path);
+                } else {
+                    tree.clearSelection();
+                    path = null;
+                }
+            }
+            populateExplorerPopup(path);
+            super.show(invoker, x, y);
+        }
+    };
     private SqlConsolePanel sqlConsolePanel;
     private DocumentationWindow documentationWindow;
 
@@ -225,7 +255,7 @@ public final class MainWindow extends JFrame {
                 updateActions();
             }
         });
-        configLabel.setText("Config: " + context.config().configDir());
+        setConfigLabel(String.valueOf(context.config().configDir()));
         refreshExplorer();
         updateTitle();
         updateActions();
@@ -243,6 +273,27 @@ public final class MainWindow extends JFrame {
     private void loadPreferences() {
         String savedTheme = context.uiState(UI_THEME, "light");
         darkTheme = "dark".equalsIgnoreCase(savedTheme);
+        explorerFraction = parseFraction(context.uiState(UI_EXPLORER_FRACTION, ""), DEFAULT_EXPLORER_FRACTION);
+        sqlDockFraction = parseFraction(context.uiState(UI_SQL_DOCK_FRACTION, ""), DEFAULT_SQL_DOCK_FRACTION);
+    }
+
+    private static double parseFraction(String value, double fallback) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        try {
+            double parsed = Double.parseDouble(value.trim());
+            if (Double.isFinite(parsed) && parsed > 0.0 && parsed < 1.0) {
+                return parsed;
+            }
+        } catch (NumberFormatException ignored) {
+            // fall through
+        }
+        return fallback;
+    }
+
+    private static String formatFraction(double value) {
+        return String.format(java.util.Locale.ROOT, "%.4f", Math.max(0.0, Math.min(1.0, value)));
     }
 
     /** Installs the saved FlatLaf theme before the window is constructed. */
@@ -310,6 +361,10 @@ public final class MainWindow extends JFrame {
         resolveSqlImportItem.addActionListener(e -> resolveSqlPartialStateIfNeeded());
         fileMenu.add(resolveSqlImportItem);
         fileMenu.addSeparator();
+        JMenuItem closeTabItem = new JMenuItem("Close Tab");
+        closeTabItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_W, mask));
+        closeTabItem.addActionListener(e -> closeActiveTab());
+        fileMenu.add(closeTabItem);
         closeProjectItem = new JMenuItem("Close Project");
         closeProjectItem.addActionListener(e -> requestCloseProject());
         fileMenu.add(closeProjectItem);
@@ -444,6 +499,18 @@ public final class MainWindow extends JFrame {
         viewMenu.add(darkThemeItem);
         menuBar.add(viewMenu);
 
+        JMenu toolsMenu = new JMenu("Tools");
+        toolsMenu.setMnemonic(KeyEvent.VK_L);
+        JMenuItem connectionsItem = new JMenuItem("Connections…");
+        connectionsItem.setMnemonic(KeyEvent.VK_C);
+        connectionsItem.addActionListener(e -> ConnectionsManagerDialog.show(this, context));
+        toolsMenu.add(connectionsItem);
+        JMenuItem driversItem = new JMenuItem("Drivers…");
+        driversItem.setMnemonic(KeyEvent.VK_D);
+        driversItem.addActionListener(e -> DriversManagerDialog.show(this, context));
+        toolsMenu.add(driversItem);
+        menuBar.add(toolsMenu);
+
         JMenu helpMenu = new JMenu("Help");
         helpMenu.setMnemonic(KeyEvent.VK_H);
         JMenuItem documentationItem = new JMenuItem("Documentation");
@@ -452,9 +519,8 @@ public final class MainWindow extends JFrame {
         helpMenu.add(documentationItem);
         helpMenu.addSeparator();
         JMenuItem aboutItem = new JMenuItem("About jtabular");
-        aboutItem.addActionListener(e -> JOptionPane.showMessageDialog(this,
-                "jtabular " + versionString() + "\nNative tabular data tool (M6)",
-                "About jtabular", JOptionPane.INFORMATION_MESSAGE));
+        aboutItem.addActionListener(e -> Dialogs.showMessage(this, "About jtabular",
+                "jtabular " + versionString() + "\nNative tabular data tool"));
         helpMenu.add(aboutItem);
         menuBar.add(helpMenu);
         return menuBar;
@@ -501,15 +567,27 @@ public final class MainWindow extends JFrame {
         JPanel center = createCenter();
         sqlConsolePanel = new SqlConsolePanel(context, this::executeSqlFromConsole);
         sqlConsolePanel.setCloseAction(() -> setSqlDockVisible(false, true));
+        UiSizing.setMinimumSize(sqlConsolePanel, 0, 150);
+        UiSizing.setMinimumSize(center, 0, 220);
         verticalSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, center, sqlConsolePanel);
-        verticalSplit.setResizeWeight(0.72);
+        verticalSplit.setResizeWeight(sqlDockFraction);
         verticalSplit.setContinuousLayout(true);
-        verticalSplit.setOneTouchExpandable(false);
+        verticalSplit.setOneTouchExpandable(true);
         verticalSplit.setBorder(BorderFactory.createEmptyBorder());
+        Runnable persistSqlDock = () -> context.saveUiState(UI_SQL_DOCK_FRACTION,
+                formatFraction(Math.max(0.0, Math.min(1.0, sqlDockFraction))));
+        UiSizing.setDividerFraction(verticalSplit, sqlDockFraction, fraction -> {
+            sqlDockFraction = fraction;
+            persistSqlDock.run();
+        });
         boolean visible = "true".equalsIgnoreCase(context.uiState(UI_SQL_DOCK, "false"));
         sqlConsolePanel.setVisible(visible);
         if (visible) {
-            SwingUtilities.invokeLater(() -> verticalSplit.setDividerLocation(0.72));
+            SwingUtilities.invokeLater(() -> UiSizing.setDividerFraction(verticalSplit, sqlDockFraction,
+                    fraction -> {
+                        sqlDockFraction = fraction;
+                        persistSqlDock.run();
+                    }));
         }
         return verticalSplit;
     }
@@ -518,7 +596,13 @@ public final class MainWindow extends JFrame {
         if (sqlConsolePanel != null) {
             sqlConsolePanel.setVisible(show);
             if (show && verticalSplit != null) {
-                verticalSplit.setDividerLocation(0.72);
+                Runnable apply = () -> UiSizing.setDividerFraction(verticalSplit, sqlDockFraction,
+                        fraction -> {
+                            sqlDockFraction = fraction;
+                            context.saveUiState(UI_SQL_DOCK_FRACTION, formatFraction(fraction));
+                        });
+                apply.run();
+                SwingUtilities.invokeLater(apply);
             }
         }
         if (sqlDockItem != null && sqlDockItem.isSelected() != show) {
@@ -539,15 +623,47 @@ public final class MainWindow extends JFrame {
     }
 
     private JPanel createCenter() {
-        UiSizing.setPreferredSize(leftPanelContainer, 220, 0);
+        UiSizing.setMinimumSize(leftPanelContainer, 180, 0);
+        UiSizing.setMinimumSize(tabs, 420, 120);
+        horizontalSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftPanelContainer, tabs);
+        horizontalSplit.setResizeWeight(explorerFraction);
+        horizontalSplit.setContinuousLayout(true);
+        horizontalSplit.setOneTouchExpandable(true);
+        horizontalSplit.setBorder(BorderFactory.createEmptyBorder());
+        java.util.function.Consumer<Double> persistExplorer = fraction -> {
+            explorerFraction = fraction;
+            context.saveUiState(UI_EXPLORER_FRACTION, formatFraction(fraction));
+        };
+        UiSizing.setDividerFraction(horizontalSplit, explorerFraction, persistExplorer);
         JPanel center = new JPanel(new BorderLayout());
-        center.add(leftPanelContainer, BorderLayout.WEST);
-        center.add(tabs, BorderLayout.CENTER);
+        center.add(horizontalSplit, BorderLayout.CENTER);
         return center;
     }
 
     private void setLeftPanelVisible(boolean show, boolean persist) {
+        if (horizontalSplit != null && leftPanelContainer.isVisible() && !show) {
+            double current = UiSizing.dividerFraction(horizontalSplit);
+            if (Double.isFinite(current) && current > 0.0 && current < 1.0) {
+                explorerFraction = current;
+            }
+        }
+        if (!show && isFocusWithin(leftPanelContainer)) {
+            tabs.requestFocusInWindow();
+            java.awt.Component selected = tabs.getSelectedComponent();
+            if (selected != null) {
+                selected.requestFocusInWindow();
+            }
+        }
         leftPanelContainer.setVisible(show);
+        if (show && horizontalSplit != null) {
+            java.util.function.Consumer<Double> persistExplorer = fraction -> {
+                explorerFraction = fraction;
+                context.saveUiState(UI_EXPLORER_FRACTION, formatFraction(fraction));
+            };
+            Runnable apply = () -> UiSizing.setDividerFraction(horizontalSplit, explorerFraction, persistExplorer);
+            apply.run();
+            SwingUtilities.invokeLater(apply);
+        }
         if (leftPanelItem != null && leftPanelItem.isSelected() != show) {
             updatingUi = true;
             try {
@@ -563,13 +679,21 @@ public final class MainWindow extends JFrame {
         repaint();
     }
 
+    private static boolean isFocusWithin(Component ancestor) {
+        Component focusOwner = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        return focusOwner != null && (focusOwner == ancestor || SwingUtilities.isDescendingFrom(focusOwner, ancestor));
+    }
+
     private JPanel createSidePanel(String title, java.awt.Component content) {
         JPanel panel = new JPanel(new BorderLayout());
         JLabel headerLabel = new JLabel(title);
         headerLabel.setFont(headerLabel.getFont().deriveFont(Font.BOLD));
         JButton closeButton = new JButton("×");
         closeButton.setToolTipText("Hide " + title);
-        closeButton.setFocusable(false);
+        closeButton.setFocusable(true);
+        if (closeButton.getAccessibleContext() != null) {
+            closeButton.getAccessibleContext().setAccessibleName("Hide " + title);
+        }
         closeButton.setBorder(UiSizing.emptyBorder(0, 4, 0, 4));
         closeButton.setContentAreaFilled(false);
         closeButton.setOpaque(false);
@@ -617,32 +741,41 @@ public final class MainWindow extends JFrame {
                 return super.getTreeCellRendererComponent(tree, display, sel, expanded, leaf, row, hasFocus);
             }
         });
+        explorerTree.getAccessibleContext().setAccessibleName("Explorer");
+        explorerTree.getAccessibleContext().setAccessibleDescription(
+                "Project tables, views and saved diffs. Press Enter to open.");
+        explorerTree.setComponentPopupMenu(explorerPopup);
         explorerTree.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) {
-                    TreePath path = explorerTree.getPathForLocation(e.getX(), e.getY());
-                    if (path != null && path.getLastPathComponent() instanceof DefaultMutableTreeNode node) {
-                        Object user = node.getUserObject();
-                        if (user instanceof TableRef ref) {
-                            context.openTable(ref);
-                        } else if (user instanceof ExplorerView view) {
-                            context.openTable(view.table(), view.viewName());
-                        } else if (user instanceof ExplorerDiff diff) {
-                            openSavedDiff(diff.tableA(), diff.diffName());
-                        }
+                    TreePath path = explorerPathAt(e.getX(), e.getY());
+                    if (path == null) {
+                        path = explorerTree.getSelectionPath();
+                    }
+                    if (path != null) {
+                        explorerTree.setSelectionPath(path);
+                        openExplorerPath(path);
                     }
                 }
             }
 
             @Override
             public void mousePressed(MouseEvent e) {
-                maybeExplorerPopup(e);
+                prepareExplorerPopupSelection(e);
             }
 
             @Override
             public void mouseReleased(MouseEvent e) {
-                maybeExplorerPopup(e);
+                prepareExplorerPopupSelection(e);
+            }
+        });
+        explorerTree.getInputMap(JComponent.WHEN_FOCUSED).put(
+                KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "explorerOpen");
+        explorerTree.getActionMap().put("explorerOpen", new javax.swing.AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                openExplorerPath(explorerTree.getSelectionPath());
             }
         });
         emptyHint.setHorizontalAlignment(JLabel.CENTER);
@@ -653,33 +786,69 @@ public final class MainWindow extends JFrame {
         return panel;
     }
 
-    private void maybeExplorerPopup(MouseEvent e) {
-        if (!e.isPopupTrigger()) {
+    private static boolean pointerAt(Component invoker, int x, int y) {
+        try {
+            java.awt.Point pointer = java.awt.MouseInfo.getPointerInfo().getLocation();
+            java.awt.Point origin = invoker.getLocationOnScreen();
+            return Math.abs(pointer.x - (origin.x + x)) <= 2
+                    && Math.abs(pointer.y - (origin.y + y)) <= 2;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private TreePath explorerPathAt(int x, int y) {
+        int row = explorerTree.getRowForLocation(x, y);
+        return row >= 0 ? explorerTree.getPathForRow(row) : null;
+    }
+
+    private void prepareExplorerPopupSelection(MouseEvent e) {
+        if (!e.isPopupTrigger() || explorerPopup.isVisible()) {
             return;
         }
-        TreePath path = explorerTree.getPathForLocation(e.getX(), e.getY());
+        TreePath path = explorerPathAt(e.getX(), e.getY());
+        if (path != null) {
+            explorerTree.setSelectionPath(path);
+        }
+    }
+
+    private void openExplorerPath(TreePath path) {
+        if (path == null || !(path.getLastPathComponent() instanceof DefaultMutableTreeNode node)) {
+            return;
+        }
+        if (context.isLifecycleBusy()) {
+            return;
+        }
+        Object user = node.getUserObject();
+        if (user instanceof TableRef ref) {
+            context.openTable(ref);
+        } else if (user instanceof ExplorerView view) {
+            context.openTable(view.table(), view.viewName());
+        } else if (user instanceof ExplorerDiff diff) {
+            openSavedDiff(diff.tableA(), diff.diffName());
+        }
+    }
+
+    private void populateExplorerPopup(TreePath path) {
+        explorerPopup.removeAll();
         TableRef ref = null;
         String viewName = null;
         ExplorerDiff diff = null;
-        if (path != null) {
-            explorerTree.setSelectionPath(path);
-            if (path.getLastPathComponent() instanceof DefaultMutableTreeNode node) {
-                if (node.getUserObject() instanceof TableRef tableRef) {
-                    ref = tableRef;
-                } else if (node.getUserObject() instanceof ExplorerView view) {
-                    ref = view.table();
-                    viewName = view.viewName();
-                } else if (node.getUserObject() instanceof ExplorerDiff explorerDiff) {
-                    ref = explorerDiff.tableA();
-                    diff = explorerDiff;
-                }
+        if (path != null && path.getLastPathComponent() instanceof DefaultMutableTreeNode node) {
+            if (node.getUserObject() instanceof TableRef tableRef) {
+                ref = tableRef;
+            } else if (node.getUserObject() instanceof ExplorerView view) {
+                ref = view.table();
+                viewName = view.viewName();
+            } else if (node.getUserObject() instanceof ExplorerDiff explorerDiff) {
+                ref = explorerDiff.tableA();
+                diff = explorerDiff;
             }
         }
-        JPopupMenu menu = new JPopupMenu();
         JMenuItem newTable = new JMenuItem("New Table…");
         newTable.setEnabled(!context.isLifecycleBusy());
         newTable.addActionListener(a -> NewTableDialog.show(this, context));
-        menu.add(newTable);
+        explorerPopup.add(newTable);
         JMenuItem open = new JMenuItem("Open");
         open.setEnabled(ref != null && !context.isLifecycleBusy());
         TableRef target = ref;
@@ -693,39 +862,49 @@ public final class MainWindow extends JFrame {
                 }
             }
         });
-        menu.add(open);
+        explorerPopup.add(open);
         if (diff != null) {
             ExplorerDiff targetDiff = diff;
             JMenuItem openDiff = new JMenuItem("Open Diff");
             openDiff.setEnabled(!context.isLifecycleBusy());
             openDiff.addActionListener(a -> openSavedDiff(targetDiff.tableA(), targetDiff.diffName()));
-            menu.add(openDiff);
+            explorerPopup.add(openDiff);
             JMenuItem renameDiff = new JMenuItem("Rename Diff…");
             renameDiff.setEnabled(!context.isLifecycleBusy());
             renameDiff.addActionListener(a -> requestRenameDiff(targetDiff.tableA(), targetDiff.diffName()));
-            menu.add(renameDiff);
+            explorerPopup.add(renameDiff);
             JMenuItem deleteDiff = new JMenuItem("Delete Diff");
             deleteDiff.setEnabled(!context.isLifecycleBusy());
             deleteDiff.addActionListener(a -> requestDeleteDiff(targetDiff.tableA(), targetDiff.diffName()));
-            menu.add(deleteDiff);
+            explorerPopup.add(deleteDiff);
         } else if (ref != null) {
             TableRef compareTable = ref;
             String compareView = viewName;
             JMenuItem compareWith = new JMenuItem("Compare with…");
             compareWith.setEnabled(!context.isLifecycleBusy());
             compareWith.addActionListener(a -> openCompareWith(compareTable, compareView));
-            menu.add(compareWith);
+            explorerPopup.add(compareWith);
         }
-        menu.show(explorerTree, e.getX(), e.getY());
+        explorerPopup.revalidate();
     }
 
     private JPanel createStatusBar() {
-        JPanel bar = new JPanel(new BorderLayout(12, 0));
+        JPanel bar = new JPanel(new BorderLayout(UiSizing.px(12), 0));
+        statusLabel.setToolTipText("Status message");
         bar.add(statusLabel, BorderLayout.WEST);
         stateLabel.setHorizontalAlignment(JLabel.CENTER);
         bar.add(stateLabel, BorderLayout.CENTER);
+        configLabel.setToolTipText("Config directory");
+        configLabel.setPreferredSize(UiSizing.logicalDimension(UiSizing.px(240),
+                configLabel.getPreferredSize().height));
         bar.add(configLabel, BorderLayout.EAST);
         return bar;
+    }
+
+    private void setConfigLabel(String path) {
+        String full = "Config: " + path;
+        configLabel.setToolTipText(full);
+        configLabel.setText(full);
     }
 
     private void applyPanelVisibility() {
@@ -752,7 +931,8 @@ public final class MainWindow extends JFrame {
                     int y = Integer.parseInt(parts[1].trim());
                     int w = Integer.parseInt(parts[2].trim());
                     int h = Integer.parseInt(parts[3].trim());
-                    Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+                    Rectangle storedBounds = new Rectangle(x, y, Math.max(1, w), Math.max(1, h));
+                    Rectangle screen = bestScreenBounds(storedBounds);
                     int minWidth = Math.min(UiSizing.px(800), screen.width);
                     int minHeight = Math.min(UiSizing.px(500), screen.height);
                     int width = Math.max(minWidth, Math.min(w, screen.width));
@@ -771,6 +951,46 @@ public final class MainWindow extends JFrame {
             UiSizing.clampToScreen(this);
             setLocationRelativeTo(null);
         }
+    }
+
+    /**
+     * Picks the usable screen bounds for restoring a window: chooses a non-primary screen
+     * when the stored bounds intersect it (multi-monitor), otherwise falls back to the
+     * primary screen.
+     */
+    private static Rectangle bestScreenBounds(Rectangle stored) {
+        GraphicsEnvironment env = GraphicsEnvironment.getLocalGraphicsEnvironment();
+        Rectangle fallback = env.getMaximumWindowBounds();
+        if (stored == null || GraphicsEnvironment.isHeadless()) {
+            return fallback;
+        }
+        Rectangle best = null;
+        long bestArea = 0;
+        try {
+            for (java.awt.GraphicsDevice device : env.getScreenDevices()) {
+                java.awt.GraphicsConfiguration configuration = device.getDefaultConfiguration();
+                if (configuration == null) {
+                    continue;
+                }
+                Rectangle bounds = configuration.getBounds();
+                java.awt.Insets insets = Toolkit.getDefaultToolkit().getScreenInsets(configuration);
+                Rectangle usable = new Rectangle(bounds.x + insets.left, bounds.y + insets.top,
+                        bounds.width - insets.left - insets.right,
+                        bounds.height - insets.top - insets.bottom);
+                Rectangle overlap = usable.intersection(stored);
+                long area = (long) Math.max(0, overlap.width) * Math.max(0, overlap.height);
+                if (area > bestArea) {
+                    bestArea = area;
+                    best = usable;
+                }
+                if (area == 0 && best == null && usable.contains(stored.getLocation())) {
+                    best = usable;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Fall through to primary screen bounds.
+        }
+        return best != null ? best : fallback;
     }
 
     private void applyThemeBorders() {
@@ -814,6 +1034,7 @@ public final class MainWindow extends JFrame {
             tab.table().repaint();
         }
         for (PivotTab tab : pivotTabs) {
+            tab.refreshAppearance();
             tab.component().repaint();
         }
         for (DiffTab tab : diffTabs) {
@@ -834,6 +1055,8 @@ public final class MainWindow extends JFrame {
         context.saveUiState(UI_THEME, darkTheme ? "dark" : "light");
         context.saveUiState(UI_SQL_DOCK, Boolean.toString(sqlConsolePanel != null
                 && sqlConsolePanel.isVisible()));
+        context.saveUiState(UI_EXPLORER_FRACTION, formatFraction(explorerFraction));
+        context.saveUiState(UI_SQL_DOCK_FRACTION, formatFraction(sqlDockFraction));
         if (documentationWindow != null) {
             documentationWindow.saveState();
         }
@@ -978,7 +1201,10 @@ public final class MainWindow extends JFrame {
         JLabel label = new JLabel(tab.title());
         JButton close = new JButton("×");
         close.setToolTipText("Close diff tab");
-        close.setFocusable(false);
+        close.setFocusable(true);
+        if (close.getAccessibleContext() != null) {
+            close.getAccessibleContext().setAccessibleName("Close " + tab.title());
+        }
         close.setContentAreaFilled(false);
         close.setBorderPainted(false);
         UiSizing.setMargin(close, 0, 2, 0, 2);
@@ -1001,18 +1227,16 @@ public final class MainWindow extends JFrame {
         }
         if (tab.isModified()) {
             boolean canSave = tab.canSaveDefinition();
-            Object[] options = canSave ? new Object[]{"Save", "Discard", "Cancel"}
-                    : new Object[]{"Discard", "Cancel"};
-            int choice = JOptionPane.showOptionDialog(this,
+            List<String> options = canSave ? List.of("Save", "Discard", "Cancel") : List.of("Discard", "Cancel");
+            int cancelIndex = canSave ? 2 : 1;
+            int discardIndex = canSave ? 1 : 0;
+            int choice = Dialogs.showChoice(this, "Unsaved Diff Definition",
                     canSave
                             ? "Save changes to diff definition \"" + tab.definitionName() + "\" before closing?"
                             : "Table A changed from the saved definition anchor; use Configure to Save As.\n"
                             + "Discard unsaved changes and close?",
-                    "Unsaved diff definition", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE,
-                    null, options, options[0]);
-            int discardIndex = canSave ? 1 : 0;
-            int cancelIndex = canSave ? 2 : 1;
-            if (choice == cancelIndex || choice == JOptionPane.CLOSED_OPTION) {
+                    options, cancelIndex);
+            if (choice == cancelIndex || choice < 0) {
                 return;
             }
             if (canSave && choice == 0) {
@@ -1062,30 +1286,34 @@ public final class MainWindow extends JFrame {
     }
 
     public void offerDiffConfigureAfterError(DiffTab tab, String message) {
-        JDialog dialog = new JDialog(this, "Diff refresh failed", false);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
-        JTextArea area = new JTextArea(message == null ? "" : message);
-        area.setEditable(false);
-        area.setLineWrap(true);
-        area.setWrapStyleWord(true);
+        showDiffActionDialog("Diff Refresh Failed", message, "Configure…", () -> configureDiffTab(tab));
+    }
+
+    private void showDiffActionDialog(String title, String message, String actionLabel, Runnable action) {
+        JDialog dialog = Dialogs.modeless(this, title);
+        JTextArea area = Dialogs.copyableText(message);
         area.setBorder(UiSizing.emptyBorder(10, 10, 10, 10));
-        JButton configure = new JButton("Configure…");
+        JButton configure = new JButton(actionLabel);
         configure.addActionListener(e -> {
             dialog.dispose();
-            configureDiffTab(tab);
+            action.run();
         });
         JButton close = new JButton("Close");
         close.addActionListener(e -> dialog.dispose());
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        buttons.add(configure);
-        buttons.add(close);
-        dialog.getContentPane().setLayout(new BorderLayout());
-        dialog.getContentPane().add(area, BorderLayout.CENTER);
-        dialog.getContentPane().add(buttons, BorderLayout.SOUTH);
-        UiSizing.setPreferredSize(area, 420, 120);
-        dialog.pack();
+        JPanel content = new JPanel(new BorderLayout());
+        content.add(new JScrollPane(area), BorderLayout.CENTER);
+        content.add(DialogButtons.panel(
+                DialogButtons.primary(configure), DialogButtons.cancel(close)), BorderLayout.SOUTH);
+        dialog.setContentPane(content);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(380, 220),
+                UiSizing.logicalDimension(540, 320));
+        DialogButtons.setDefaultButton(dialog.getRootPane(), close);
+        Dialogs.installKeyboard(dialog.getRootPane(), close, dialog::dispose);
+        Dialogs.firstFocus(dialog, close);
         dialog.setLocationRelativeTo(this);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 
     public void openCompareWith(TableRef table, String viewName) {
@@ -1199,40 +1427,28 @@ public final class MainWindow extends JFrame {
     }
 
     private void offerConfigureMissingDiff(DiffDefinition definition, String message) {
-        JDialog dialog = new JDialog(this, "Diff cannot open", false);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
-        JTextArea area = new JTextArea(message == null ? "" : message);
-        area.setEditable(false);
-        area.setLineWrap(true);
-        area.setWrapStyleWord(true);
-        area.setBorder(UiSizing.emptyBorder(10, 10, 10, 10));
-        JButton configure = new JButton("Configure…");
-        configure.addActionListener(e -> {
-            dialog.dispose();
-            DiffSetupDialog.show(this, context, null, null, definition);
-        });
-        JButton close = new JButton("Close");
-        close.addActionListener(e -> dialog.dispose());
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        buttons.add(configure);
-        buttons.add(close);
-        dialog.getContentPane().setLayout(new BorderLayout());
-        dialog.getContentPane().add(area, BorderLayout.CENTER);
-        dialog.getContentPane().add(buttons, BorderLayout.SOUTH);
-        UiSizing.setPreferredSize(area, 420, 120);
-        dialog.pack();
-        dialog.setLocationRelativeTo(this);
-        dialog.setVisible(true);
+        showDiffActionDialog("Diff Cannot Open", message, "Configure…",
+                () -> DiffSetupDialog.show(this, context, null, null, definition));
     }
 
     private void requestRenameDiff(TableRef tableA, String oldName) {
-        String input = JOptionPane.showInputDialog(this, "New diff definition name:", oldName);
-        if (input == null) {
+        java.util.Optional<String> input = Dialogs.promptText(this, "Rename Diff Definition",
+                "New diff definition name:", oldName, value -> {
+                    if (value.isBlank()) {
+                        return "Enter a diff definition name.";
+                    }
+                    if (value.equalsIgnoreCase(oldName)) {
+                        return "The new name must differ from the current name.";
+                    }
+                    return null;
+                });
+        if (input.isEmpty()) {
             return;
         }
+        String newName = input.get();
         try {
-            DiffDefinitionRepository.rename(context.workspace(), tableA, oldName, input.trim());
-            diffDefinitionRenamed(tableA, oldName, input.trim());
+            DiffDefinitionRepository.rename(context.workspace(), tableA, oldName, newName);
+            diffDefinitionRenamed(tableA, oldName, newName);
             context.workspaceStateChanged();
             refreshExplorer();
         } catch (RuntimeException e) {
@@ -1241,9 +1457,8 @@ public final class MainWindow extends JFrame {
     }
 
     private void requestDeleteDiff(TableRef tableA, String name) {
-        if (JOptionPane.showConfirmDialog(this, "Delete diff definition \"" + name + "\"?",
-                "Delete Diff Definition", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
-                != JOptionPane.YES_OPTION) {
+        if (!Dialogs.confirmDestructive(this, "Delete Diff Definition",
+                "Delete diff definition \"" + name + "\"?", "Delete")) {
             return;
         }
         try {
@@ -1371,7 +1586,10 @@ public final class MainWindow extends JFrame {
         JLabel label = new JLabel(tab.title());
         JButton close = new JButton("×");
         close.setToolTipText("Close pivot tab");
-        close.setFocusable(false);
+        close.setFocusable(true);
+        if (close.getAccessibleContext() != null) {
+            close.getAccessibleContext().setAccessibleName("Close " + tab.title());
+        }
         close.setContentAreaFilled(false);
         close.setBorderPainted(false);
         UiSizing.setMargin(close, 0, 2, 0, 2);
@@ -1395,19 +1613,15 @@ public final class MainWindow extends JFrame {
         if (tab.pivotName() == null && tab.spec() != null
                 && (!tab.spec().values().isEmpty() || !tab.spec().rows().isEmpty()
                 || !tab.spec().columns().isEmpty())) {
-            int confirm = JOptionPane.showConfirmDialog(this,
-                    "Discard this unsaved pivot layout?", "Close Pivot",
-                    JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-            if (confirm != JOptionPane.YES_OPTION) {
+            if (!Dialogs.confirmDestructive(this, "Close Pivot",
+                    "Discard this unsaved pivot layout?", "Discard")) {
                 return;
             }
         }
         if (!tab.flushPendingSpecSync()) {
-            int confirm = JOptionPane.showConfirmDialog(this,
+            if (!Dialogs.confirmDestructive(this, "Close Pivot",
                     "The latest pivot edit could not be applied and cannot be saved.\n"
-                            + "Close the pivot tab and discard that edit?",
-                    "Close Pivot", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-            if (confirm != JOptionPane.YES_OPTION) {
+                            + "Close the pivot tab and discard that edit?", "Discard")) {
                 return;
             }
         }
@@ -1735,7 +1949,10 @@ public final class MainWindow extends JFrame {
         JLabel label = new JLabel(title);
         JButton close = new JButton("×");
         close.setToolTipText("Close tab");
-        close.setFocusable(false);
+        close.setFocusable(true);
+        if (close.getAccessibleContext() != null) {
+            close.getAccessibleContext().setAccessibleName("Close " + title);
+        }
         close.setContentAreaFilled(false);
         close.setBorderPainted(false);
         UiSizing.setMargin(close, 0, 2, 0, 2);
@@ -1743,6 +1960,37 @@ public final class MainWindow extends JFrame {
         header.add(label);
         header.add(close);
         return header;
+    }
+
+    private void closeActiveTab() {
+        Component selected = tabs.getSelectedComponent();
+        if (selected == null) {
+            return;
+        }
+        for (TableTab tab : new ArrayList<>(tableTabs)) {
+            if (tab.component() == selected) {
+                closeTab(tab);
+                return;
+            }
+        }
+        for (TableTab tab : new ArrayList<>(resultTabs)) {
+            if (tab.component() == selected) {
+                closeTab(tab);
+                return;
+            }
+        }
+        for (PivotTab tab : new ArrayList<>(pivotTabs)) {
+            if (tab.component() == selected) {
+                closePivotTab(tab);
+                return;
+            }
+        }
+        for (DiffTab tab : new ArrayList<>(diffTabs)) {
+            if (tab.component() == selected) {
+                closeDiffTab(tab);
+                return;
+            }
+        }
     }
 
     public void closeTab(TableTab tab) {
@@ -2043,15 +2291,14 @@ public final class MainWindow extends JFrame {
     private void offerRecoveryFailureActions(String message) {
         Path original = context.workspace().targetFile().orElse(null);
         boolean canReopenOriginal = original != null && Files.isRegularFile(original);
-        String[] options = canReopenOriginal
-                ? new String[]{"Discard Project", "Reopen Original File", "Close"}
-                : new String[]{"Discard Project", "Close"};
-        int choice = JOptionPane.showOptionDialog(this,
+        List<String> options = canReopenOriginal
+                ? List.of("Discard Project", "Reopen Original File", "Close")
+                : List.of("Discard Project", "Close");
+        int choice = Dialogs.showChoice(this, "Project Workspace Recovery Failed",
                 "The project workspace could not be recovered after SQL.\n\n" + message
                         + "\n\nDiscard this project to start a fresh one, or reopen the original file "
                         + "if available. Unsaved changes in this working copy may be lost.",
-                "Project workspace recovery failed", JOptionPane.DEFAULT_OPTION,
-                JOptionPane.ERROR_MESSAGE, null, options, options[options.length - 1]);
+                options, options.size() - 1);
         if (choice == 0) {
             disposeAllTabs();
             context.newProjectAsync(null, error -> showNonModalError("Could not create project", error));
@@ -2446,10 +2693,8 @@ public final class MainWindow extends JFrame {
         }
         Path physical = ProjectFiles.physicalPath(chooser.getSelectedFile().toPath());
         if (Files.exists(physical)) {
-            int confirm = JOptionPane.showConfirmDialog(this,
-                    "Replace existing file?\n" + physical, "Confirm Save As",
-                    JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-            if (confirm != JOptionPane.YES_OPTION) {
+            if (!Dialogs.confirmDestructive(this, "Confirm Save As",
+                    "Replace existing file?\n" + physical, "Replace")) {
                 return null;
             }
         }
@@ -2480,11 +2725,9 @@ public final class MainWindow extends JFrame {
     }
 
     private DirtyChoice askSaveDiscardCancel() {
-        Object[] options = {"Save", "Discard", "Cancel"};
-        int choice = JOptionPane.showOptionDialog(this,
+        int choice = Dialogs.showChoice(this, "Unsaved Changes",
                 "Save changes to \"" + context.workspace().displayName() + "\" before continuing?",
-                "Unsaved changes", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE,
-                null, options, options[0]);
+                List.of("Save", "Discard", "Cancel"), 2);
         return switch (choice) {
             case 0 -> DirtyChoice.SAVE;
             case 1 -> DirtyChoice.DISCARD;
@@ -2618,14 +2861,13 @@ public final class MainWindow extends JFrame {
         }
         Path original = context.workspace().targetFile().orElse(null);
         boolean canReopen = original != null && Files.isRegularFile(original);
-        String[] options = canReopen
-                ? new String[]{"Continue with Partial Import", "Discard Project", "Reopen Original File", "Cancel"}
-                : new String[]{"Continue with Partial Import", "Discard Project", "Cancel"};
-        int choice = JOptionPane.showOptionDialog(this,
+        List<String> options = canReopen
+                ? List.of("Continue with Partial Import", "Discard Project", "Reopen Original File", "Cancel")
+                : List.of("Continue with Partial Import", "Discard Project", "Cancel");
+        int choice = Dialogs.showChoice(this, "SQL Import Partial State",
                 "A failed SQL import left partial changes in the working copy.\n"
                         + "Save is disabled until you continue with those changes or discard/reopen the project.",
-                "SQL import partial state", JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null,
-                options, options[0]);
+                options, options.size() - 1);
         if (choice == 0) {
             context.resolveSqlImportPartialState();
             return true;
@@ -2780,17 +3022,20 @@ public final class MainWindow extends JFrame {
                 return;
             }
             TableRef ref = active.ref();
-            String input = JOptionPane.showInputDialog(this, "New table name:", ref.name());
-            if (input == null) {
+            java.util.Optional<String> input = Dialogs.promptText(this, "Rename Table",
+                    "New table name:", ref.name(), value -> {
+                        if (value.isBlank()) {
+                            return "Enter a table name.";
+                        }
+                        if (value.equalsIgnoreCase(ref.name())) {
+                            return "New table name must differ from \"" + ref.name() + "\".";
+                        }
+                        return null;
+                    });
+            if (input.isEmpty()) {
                 return;
             }
-            String newName = input.trim();
-            if (newName.isBlank() || newName.equals(ref.name())) {
-                if (!newName.isBlank()) {
-                    setStatusMessage("New table name must differ from \"" + ref.name() + "\"");
-                }
-                return;
-            }
+            String newName = input.get();
             if (!flushPivotEditsForTable(ref)) {
                 setStatusMessage("Could not rename table: fix or discard the invalid pivot edit first");
                 showNonModalError("Could not rename table",
@@ -2819,11 +3064,9 @@ public final class MainWindow extends JFrame {
                 return;
             }
             TableRef ref = active.ref();
-            int confirm = JOptionPane.showConfirmDialog(this,
+            if (!Dialogs.confirmDestructive(this, "Delete Table",
                     "Delete table \"" + ref.displayName() + "\" and its views/metadata?\n"
-                            + "The original project file is unchanged until Save.",
-                    "Delete table", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-            if (confirm != JOptionPane.YES_OPTION) {
+                            + "The original project file is unchanged until Save.", "Delete")) {
                 return;
             }
             context.runSchemaTaskAsync("Deleting table…", ws ->
@@ -3019,24 +3262,24 @@ public final class MainWindow extends JFrame {
     }
 
     public void showNonModalError(String title, String message) {
-        JDialog dialog = new JDialog(this, title, false);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
-        JTextArea area = new JTextArea(message == null ? "" : message);
-        area.setEditable(false);
-        area.setLineWrap(true);
-        area.setWrapStyleWord(true);
-        area.setOpaque(false);
+        JDialog dialog = Dialogs.modeless(this, title);
+        JTextArea area = Dialogs.copyableText(message);
         area.setBorder(UiSizing.emptyBorder(10, 10, 10, 10));
-        UiSizing.setPreferredSize(area, 460, Math.min(260, 60 + (message == null ? 0 : message.length() / 2)));
         JButton close = new JButton("Close");
         close.addActionListener(e -> dialog.dispose());
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        buttons.add(close);
-        dialog.getContentPane().setLayout(new BorderLayout());
-        dialog.getContentPane().add(new JScrollPane(area), BorderLayout.CENTER);
-        dialog.getContentPane().add(buttons, BorderLayout.SOUTH);
-        dialog.pack();
+        JPanel buttons = DialogButtons.panel(DialogButtons.primary(close));
+        JPanel content = new JPanel(new BorderLayout());
+        content.add(new JScrollPane(area), BorderLayout.CENTER);
+        content.add(buttons, BorderLayout.SOUTH);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(380, 220),
+                UiSizing.logicalDimension(560, 320));
+        dialog.setContentPane(content);
+        DialogButtons.setDefaultButton(dialog.getRootPane(), close);
+        Dialogs.installKeyboard(dialog.getRootPane(), close, dialog::dispose);
+        Dialogs.firstFocus(dialog, close);
         dialog.setLocationRelativeTo(this);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 }

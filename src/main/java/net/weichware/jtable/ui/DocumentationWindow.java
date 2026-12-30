@@ -8,7 +8,6 @@ import org.slf4j.LoggerFactory;
 import javax.swing.AbstractAction;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
-import javax.swing.JOptionPane;
 import javax.swing.JRootPane;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
@@ -211,9 +210,8 @@ public final class DocumentationWindow extends JFrame {
         }
         copyToClipboard(target);
         if (!GraphicsEnvironment.isHeadless()) {
-            JOptionPane.showMessageDialog(this,
-                    "Could not open your web browser.\nThe link was copied to the clipboard:\n\n" + target,
-                    "Open link", JOptionPane.INFORMATION_MESSAGE);
+            Dialogs.showMessage(this, "Open Link",
+                    "Could not open your web browser.\nThe link was copied to the clipboard:\n\n" + target);
         }
     }
 

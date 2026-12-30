@@ -570,7 +570,7 @@ public final class DocumentationPanel extends JPanel {
         }
         Color link = UIManager.getColor("Component.linkColor");
         if (link == null) {
-            link = luminance(bg) < 0.5 ? new Color(0x7AA7FF) : new Color(0x1F5FBF);
+            link = ThemeColors.linkForeground();
         }
         Color codeBg = blend(fg, bg, 0.08f);
         Color quoteBg = blend(fg, bg, 0.04f);
@@ -657,9 +657,9 @@ public final class DocumentationPanel extends JPanel {
         if (ranges.isEmpty()) {
             return -1;
         }
-        Color highlight = luminance(content.getBackground()) < 0.5
-                ? new Color(255, 193, 7, 95)
-                : new Color(255, 235, 59, 140);
+        Color warning = ThemeColors.warningForeground();
+        Color highlight = new Color(warning.getRed(), warning.getGreen(), warning.getBlue(),
+                luminance(content.getBackground()) < 0.5 ? 95 : 140);
         Highlighter.HighlightPainter painter = new DefaultHighlighter.DefaultHighlightPainter(highlight);
         int first = -1;
         for (int[] range : ranges) {
@@ -892,39 +892,20 @@ public final class DocumentationPanel extends JPanel {
 
     /** Sidebar share of the split, in the range 0..1; used to persist the window layout. */
     public double dividerFraction() {
-        int width = splitPane.getWidth();
-        if (width <= 0) {
+        double fraction = UiSizing.dividerFraction(splitPane);
+        if (!Double.isFinite(fraction) || fraction <= 0 || fraction >= 1) {
             return 0.27;
         }
-        return Math.max(0, Math.min(1, splitPane.getDividerLocation() / (double) width));
+        return fraction;
     }
 
-    /** Applies the stored sidebar share once the split has a size. */
+    /** Applies the stored sidebar share once the split has a size and across zoom changes. */
     public void setDividerFraction(double fraction) {
-        scheduleDividerFraction(Math.max(0.15, Math.min(0.6, fraction)));
+        UiSizing.setDividerFraction(splitPane, Math.max(0.15, Math.min(0.6, fraction)));
     }
 
-    /**
-     * Schedules the sidebar to take the given share of the split width, keeping it at least
-     * as wide as its current (zoom-scaled) minimum size.
-     */
     private void scheduleDividerFraction(double fraction) {
-        double clamped = Math.max(0, Math.min(1, fraction));
-        SwingUtilities.invokeLater(() -> {
-            int width = splitPane.getWidth();
-            if (width <= 0) {
-                return;
-            }
-            int minLeft = splitPane.getLeftComponent() != null
-                    ? splitPane.getLeftComponent().getMinimumSize().width : 0;
-            int minRight = splitPane.getRightComponent() != null
-                    ? splitPane.getRightComponent().getMinimumSize().width : 0;
-            int target = (int) Math.round(width * clamped);
-            int max = Math.max(minLeft, width - Math.max(0, minRight));
-            target = Math.max(minLeft, Math.min(target, max));
-            splitPane.setDividerLocation(target);
-            splitPane.validate();
-        });
+        UiSizing.setDividerFraction(splitPane, Math.max(0, Math.min(1, fraction)));
     }
 
     /** Gives keyboard focus to the search box. */

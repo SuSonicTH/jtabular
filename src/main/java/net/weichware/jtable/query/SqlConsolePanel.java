@@ -4,6 +4,7 @@ import net.weichware.jtable.app.AppContext;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
 
+import net.weichware.jtable.ui.ThemeColors;
 import net.weichware.jtable.ui.UiSizing;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
@@ -14,6 +15,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
@@ -61,6 +63,8 @@ public final class SqlConsolePanel extends JPanel {
     private final JButton closeButton = new JButton("×");
     private final JComboBox<HistoryItem> historyCombo = new JComboBox<>();
     private final JLabel statusLabel = new JLabel("Ready");
+    private final JTextArea errorArea = new JTextArea();
+    private final JScrollPane errorScroll = new JScrollPane(errorArea);
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private boolean historyLoaded;
@@ -101,7 +105,10 @@ public final class SqlConsolePanel extends JPanel {
         JLabel titleLabel = new JLabel("SQL Console");
         titleLabel.setFont(titleLabel.getFont().deriveFont(Font.BOLD));
         closeButton.setToolTipText("Hide SQL Console");
-        closeButton.setFocusable(false);
+        closeButton.setFocusable(true);
+        if (closeButton.getAccessibleContext() != null) {
+            closeButton.getAccessibleContext().setAccessibleName("Hide SQL Console");
+        }
         closeButton.setBorder(UiSizing.emptyBorder(0, 4, 0, 4));
         closeButton.setContentAreaFilled(false);
         closeButton.setOpaque(false);
@@ -112,11 +119,26 @@ public final class SqlConsolePanel extends JPanel {
         header.add(titleLabel, BorderLayout.CENTER);
         header.add(closeButton, BorderLayout.EAST);
 
+        errorArea.setEditable(false);
+        errorArea.setLineWrap(true);
+        errorArea.setWrapStyleWord(true);
+        errorArea.setForeground(ThemeColors.errorForeground());
+        errorArea.setOpaque(false);
+        errorArea.setBorder(UiSizing.emptyBorder(2, 6, 2, 6));
+        errorArea.getAccessibleContext().setAccessibleName("SQL error details");
+        errorScroll.setBorder(null);
+        errorScroll.setVisible(false);
+        UiSizing.setPreferredSize(errorScroll, 500, 72);
+
+        JPanel statusArea = new JPanel(new BorderLayout());
+        statusLabel.setBorder(UiSizing.emptyBorder(2, 6, 2, 6));
+        statusArea.add(statusLabel, BorderLayout.NORTH);
+        statusArea.add(errorScroll, BorderLayout.CENTER);
+
         JPanel north = new JPanel(new BorderLayout());
         north.add(header, BorderLayout.NORTH);
         north.add(toolbar, BorderLayout.CENTER);
-        north.add(statusLabel, BorderLayout.SOUTH);
-        statusLabel.setBorder(UiSizing.emptyBorder(2, 6, 2, 6));
+        north.add(statusArea, BorderLayout.SOUTH);
 
         add(north, BorderLayout.NORTH);
         JScrollPane scroll = new JScrollPane(editor);
@@ -224,6 +246,7 @@ public final class SqlConsolePanel extends JPanel {
         cancelled.set(false);
         running.set(true);
         updateButtons();
+        clearErrorDisplay();
         statusLabel.setText("Executing…");
         editor.requestFocusInWindow();
         executor.execute(sql, cancelled::get, rows -> SwingUtilities.invokeLater(() ->
@@ -231,14 +254,22 @@ public final class SqlConsolePanel extends JPanel {
                 result -> {
                     running.set(false);
                     updateButtons();
-                    statusLabel.setText(formatStatus(result));
+                    String status = formatStatus(result);
+                    statusLabel.setText(status);
                     statusLabel.setToolTipText(formatDetailedStatus(result));
+                    if (!result.success() && !result.empty()) {
+                        showErrorDetails(status);
+                    } else {
+                        clearErrorDisplay();
+                    }
                     reloadHistory();
                 }, error -> {
                     running.set(false);
                     updateButtons();
-                    statusLabel.setText("Error: " + error);
+                    statusLabel.setText("Error — see details in the SQL console");
                     statusLabel.setToolTipText(error);
+                    showErrorDetails(error == null ? "SQL execution failed" : error);
+                    updateButtons();
                 });
     }
 
@@ -252,6 +283,27 @@ public final class SqlConsolePanel extends JPanel {
         historyCombo.setEnabled(!isRunning);
     }
 
+    private void showErrorDetails(String error) {
+        String text = error == null ? "" : error;
+        errorArea.setText(text);
+        errorArea.setCaretPosition(0);
+        errorScroll.setVisible(true);
+        int lineHeight = errorArea.getFontMetrics(errorArea.getFont()).getHeight();
+        int rows = Math.max(2, Math.min(6, text.lines().count() > 0
+                ? (int) text.lines().count() + text.length() / 90 : 2));
+        UiSizing.setPreferredSize(errorScroll, 500, Math.max(44, rows * Math.max(12, lineHeight / Math.max(1, UiSizing.px(1))) + 10));
+        errorScroll.revalidate();
+        revalidate();
+    }
+
+    private void clearErrorDisplay() {
+        if (errorScroll.isVisible()) {
+            errorScroll.setVisible(false);
+            errorArea.setText("");
+            revalidate();
+        }
+    }
+
     /** Called by the main window when lifecycle busy state changes. */
     public void refreshEnabledState() {
         updateButtons();
@@ -260,6 +312,8 @@ public final class SqlConsolePanel extends JPanel {
     /** Reapplies the SQL editor theme after the application light/dark theme switches. */
     public void refreshEditorTheme() {
         SqlEditorTheme.apply(editor);
+        errorArea.setForeground(ThemeColors.errorForeground());
+        errorArea.repaint();
     }
 
     private void reloadHistory() {

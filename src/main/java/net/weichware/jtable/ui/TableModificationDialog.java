@@ -40,14 +40,10 @@ public final class TableModificationDialog {
 
     public static void show(Component parent, AppContext context, TableTab tab) {
         if (tab == null || tab.meta() == null || !tab.isEditableSource() || tab.currentView() != null) {
-            JOptionPane.showMessageDialog(parent, "Select an editable base table first.", "Modify Table",
-                    JOptionPane.INFORMATION_MESSAGE);
+            Dialogs.showMessage(parent, "Modify Table", "Select an editable base table first.");
             return;
         }
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Modify Table: " + tab.ref().displayName(),
-                JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(parent, "Modify Table: " + tab.ref().displayName());
 
         JTextField tableNameField = new JTextField(tab.ref().name(), 28);
         JPanel namePanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
@@ -56,8 +52,7 @@ public final class TableModificationDialog {
 
         ColumnModel model = new ColumnModel(tab);
         JTable columnsTable = new JTable(model);
-        UiSizing.setRowHeight(columnsTable, 24);
-        columnsTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+        TableSupport.configure(columnsTable, false);
         UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(0), 120);
         UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(1), 160);
         UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(2), 150);
@@ -81,9 +76,8 @@ public final class TableModificationDialog {
 
         JButton saveButton = new JButton("Save Changes");
         JButton cancelButton = new JButton("Cancel");
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        buttons.add(saveButton);
-        buttons.add(cancelButton);
+        JPanel buttons = DialogButtons.panel(
+                DialogButtons.primary(saveButton), DialogButtons.cancel(cancelButton));
         JPanel south = new JPanel(new BorderLayout());
         south.setBorder(UiSizing.emptyBorder(4, 8, 8, 8));
         south.add(columnButtons, BorderLayout.WEST);
@@ -130,8 +124,14 @@ public final class TableModificationDialog {
                 columnsTable.setRowSelectionInterval(row + 1, row + 1);
             }
         });
+        JLabel errorLabel = new JLabel(" ");
+        errorLabel.setForeground(ThemeColors.errorForeground());
+        errorLabel.setVisible(false);
+        errorLabel.setBorder(UiSizing.emptyBorder(2, 8, 2, 8));
         cancelButton.addActionListener(e -> dialog.dispose());
         saveButton.addActionListener(e -> {
+            errorLabel.setText(" ");
+            errorLabel.setVisible(false);
             if (columnsTable.isEditing()) {
                 if (!columnsTable.getCellEditor().stopCellEditing()) {
                     return;
@@ -149,24 +149,38 @@ public final class TableModificationDialog {
                     }, failure -> {
                         if (failure.partialState()) {
                             dialog.dispose();
+                            Dialogs.showError(parent, "Table Modification Partially Applied",
+                                    failure.message() == null ? "Table modification failed"
+                                            : failure.message());
                         } else {
                             setEnabled(dialog, true);
+                            errorLabel.setText(failure.message() == null ? "Table modification failed"
+                                    : failure.message());
+                            errorLabel.setVisible(true);
+                            Dialogs.focusComponent(tableNameField);
                         }
-                        JOptionPane.showMessageDialog(dialog, failure.message(), "Table modification failed",
-                                JOptionPane.ERROR_MESSAGE);
                     });
         });
 
+        JPanel north = new JPanel(new BorderLayout());
+        north.add(namePanel, BorderLayout.NORTH);
+        north.add(errorLabel, BorderLayout.SOUTH);
         JPanel content = new JPanel(new BorderLayout(0, 6));
         content.setBorder(UiSizing.emptyBorder(8, 8, 4, 8));
-        content.add(namePanel, BorderLayout.NORTH);
+        content.add(north, BorderLayout.NORTH);
         content.add(scroll, BorderLayout.CENTER);
         dialog.getContentPane().setLayout(new BorderLayout());
         dialog.getContentPane().add(content, BorderLayout.CENTER);
         dialog.getContentPane().add(south, BorderLayout.SOUTH);
-        UiSizing.setWindowSize(dialog, 780, 500);
+        DialogButtons.setDefaultButton(dialog.getRootPane(), saveButton);
+        Dialogs.installKeyboard(dialog.getRootPane(), saveButton, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(640, 420),
+                UiSizing.logicalDimension(820, 540));
+        Dialogs.firstFocus(dialog, tableNameField);
         dialog.setLocationRelativeTo(parent);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 
     private static void setEnabled(java.awt.Container container, boolean enabled) {

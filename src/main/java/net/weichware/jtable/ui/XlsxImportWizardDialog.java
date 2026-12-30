@@ -14,6 +14,9 @@ import net.weichware.jtable.io.TabularImportService;
 import net.weichware.jtable.io.XlsxImportSettingsStore;
 import net.weichware.jtable.io.XlsxTableReader;
 import net.weichware.jtable.model.TableRef;
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.DialogButtons;
+import net.weichware.jtable.ui.ThemeColors;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -28,6 +31,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -37,8 +41,6 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Window;
-import java.awt.event.KeyAdapter;
-import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -75,7 +77,7 @@ public final class XlsxImportWizardDialog {
         private final JLabel sheetTitleLabel = new JLabel("Sheet:");
         private final JCheckBox headerCheck = new JCheckBox("First row is header");
         private final JTextField targetField = new JTextField(22);
-        private final JLabel hintLabel = new JLabel(" ");
+        private final JTextArea hintLabel = new JTextArea(" ");
         private final JProgressBar progressBar = new JProgressBar();
         private final JButton importButton = new JButton("Import selected sheets");
         private final JButton cancelButton = new JButton("Cancel");
@@ -101,18 +103,25 @@ public final class XlsxImportWizardDialog {
             this.parent = parent;
             this.context = context;
             this.file = file;
-            Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-            this.dialog = new JDialog(owner, "Import " + ImportFormat.XLSX.displayName(),
-                    JDialog.ModalityType.APPLICATION_MODAL);
+            this.dialog = Dialogs.modal(parent, "Import " + ImportFormat.XLSX.displayName());
             this.dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
-            this.columnModel.setHintHandler(hintLabel::setText);
+            this.columnModel.setHintHandler(this::showHint);
             this.columnModel.setPreviewCallbacks(previewModel::columnsChanged,
                     previewModel::fireTableDataChanged);
         }
 
+        private void showHint(String message) {
+            hintLabel.setForeground(ThemeColors.mutedForeground());
+            hintLabel.setText(message == null ? "" : message);
+        }
+
+        private void showHintError(String message) {
+            hintLabel.setForeground(ThemeColors.errorForeground());
+            hintLabel.setText(message == null ? "" : message);
+        }
+
         void show() {
-            JDialog loading = new JDialog(parent == null ? null : SwingUtilities.getWindowAncestor(parent),
-                    "Reading " + file.getFileName(), JDialog.ModalityType.APPLICATION_MODAL);
+            JDialog loading = Dialogs.modal(parent, "Reading " + file.getFileName());
             loading.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
             JProgressBar bar = new JProgressBar();
             bar.setIndeterminate(true);
@@ -125,14 +134,15 @@ public final class XlsxImportWizardDialog {
                 cancel.setEnabled(false);
                 bar.setString("Cancelling…");
             });
-            JPanel panel = new JPanel(new BorderLayout(8, 8));
+            JPanel panel = new JPanel(new BorderLayout(UiSizing.px(8), UiSizing.px(8)));
             panel.setBorder(UiSizing.emptyBorder(12, 12, 8, 12));
             panel.add(bar, BorderLayout.CENTER);
-            JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-            buttons.add(cancel);
-            panel.add(buttons, BorderLayout.SOUTH);
-            loading.add(panel);
-            loading.pack();
+            panel.add(DialogButtons.panel(DialogButtons.cancel(cancel)), BorderLayout.SOUTH);
+            loading.setContentPane(panel);
+            UiSizing.fitWindow(loading, UiSizing.logicalDimension(320, 120),
+                    UiSizing.logicalDimension(430, 160));
+            Dialogs.installKeyboard(loading.getRootPane(), cancel, () -> {
+            }, Dialogs.KeyboardOptions.forBusy());
             loading.setLocationRelativeTo(parent);
             boolean[] finished = {false};
             Thread worker = new Thread(() -> {
@@ -170,8 +180,8 @@ public final class XlsxImportWizardDialog {
                         return;
                     }
                     if (failure != null) {
-                        JOptionPane.showMessageDialog(parent, "Could not read workbook: " + failure.getMessage(),
-                                "Import", JOptionPane.ERROR_MESSAGE);
+                        Dialogs.showError(parent, "Import",
+                                "Could not read workbook: " + failure.getMessage());
                         return;
                     }
                     if (names == null) {
@@ -182,7 +192,29 @@ public final class XlsxImportWizardDialog {
                     refreshAllSheetRows();
                     selectSheetRow(0);
                     refreshDetail();
-                    UiSizing.setWindowSize(dialog, 1080, 720);
+                    hintLabel.setEditable(false);
+                    hintLabel.setOpaque(false);
+                    hintLabel.setLineWrap(true);
+                    hintLabel.setWrapStyleWord(true);
+                    hintLabel.setForeground(ThemeColors.mutedForeground());
+                    hintLabel.setBorder(null);
+                    Runnable escapeOrClose = () -> {
+                        if (importing) {
+                            cancelRequested.set(true);
+                            showHint("Cancelling import…");
+                            cancelButton.setEnabled(false);
+                        } else {
+                            cancelAllAnalyses();
+                            dialog.dispose();
+                        }
+                    };
+                    dialog.addWindowListener(new java.awt.event.WindowAdapter() {
+                        @Override
+                        public void windowClosing(java.awt.event.WindowEvent e) {
+                            escapeOrClose.run();
+                        }
+                    });
+                    ImportDialogShell.configureDialog(dialog, importButton, escapeOrClose, sheetTable);
                     dialog.setLocationRelativeTo(parent);
                     uiReady = true;
                     SwingUtilities.invokeLater(() -> {
@@ -190,12 +222,14 @@ public final class XlsxImportWizardDialog {
                             requestAnalysis(0, null, null, true);
                         }
                     });
-                    dialog.setVisible(true);
+                    if (!java.awt.GraphicsEnvironment.isHeadless()) {
+                        dialog.setVisible(true);
+                    }
                 });
             }, "jt-xlsx-sheet-list");
             worker.setDaemon(true);
             worker.start();
-            if (!finished[0]) {
+            if (!finished[0] && !java.awt.GraphicsEnvironment.isHeadless()) {
                 loading.setVisible(true);
             }
         }
@@ -210,13 +244,12 @@ public final class XlsxImportWizardDialog {
             top.add(hintLabel, BorderLayout.SOUTH);
 
             sheetTable.setModel(sheetModel);
-            sheetTable.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
-            sheetTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-            UiSizing.setRowHeight(sheetTable, 24);
-            sheetTable.getColumnModel().getColumn(0).setMaxWidth(64);
-            sheetTable.getColumnModel().getColumn(1).setPreferredWidth(115);
-            sheetTable.getColumnModel().getColumn(2).setPreferredWidth(145);
-            sheetTable.getColumnModel().getColumn(3).setPreferredWidth(120);
+            TableSupport.configure(sheetTable, true);
+            UiSizing.setColumnPreferredWidth(sheetTable.getColumnModel().getColumn(0), 64);
+            UiSizing.setColumnPreferredWidth(sheetTable.getColumnModel().getColumn(1), 115);
+            UiSizing.setColumnPreferredWidth(sheetTable.getColumnModel().getColumn(2), 145);
+            UiSizing.setColumnPreferredWidth(sheetTable.getColumnModel().getColumn(3), 120);
+            sheetTable.getColumnModel().getColumn(0).setMaxWidth(UiSizing.px(80));
             JScrollPane sheetScroll = new JScrollPane(sheetTable);
             JPanel left = new JPanel(new BorderLayout(0, 4));
             left.add(sheetScroll, BorderLayout.CENTER);
@@ -258,30 +291,28 @@ public final class XlsxImportWizardDialog {
                     "Column names / types / constraints / optional date-time pattern"));
             UiSizing.setPreferredSize(columnsScroll, 700, 170);
 
-            JSplitPane detailSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, previewScroll, columnsScroll);
-            detailSplit.setResizeWeight(0.72);
+            JSplitPane detailSplit = ImportDialogShell.previewMappingSplit(previewScroll, columnsScroll, 0.68);
             JPanel detail = new JPanel(new BorderLayout(0, 4));
             detail.add(sheetOptions, BorderLayout.NORTH);
             detail.add(detailSplit, BorderLayout.CENTER);
 
+            UiSizing.setMinimumSize(left, 260, 240);
+            UiSizing.setMinimumSize(detail, 360, 240);
             JSplitPane mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, detail);
             mainSplit.setResizeWeight(0.34);
-            mainSplit.setDividerLocation(450);
+            mainSplit.setContinuousLayout(true);
+            mainSplit.setOneTouchExpandable(true);
+            UiSizing.setDividerFraction(mainSplit, 0.34);
             JPanel center = new JPanel(new BorderLayout());
             center.setBorder(UiSizing.emptyBorder(0, 8, 0, 8));
             center.add(mainSplit, BorderLayout.CENTER);
 
             progressBar.setStringPainted(true);
             progressBar.setString("0 rows");
-            JPanel south = new JPanel(new BorderLayout(8, 4));
-            south.setBorder(UiSizing.emptyBorder(6, 8, 8, 8));
-            south.add(progressBar, BorderLayout.CENTER);
-            JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-            buttonPanel.add(saveSettingsButton);
-            buttonPanel.add(loadSettingsButton);
-            buttonPanel.add(importButton);
-            buttonPanel.add(cancelButton);
-            south.add(buttonPanel, BorderLayout.EAST);
+            progressBar.getAccessibleContext().setAccessibleName("Import progress");
+            JPanel south = ImportDialogShell.footer(progressBar,
+                    ImportDialogShell.settingsActions(saveSettingsButton, loadSettingsButton),
+                    importButton, cancelButton);
 
             dialog.add(top, BorderLayout.NORTH);
             dialog.add(center, BorderLayout.CENTER);
@@ -338,15 +369,6 @@ public final class XlsxImportWizardDialog {
                     }
                 }
             });
-            sheetTable.addKeyListener(new KeyAdapter() {
-                @Override
-                public void keyPressed(KeyEvent e) {
-                    if (e.getKeyCode() == KeyEvent.VK_SPACE && sheetTable.getSelectedRow() >= 0
-                            && model != null) {
-                        // space is also handled by the checkbox editor; no extra action
-                    }
-                }
-            });
             headerCheck.addActionListener(e -> {
                 if (updating || importing || model == null || model.currentSheet() == null) {
                     return;
@@ -371,18 +393,6 @@ public final class XlsxImportWizardDialog {
                 } else {
                     cancelAllAnalyses();
                     dialog.dispose();
-                }
-            });
-            dialog.addWindowListener(new java.awt.event.WindowAdapter() {
-                @Override
-                public void windowClosing(java.awt.event.WindowEvent e) {
-                    if (importing) {
-                        cancelRequested.set(true);
-                        hintLabel.setText("Cancelling import…");
-                    } else {
-                        cancelAllAnalyses();
-                        dialog.dispose();
-                    }
                 }
             });
             rebuildColumnEditors();
@@ -691,20 +701,21 @@ public final class XlsxImportWizardDialog {
                 }
                 labels[i] = reason + name + " (" + entry.settings().columns().size() + " columns)";
             }
-            JList<String> list = new JList<>(labels);
-            list.setSelectedIndex(0);
-            list.setVisibleRowCount(Math.min(8, labels.length));
-            JPanel panel = new JPanel(new BorderLayout(0, 6));
-            panel.add(new JLabel("Suggested settings for sheet \"" + sheetName + "\" in "
-                    + file.getFileName() + ":"), BorderLayout.NORTH);
-            panel.add(new JScrollPane(list), BorderLayout.CENTER);
-            int choice = JOptionPane.showOptionDialog(dialog, panel, "Apply suggested import settings?",
-                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
-                    new Object[]{"Apply", "Skip"}, "Apply");
-            if (choice != 0 || list.getSelectedIndex() < 0) {
+            java.util.Optional<String> choice = Dialogs.chooseFromList(dialog,
+                    "Apply Suggested Import Settings",
+                    "Suggested settings for sheet \"" + sheetName + "\" in " + file.getFileName() + ":",
+                    List.of(labels), 0, "Apply");
+            if (choice.isEmpty()) {
                 return null;
             }
-            return suggestions.get(list.getSelectedIndex());
+            return suggestions.stream().filter(entry -> {
+                String name = entry.name().isBlank() ? "" : " — " + entry.name();
+                String reason = entry.fromHistory() ? "Previously applied" : "Filename match";
+                if (!entry.matchedPatterns().isEmpty()) {
+                    reason += " · " + String.join(", ", entry.matchedPatterns());
+                }
+                return (reason + name + " (" + entry.settings().columns().size() + " columns)").equals(choice.get());
+            }).findFirst().orElse(null);
         }
 
         private boolean applyLoadedSettings(int index, XlsxImportSettingsStore.XlsxImportSettings settings,
@@ -714,11 +725,9 @@ public final class XlsxImportWizardDialog {
                 return false;
             }
             if (settings.columns().size() != state.analysis().columns().size()) {
-                JOptionPane.showMessageDialog(dialog,
-                        "Saved settings have " + settings.columns().size() + " column(s) but sheet \""
-                                + state.sheetName() + "\" has " + state.analysis().columns().size()
-                                + "; settings were not applied.",
-                        "Import settings", JOptionPane.WARNING_MESSAGE);
+                showHintError("Saved settings have " + settings.columns().size()
+                        + " column(s) but sheet \"" + state.sheetName() + "\" has "
+                        + state.analysis().columns().size() + "; settings were not applied.");
                 return false;
             }
             if (state.analysis().hasHeader() != settings.hasHeader()) {
@@ -767,26 +776,19 @@ public final class XlsxImportWizardDialog {
                         headerCheck.isSelected(), columnModel.columns(), target);
                 TabularImportService.validateConfig(null, config);
             } catch (RuntimeException e) {
-                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Cannot save import settings",
-                        JOptionPane.WARNING_MESSAGE);
+                showHintError(e.getMessage());
                 return;
             }
-            Object input = JOptionPane.showInputDialog(dialog, "Settings name:", "Save import settings",
-                    JOptionPane.QUESTION_MESSAGE, null, null, state.settingsName());
-            if (input == null) {
+            java.util.Optional<String> input = Dialogs.promptText(dialog, "Save Import Settings",
+                    "Settings name:", state.settingsName(), value -> value.isBlank()
+                            ? "Enter a name for the settings." : null);
+            if (input.isEmpty()) {
                 return;
             }
-            String name = input.toString().trim();
-            if (name.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, "Enter a name for the settings.",
-                        "Save import settings", JOptionPane.WARNING_MESSAGE);
-                return;
-            }
+            String name = input.get();
             if (XlsxImportSettingsStore.findPreset(context.settingsStore(), name).isPresent()) {
-                int overwrite = JOptionPane.showConfirmDialog(dialog,
-                        "Settings named \"" + name + "\" already exist. Replace them?",
-                        "Save import settings", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
-                if (overwrite != JOptionPane.YES_OPTION) {
+                if (!Dialogs.confirmDestructive(dialog, "Replace Import Settings",
+                        "Settings named \"" + name + "\" already exist. Replace them?", "Replace")) {
                     return;
                 }
             }
@@ -803,10 +805,9 @@ public final class XlsxImportWizardDialog {
                                 config.targetTableName()));
                 model.setSettingsName(model.currentIndex(), name);
                 refreshSheetRow(model.currentIndex());
-                hintLabel.setText("Saved import settings \"" + name + "\"");
+                showHint("Saved import settings \"" + name + "\"");
             } catch (RuntimeException e) {
-                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Could not save import settings",
-                        JOptionPane.WARNING_MESSAGE);
+                showHintError(e.getMessage());
             }
         }
 
@@ -820,27 +821,22 @@ public final class XlsxImportWizardDialog {
             List<XlsxImportSettingsStore.SavedPreset> presets =
                     XlsxImportSettingsStore.listPresets(context.settingsStore());
             if (presets.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, "No named XLSX import settings have been saved yet.",
-                        "Load import settings", JOptionPane.INFORMATION_MESSAGE);
+                Dialogs.showMessage(dialog, "Load Import Settings",
+                        "No named XLSX import settings have been saved yet.");
                 return;
             }
-            String[] labels = presets.stream().map(XlsxImportSettingsStore.SavedPreset::name)
-                    .toArray(String[]::new);
-            JList<String> list = new JList<>(labels);
-            list.setSelectedIndex(0);
-            list.setVisibleRowCount(Math.min(10, labels.length));
-            JPanel panel = new JPanel(new BorderLayout(0, 6));
-            panel.add(new JLabel("Choose saved XLSX import settings to apply to sheet \""
-                    + model.currentSheet().sheetName() + "\":"), BorderLayout.NORTH);
-            panel.add(new JScrollPane(list), BorderLayout.CENTER);
-            int choice = JOptionPane.showOptionDialog(dialog, panel, "Load import settings",
-                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
-                    new Object[]{"Apply", "Cancel"}, "Apply");
-            if (choice != 0 || list.getSelectedIndex() < 0) {
+            List<String> names = presets.stream().map(XlsxImportSettingsStore.SavedPreset::name).toList();
+            java.util.Optional<String> choice = Dialogs.chooseFromList(dialog, "Load Import Settings",
+                    "Choose saved XLSX import settings to apply to sheet \""
+                            + model.currentSheet().sheetName() + "\":", names, 0, "Apply");
+            if (choice.isEmpty()) {
                 return;
             }
-            XlsxImportSettingsStore.SavedPreset chosen = presets.get(list.getSelectedIndex());
-            applyLoadedSettings(model.currentIndex(), chosen.settings(), chosen.name());
+            XlsxImportSettingsStore.SavedPreset chosen = presets.stream()
+                    .filter(p -> p.name().equals(choice.get())).findFirst().orElse(null);
+            if (chosen != null) {
+                applyLoadedSettings(model.currentIndex(), chosen.settings(), chosen.name());
+            }
         }
 
         private void startImport() {
@@ -852,14 +848,14 @@ public final class XlsxImportWizardDialog {
             }
             List<String> columnErrors = columnModel.validationErrors();
             if (!columnErrors.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, String.join("\n", columnErrors),
-                        "Invalid import configuration", JOptionPane.WARNING_MESSAGE);
+                showHintError(String.join("\n", columnErrors));
+                Dialogs.focusComponent(columnsTable);
                 return;
             }
             List<XlsxImportModel.SheetState> selected = model.selectedSheets();
             if (selected.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, "Select at least one sheet to import.",
-                        "Invalid import configuration", JOptionPane.WARNING_MESSAGE);
+                showHintError("Select at least one sheet to import.");
+                Dialogs.focusComponent(sheetTable);
                 return;
             }
             boolean needsAnalysis = false;
@@ -885,8 +881,7 @@ public final class XlsxImportWizardDialog {
             }
             String validationError = model.validationError();
             if (validationError != null) {
-                JOptionPane.showMessageDialog(dialog, validationError, "Invalid import configuration",
-                        JOptionPane.WARNING_MESSAGE);
+                showHintError(validationError);
                 return;
             }
             List<TabularImportConfig> configs;
@@ -895,8 +890,7 @@ public final class XlsxImportWizardDialog {
                 configs = model.buildConfigs();
                 history.addAll(XlsxImportHistory.entriesFor(model));
             } catch (RuntimeException e) {
-                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Invalid import configuration",
-                        JOptionPane.WARNING_MESSAGE);
+                showHintError(e.getMessage());
                 return;
             }
             pendingImport = false;
@@ -929,8 +923,7 @@ public final class XlsxImportWizardDialog {
                                     .append(sheet.rowCount()).append(" row(s)");
                         }
                         dialog.dispose();
-                        JOptionPane.showMessageDialog(parent, summary.toString(), "Import complete",
-                                JOptionPane.INFORMATION_MESSAGE);
+                        Dialogs.showMessage(parent, "Import Complete", summary.toString());
                     }, error -> {
                         importing = false;
                         refreshDetailControls();
@@ -943,14 +936,20 @@ public final class XlsxImportWizardDialog {
                                 || lower.contains("partial tables may remain");
                         boolean cancelled = !partialCleanup && lower.contains("cancel");
                         if (partialCleanup) {
+                            hintLabel.setForeground(ThemeColors.errorForeground());
                             hintLabel.setText("Import failed; cleanup failed and partial tables may remain");
+                        } else if (cancelled) {
+                            hintLabel.setForeground(ThemeColors.mutedForeground());
+                            hintLabel.setText("Import cancelled; no tables were created");
                         } else {
-                            hintLabel.setText(cancelled ? "Import cancelled; no tables were created"
-                                    : "Import failed; per-sheet configuration preserved");
+                            hintLabel.setForeground(ThemeColors.errorForeground());
+                            hintLabel.setText("Import failed; per-sheet configuration preserved");
                         }
-                        JOptionPane.showMessageDialog(dialog, error,
-                                cancelled ? "Import cancelled" : "Import failed",
-                                cancelled ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.ERROR_MESSAGE);
+                        if (cancelled) {
+                            Dialogs.showMessage(dialog, "Import Cancelled", error);
+                        } else {
+                            Dialogs.showError(dialog, "Import Failed", error);
+                        }
                     });
         }
 

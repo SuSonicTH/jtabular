@@ -30,7 +30,10 @@ import net.weichware.jtable.views.ViewMetadata;
 import net.weichware.jtable.views.ViewService;
 import net.weichware.jtable.views.ViewSource;
 
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.ThemeColors;
 import net.weichware.jtable.ui.UiSizing;
+import net.weichware.jtable.ui.WrapLayout;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -141,6 +144,17 @@ public final class TableTab {
     private long insertBaselineCount = -1;
     private boolean insertRefreshPending;
     private ContextClick lastContextClick;
+    private boolean suppressContextSelectionFallback;
+    private int contextPopupMouseRow = -1;
+    private int contextPopupMouseColumn = -1;
+    private final JPopupMenu contextMenu = new JPopupMenu() {
+        @Override
+        public void show(Component invoker, int x, int y) {
+            preparePopupForLocation(invoker, x, y);
+            populateContextMenu(this);
+            super.show(invoker, x, y);
+        }
+    };
     private int activeRow = -1;
     private int activeViewColumn = -1;
     private boolean disposed;
@@ -237,8 +251,7 @@ public final class TableTab {
         UiSizing.setFontBasedRowHeight(table, 22, 8);
         table.setDefaultRenderer(Object.class, new GridCellRenderer());
 
-        this.cellEditor = new GridCellEditor(message -> JOptionPane.showMessageDialog(table, message,
-                "Invalid value", JOptionPane.WARNING_MESSAGE));
+        this.cellEditor = new GridCellEditor(message -> Dialogs.showMessage(table, "Invalid Value", message));
         this.cellEditor.setNavigation(this::moveEditAfterCommit);
 
         this.headerRenderer = new HeaderRenderer(new HeaderRenderer.StateProvider() {
@@ -306,6 +319,7 @@ public final class TableTab {
                 maybeShowPopup(e);
             }
         });
+        table.setComponentPopupMenu(contextMenu);
         table.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
                 int lead = table.getSelectionModel().getLeadSelectionIndex();
@@ -318,7 +332,13 @@ public final class TableTab {
             }
             updateToolbar();
         });
-        table.getColumnModel().getSelectionModel().addListSelectionListener(e -> updateToolbar());
+        table.getColumnModel().getSelectionModel().addListSelectionListener(e -> {
+            int selectedColumn = table.getSelectedColumn();
+            if (selectedColumn >= 0 && selectedColumn < table.getColumnCount()) {
+                activeViewColumn = selectedColumn;
+            }
+            updateToolbar();
+        });
 
         installColumnModelListener();
         installKeyBindings();
@@ -326,8 +346,8 @@ public final class TableTab {
             this.editCoordinator = createCoordinator();
         }
 
-        JPanel toolbar = new JPanel(new BorderLayout());
-        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        JPanel left = new JPanel(new WrapLayout(FlowLayout.LEFT, UiSizing.px(4), UiSizing.px(2)));
+        JPanel toolbar = left;
         boolean baseTab = resultSource == null;
         viewLabel.setVisible(baseTab);
         viewPicker.setVisible(baseTab);
@@ -352,7 +372,6 @@ public final class TableTab {
         readOnlyLabel.setVisible(resultSource != null);
         left.add(readOnlyLabel);
         left.add(infoLabel);
-        toolbar.add(left, BorderLayout.WEST);
         addButton.addActionListener(e -> addRow());
         deleteButton.addActionListener(e -> deleteSelectedRows());
         clearFiltersButton.addActionListener(e -> clearFilters());
@@ -524,6 +543,62 @@ public final class TableTab {
                 copySelectedCells();
             }
         });
+        input.put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, java.awt.event.InputEvent.ALT_DOWN_MASK),
+                "jtabOpenFilter");
+        input.put(KeyStroke.getKeyStroke(KeyEvent.VK_F, menuMask | java.awt.event.InputEvent.SHIFT_DOWN_MASK),
+                "jtabOpenFilter");
+        actions.put("jtabOpenFilter", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                openFilterForActiveColumn();
+            }
+        });
+    }
+
+    private void openFilterForActiveColumn() {
+        if (blockedByLifecycleOrPending() || broken || viewLoading) {
+            return;
+        }
+        int viewColumn = activeViewColumn();
+        if (viewColumn < 0 || viewColumn >= table.getColumnCount()) {
+            viewColumn = table.getSelectedColumn();
+        }
+        if ((viewColumn < 0 || viewColumn >= table.getColumnCount()) && table.getColumnCount() > 0) {
+            viewColumn = 0;
+        }
+        if (viewColumn >= 0) {
+            openFilterForColumn(viewColumn);
+        }
+    }
+
+    private void openFilterForColumn(int viewColumn) {
+        if (viewColumn < 0 || viewColumn >= table.getColumnCount()) {
+            return;
+        }
+        if (blockedByLifecycleOrPending() || broken) {
+            return;
+        }
+        int modelColumn = table.convertColumnIndexToModel(viewColumn);
+        if (modelColumn < 0 || modelColumn >= meta.columns().size()) {
+            return;
+        }
+        ColumnMeta column = meta.columns().get(modelColumn);
+        String columnName = column.name();
+        ColumnDisplay display = layout.display(columnName);
+        DisplayFormats columnFormats = formatsForColumn(column);
+        activeViewColumn = viewColumn;
+        FilterPopup.showWithLoader(panel, workspace, meta, columnName, display.label(),
+                (col, currentFilters, search, effectiveFormats) -> {
+                    if (resultSource != null) {
+                        return resultSource.fetchDistinctValues(col, currentFilters, search, effectiveFormats);
+                    }
+                    if (viewSource != null) {
+                        return viewSource.fetchDistinctValues(col, currentFilters, search, effectiveFormats);
+                    }
+                    return DistinctValuesService.fetch(workspace, meta, col, currentFilters, search,
+                            effectiveFormats);
+                },
+                filters, columnFormats, filter -> applyColumnFilter(columnName, filter));
     }
 
     public JPanel component() {
@@ -1476,6 +1551,11 @@ public final class TableTab {
     }
 
     private int activeViewColumn() {
+        int selectedColumn = table.getSelectedColumn();
+        if (selectedColumn >= 0 && selectedColumn < table.getColumnCount()) {
+            activeViewColumn = selectedColumn;
+            return selectedColumn;
+        }
         if (activeViewColumn >= 0 && activeViewColumn < table.getColumnCount()) {
             return activeViewColumn;
         }
@@ -1749,23 +1829,7 @@ public final class TableTab {
         ColumnMeta column = meta.columns().get(modelColumn);
         String columnName = column.name();
         if (HeaderRenderer.isFilterHit(rect.width, xWithin)) {
-            if (blockedByLifecycleOrPending() || broken) {
-                return;
-            }
-            ColumnDisplay display = layout.display(columnName);
-            DisplayFormats columnFormats = formatsForColumn(column);
-            FilterPopup.showWithLoader(panel, workspace, meta, columnName, display.label(),
-                    (col, currentFilters, search, effectiveFormats) -> {
-                        if (resultSource != null) {
-                            return resultSource.fetchDistinctValues(col, currentFilters, search, effectiveFormats);
-                        }
-                        if (viewSource != null) {
-                            return viewSource.fetchDistinctValues(col, currentFilters, search, effectiveFormats);
-                        }
-                        return DistinctValuesService.fetch(workspace, meta, col, currentFilters, search,
-                                effectiveFormats);
-                    },
-                    filters, columnFormats, filter -> applyColumnFilter(columnName, filter));
+            openFilterForColumn(viewColumn);
             return;
         }
         if (blockedByLifecycleOrPending() || broken) {
@@ -2093,7 +2157,7 @@ public final class TableTab {
     }
 
     private void maybeShowPopup(MouseEvent e) {
-        if (!e.isPopupTrigger()) {
+        if (!e.isPopupTrigger() || contextMenu.isVisible()) {
             return;
         }
         int row = table.rowAtPoint(e.getPoint());
@@ -2108,7 +2172,80 @@ public final class TableTab {
         } else {
             lastContextClick = null;
         }
-        JPopupMenu menu = new JPopupMenu();
+    }
+
+    private void preparePopupForLocation(Component invoker, int x, int y) {
+        if (!(invoker instanceof JTable)) {
+            return;
+        }
+        boolean mousePopup = pointerAt(invoker, x, y);
+        if (!mousePopup) {
+            return;
+        }
+        int row = table.rowAtPoint(new Point(x, y));
+        int viewCol = table.columnAtPoint(new Point(x, y));
+        if (row >= 0 && viewCol >= 0) {
+            if (!table.isRowSelected(row)) {
+                table.changeSelection(row, viewCol, false, false);
+            }
+            activeRow = row;
+            activeViewColumn = viewCol;
+            lastContextClick = new ContextClick(row, viewCol);
+            contextPopupMouseRow = row;
+            contextPopupMouseColumn = viewCol;
+            suppressContextSelectionFallback = false;
+        } else {
+            lastContextClick = null;
+            contextPopupMouseRow = -1;
+            contextPopupMouseColumn = -1;
+            suppressContextSelectionFallback = true;
+        }
+    }
+
+    private static boolean pointerAt(Component invoker, int x, int y) {
+        try {
+            Point pointer = java.awt.MouseInfo.getPointerInfo().getLocation();
+            Point origin = invoker.getLocationOnScreen();
+            return Math.abs(pointer.x - (origin.x + x)) <= 2
+                    && Math.abs(pointer.y - (origin.y + y)) <= 2;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private void populateContextMenu(JPopupMenu menu) {
+        menu.removeAll();
+        int row;
+        int viewCol;
+        if (suppressContextSelectionFallback) {
+            row = -1;
+            viewCol = -1;
+        } else if (contextPopupMouseRow >= 0 && contextPopupMouseColumn >= 0) {
+            row = contextPopupMouseRow;
+            viewCol = contextPopupMouseColumn;
+        } else {
+            row = table.getSelectedRow();
+            viewCol = activeViewColumn();
+            if (viewCol < 0) {
+                viewCol = table.getSelectedColumn();
+            }
+        }
+        contextPopupMouseRow = -1;
+        contextPopupMouseColumn = -1;
+        boolean allowFallback = !suppressContextSelectionFallback;
+        suppressContextSelectionFallback = false;
+        if (allowFallback && (lastContextClick == null
+                || lastContextClick.row != row
+                || lastContextClick.viewColumn != viewCol
+                || !table.isRowSelected(row))) {
+            if (row >= 0 && viewCol >= 0 && table.isRowSelected(row)) {
+                lastContextClick = new ContextClick(row, viewCol);
+                activeRow = row;
+                activeViewColumn = viewCol;
+            } else {
+                lastContextClick = null;
+            }
+        }
         JMenuItem copy = new JMenuItem("Copy");
         copy.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_C, menuShortcutMask()));
         copy.setEnabled(table.getSelectedRowCount() > 0);
@@ -2127,6 +2264,15 @@ public final class TableTab {
             }
         });
         menu.add(setNull);
+        menu.addSeparator();
+        JMenuItem filter = new JMenuItem("Filter Column…");
+        filter.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN,
+                java.awt.event.InputEvent.ALT_DOWN_MASK));
+        final int filterViewColumn = viewCol;
+        filter.setEnabled(!blockedByLifecycleOrPending() && !broken
+                && filterViewColumn >= 0 && filterViewColumn < table.getColumnCount());
+        filter.addActionListener(e2 -> openFilterForColumn(filterViewColumn));
+        menu.add(filter);
         menu.addSeparator();
         JMenuItem add = new JMenuItem("Add Row");
         add.setEnabled(canAddRow());
@@ -2155,7 +2301,7 @@ public final class TableTab {
             });
             menu.add(compareWithItem);
         }
-        menu.show(table, e.getX(), e.getY());
+        menu.revalidate();
     }
 
     private boolean canSetNullForContext() {
@@ -2804,7 +2950,7 @@ public final class TableTab {
             Color fg = rowSelected ? table.getSelectionForeground() : table.getForeground();
             if (pending) {
                 bg = mix(bg, UIManager.getColor("Component.accentColor") != null
-                        ? UIManager.getColor("Component.accentColor") : new Color(42, 120, 200));
+                        ? UIManager.getColor("Component.accentColor") : ThemeColors.linkForeground());
             }
             if (column != null && !styleRules.isEmpty()) {
                 StyleRuleEvaluator.Result style = StyleRuleEvaluator.evaluate(styleRules, column,

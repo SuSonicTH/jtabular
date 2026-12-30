@@ -5,7 +5,10 @@ import net.weichware.jtable.app.MainWindow;
 import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.storage.Workspace;
 
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.DialogButtons;
 import net.weichware.jtable.ui.UiSizing;
+import net.weichware.jtable.ui.WrapLayout;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
@@ -32,10 +35,7 @@ public final class PivotManagerDialog {
     }
 
     public static void show(Component parent, AppContext context, TableRef table, String sourceView) {
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Pivots — " + table.displayName(),
-                JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(parent, "Pivots — " + table.displayName());
         Workspace workspace = context.workspace();
 
         DefaultListModel<PivotDefinition> model = new DefaultListModel<>();
@@ -63,8 +63,7 @@ public final class PivotManagerDialog {
                     model.addElement(pivot);
                 }
             } catch (RuntimeException e) {
-                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Could not list pivots",
-                        JOptionPane.WARNING_MESSAGE);
+                Dialogs.showError(dialog, "Could Not List Pivots", e.getMessage());
             }
         };
         refresh.run();
@@ -85,6 +84,15 @@ public final class PivotManagerDialog {
             renameButton.setEnabled(selected);
             deleteButton.setEnabled(selected);
         };
+        list.getAccessibleContext().setAccessibleName("Saved pivots");
+        list.getInputMap(javax.swing.JComponent.WHEN_FOCUSED).put(
+                javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0), "openPivot");
+        list.getActionMap().put("openPivot", new javax.swing.AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                openSelected(dialog, context, list.getSelectedValue());
+            }
+        });
         list.addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
                 updateButtons.run();
@@ -120,8 +128,7 @@ public final class PivotManagerDialog {
                 context.status("Duplicated pivot \"" + selected.name() + "\" as \"" + copy.name() + "\"");
                 notifyWindow(context);
             } catch (PivotService.PivotException ex) {
-                JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Could not duplicate pivot",
-                        JOptionPane.WARNING_MESSAGE);
+                Dialogs.showError(dialog, "Could Not Duplicate Pivot", ex.getMessage());
             }
         });
         sourceButton.addActionListener(e -> {
@@ -140,17 +147,17 @@ public final class PivotManagerDialog {
                     options.add("View: " + view.name());
                 }
             } catch (RuntimeException ex) {
-                JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Could not list views",
-                        JOptionPane.WARNING_MESSAGE);
+                Dialogs.showError(dialog, "Could Not List Views", ex.getMessage());
                 return;
             }
             String current = selected.usesView() ? "View: " + selected.sourceView() : "Base table";
-            String choice = (String) JOptionPane.showInputDialog(dialog, "Pivot source:",
-                    "Change Pivot Source", JOptionPane.PLAIN_MESSAGE, null,
-                    options.toArray(new String[0]), current);
-            if (choice == null) {
+            int currentIndex = Math.max(0, options.indexOf(current));
+            java.util.Optional<String> chosen = Dialogs.chooseFromList(dialog, "Change Pivot Source",
+                    "Pivot source:", options, currentIndex, "Apply");
+            if (chosen.isEmpty()) {
                 return;
             }
+            String choice = chosen.get();
             String newView = "Base table".equals(choice) ? null
                     : choice.startsWith("View: ") ? choice.substring("View: ".length()) : null;
             if (java.util.Objects.equals(newView, selected.sourceView())) {
@@ -167,8 +174,7 @@ public final class PivotManagerDialog {
                 context.workspaceStateChanged();
                 context.status("Changed source for pivot \"" + selected.name() + "\"");
             } catch (PivotService.PivotException ex) {
-                JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Could not change pivot source",
-                        JOptionPane.WARNING_MESSAGE);
+                Dialogs.showError(dialog, "Could Not Change Pivot Source", ex.getMessage());
             }
         });
         renameButton.addActionListener(e -> {
@@ -179,13 +185,21 @@ public final class PivotManagerDialog {
             if (!flushPending(dialog, context, table)) {
                 return;
             }
-            String input = (String) JOptionPane.showInputDialog(dialog, "New pivot name:",
-                    "Rename Pivot", JOptionPane.PLAIN_MESSAGE, null, null, selected.name());
-            if (input == null || input.trim().equals(selected.name())) {
+            java.util.Optional<String> input = Dialogs.promptText(dialog, "Rename Pivot",
+                    "New pivot name:", selected.name(), value -> {
+                        if (value.isBlank()) {
+                            return "Enter a pivot name.";
+                        }
+                        if (value.equals(selected.name())) {
+                            return "The new name must differ from the current name.";
+                        }
+                        return null;
+                    });
+            if (input.isEmpty()) {
                 return;
             }
             try {
-                PivotDefinition renamed = PivotService.rename(workspace, table, selected.name(), input.trim());
+                PivotDefinition renamed = PivotService.rename(workspace, table, selected.name(), input.get());
                 MainWindow window = context.window();
                 if (window != null) {
                     window.pivotRenamed(table, selected.name(), renamed.name());
@@ -195,8 +209,7 @@ public final class PivotManagerDialog {
                 context.status("Renamed pivot \"" + selected.name() + "\" to \"" + renamed.name() + "\"");
                 notifyWindow(context);
             } catch (PivotService.PivotException ex) {
-                JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Could not rename pivot",
-                        JOptionPane.WARNING_MESSAGE);
+                Dialogs.showError(dialog, "Could Not Rename Pivot", ex.getMessage());
             }
         });
         deleteButton.addActionListener(e -> {
@@ -207,11 +220,9 @@ public final class PivotManagerDialog {
             if (!flushPending(dialog, context, table)) {
                 return;
             }
-            int confirm = JOptionPane.showConfirmDialog(dialog,
+            if (!Dialogs.confirmDestructive(dialog, "Delete Pivot",
                     "Delete pivot \"" + selected.name() + "\" and its display settings/conditional rules?\n"
-                            + "The original project file is unchanged until Save.",
-                    "Delete Pivot", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-            if (confirm != JOptionPane.YES_OPTION) {
+                            + "The original project file is unchanged until Save.", "Delete")) {
                 return;
             }
             try {
@@ -225,13 +236,12 @@ public final class PivotManagerDialog {
                 context.status("Deleted pivot \"" + selected.name() + "\"");
                 notifyWindow(context);
             } catch (PivotService.PivotException ex) {
-                JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Could not delete pivot",
-                        JOptionPane.WARNING_MESSAGE);
+                Dialogs.showError(dialog, "Could Not Delete Pivot", ex.getMessage());
             }
         });
         closeButton.addActionListener(e -> dialog.dispose());
 
-        JPanel selectRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        JPanel selectRow = new JPanel(new WrapLayout(FlowLayout.LEFT, UiSizing.px(6), UiSizing.px(2)));
         selectRow.add(newButton);
         selectRow.add(openButton);
         selectRow.add(duplicateButton);
@@ -240,8 +250,8 @@ public final class PivotManagerDialog {
         selectRow.add(deleteButton);
         JPanel buttons = new JPanel(new BorderLayout());
         buttons.setBorder(UiSizing.emptyBorder(4, 8, 8, 8));
-        buttons.add(selectRow, BorderLayout.WEST);
-        buttons.add(closeButton, BorderLayout.EAST);
+        buttons.add(selectRow, BorderLayout.CENTER);
+        buttons.add(DialogButtons.panel(DialogButtons.cancel(closeButton)), BorderLayout.EAST);
 
         JScrollPane scroll = new JScrollPane(list);
         UiSizing.setPreferredSize(scroll, 520, 260);
@@ -250,9 +260,15 @@ public final class PivotManagerDialog {
         content.add(scroll, BorderLayout.CENTER);
         content.add(buttons, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        dialog.pack();
+        DialogButtons.setDefaultButton(dialog.getRootPane(), closeButton);
+        Dialogs.installKeyboard(dialog.getRootPane(), closeButton, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(560, 380),
+                UiSizing.logicalDimension(760, 520));
+        Dialogs.firstFocus(dialog, list);
         dialog.setLocationRelativeTo(parent);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 
     private static boolean flushPending(JDialog dialog, AppContext context, TableRef table) {
@@ -260,10 +276,9 @@ public final class PivotManagerDialog {
         if (window == null || window.flushPivotEditsForTable(table)) {
             return true;
         }
-        JOptionPane.showMessageDialog(dialog,
+        Dialogs.showError(dialog, "Pending Pivot Edit",
                 "The latest pivot edit for this table failed validation/execution and was not saved.\n"
-                        + "Fix or discard it before changing pivot definitions.",
-                "Pending pivot edit", JOptionPane.WARNING_MESSAGE);
+                        + "Fix or discard it before changing pivot definitions.");
         return false;
     }
 

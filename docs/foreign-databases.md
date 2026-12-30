@@ -4,7 +4,7 @@ You can connect to supported external databases and import tables into the curre
 
 ## Manage drivers
 
-1. Open **File → Settings…** and select the **Drivers** tab.
+1. Open **Tools → Drivers…** (or **File → Settings… → Manage Drivers…**).
 2. Review bundled drivers (H2, PostgreSQL, SQLite) and available downloadable drivers
    (MariaDB, MySQL, SQL Server, DuckDB, Oracle, IBM Db2, Snowflake, Firebird and HSQLDB).
    Bundled drivers cannot be removed; all others are downloaded on demand.
@@ -14,7 +14,7 @@ You can connect to supported external databases and import tables into the curre
 
 ## Configure a connection profile
 
-1. Open **File → Settings…** and select the **Connections** tab.
+1. Open **Tools → Connections…** (or **File → Settings… → Manage Connections…**).
 2. Click **Add** to create a profile.
 3. Enter a profile name and choose the driver.
 4. Enter the host/port/database or provide a JDBC URL override, plus the username.
@@ -27,7 +27,7 @@ Use **Edit** or **Delete** to manage existing profiles.
 ## Unlock saved credentials
 
 If you use remembered passwords, jtabular may ask you to unlock the credential store with your
-master password. Use the credential controls in the Connections tab to lock/unlock, change the
+master password. Use the credential controls in the Connections manager to lock/unlock, change the
 master password, or delete all remembered passwords.
 
 ## Import tables

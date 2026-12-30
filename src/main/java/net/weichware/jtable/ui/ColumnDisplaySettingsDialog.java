@@ -200,6 +200,32 @@ public final class ColumnDisplaySettingsDialog {
         }
     }
 
+    /** Shared table configuration for column display settings table (table and pivot). */
+    public static JTable configureDisplayTable(ColumnModel model, String selectedColumnName) {
+        JTable table = new JTable(model);
+        TableSupport.configure(table, true);
+        UiSizing.setFontBasedRowHeight(table, 24, 4);
+        JComboBox<ColumnDisplay.Alignment> alignmentCombo =
+                new JComboBox<>(ColumnDisplay.Alignment.values());
+        table.getColumnModel().getColumn(ColumnModel.COL_ALIGNMENT)
+                .setCellEditor(new DefaultCellEditor(alignmentCombo));
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(ColumnModel.COL_LABEL), 140);
+        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(ColumnModel.COL_FORMAT), 150);
+        if (selectedColumnName != null) {
+            for (int i = 0; i < model.getRowCount(); i++) {
+                if (model.columnAt(i).name().equals(selectedColumnName)) {
+                    table.getSelectionModel().setSelectionInterval(i, i);
+                    break;
+                }
+            }
+        }
+        return table;
+    }
+
+    private static String escapeHtml(String text) {
+        return text == null ? "" : text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
     public static void show(Component parent, AppContext context, TableTab tab, String selectedColumnName) {
         if (tab == null || !tab.isDisplaySettingsEditable()) {
             return;
@@ -211,32 +237,17 @@ public final class ColumnDisplaySettingsDialog {
         String title = viewMode
                 ? "Display Settings — View \"" + tab.currentView().name() + "\" on " + tab.ref().displayName()
                 : "Display Settings — " + tab.ref().displayName();
-        Window owner = parent == null ? null : javax.swing.SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, title, JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(parent, title);
 
-        JTable table = new JTable(model);
-        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        UiSizing.setFontBasedRowHeight(table, 24, 4);
-        JComboBox<ColumnDisplay.Alignment> alignmentCombo =
-                new JComboBox<>(ColumnDisplay.Alignment.values());
-        table.getColumnModel().getColumn(ColumnModel.COL_ALIGNMENT)
-                .setCellEditor(new DefaultCellEditor(alignmentCombo));
-        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(ColumnModel.COL_LABEL), 140);
-        UiSizing.setColumnPreferredWidth(table.getColumnModel().getColumn(ColumnModel.COL_FORMAT), 150);
-        table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-        if (selectedColumnName != null) {
-            for (int i = 0; i < model.getRowCount(); i++) {
-                if (model.columnAt(i).name().equals(selectedColumnName)) {
-                    table.getSelectionModel().setSelectionInterval(i, i);
-                    break;
-                }
-            }
-        }
+        JTable table = configureDisplayTable(model, selectedColumnName);
 
         JLabel hint = new JLabel("<html>Order is a 0-based sort index; hidden columns stay defined. Format override "
                 + "applies to numeric and date/time columns (blank = inherited default).</html>");
         hint.setBorder(UiSizing.emptyBorder(6, 8, 6, 8));
+        JLabel errorLabel = new JLabel(" ");
+        errorLabel.setForeground(ThemeColors.errorForeground());
+        errorLabel.setVisible(false);
+        errorLabel.setBorder(UiSizing.emptyBorder(2, 8, 2, 8));
         JPanel columnsPanel = new JPanel(new BorderLayout());
         columnsPanel.add(hint, BorderLayout.NORTH);
         columnsPanel.add(new JScrollPane(table), BorderLayout.CENTER);
@@ -251,9 +262,8 @@ public final class ColumnDisplaySettingsDialog {
 
         JButton save = new JButton("Save");
         JButton cancel = new JButton("Cancel");
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
-        buttons.add(save);
-        buttons.add(cancel);
+        JPanel buttons = DialogButtons.panel(
+                DialogButtons.primary(save), DialogButtons.cancel(cancel));
 
         cancel.addActionListener(e -> dialog.dispose());
         save.addActionListener(e -> {
@@ -262,28 +272,37 @@ public final class ColumnDisplaySettingsDialog {
             }
             List<String> errors = new ArrayList<>(model.validationErrors());
             if (!errors.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, String.join("\n", errors),
-                        "Invalid display settings", JOptionPane.WARNING_MESSAGE);
+                errorLabel.setText("<html>" + String.join("<br>", errors.stream().map(ColumnDisplaySettingsDialog::escapeHtml).toList()) + "</html>");
+                errorLabel.setVisible(true);
+                Dialogs.focusComponent(table);
                 return;
             }
             List<String> saveErrors = tab.saveDisplayAndStyleSettings(model.toDisplays(), stylePanel.getRules());
             if (!saveErrors.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, String.join("\n", saveErrors),
-                        "Invalid display settings or conditional style rules", JOptionPane.WARNING_MESSAGE);
+                errorLabel.setText("<html>" + String.join("<br>", saveErrors.stream().map(ColumnDisplaySettingsDialog::escapeHtml).toList()) + "</html>");
+                errorLabel.setVisible(true);
                 return;
             }
             dialog.dispose();
         });
 
+        JPanel southPanel = new JPanel(new BorderLayout());
+        southPanel.add(errorLabel, BorderLayout.NORTH);
+        southPanel.add(buttons, BorderLayout.SOUTH);
         JPanel content = new JPanel(new BorderLayout());
         content.add(tabbed, BorderLayout.CENTER);
-        content.add(buttons, BorderLayout.SOUTH);
+        content.add(southPanel, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        UiSizing.setWindowPreferredSize(dialog, 960, 470);
-        dialog.pack();
+        DialogButtons.setDefaultButton(dialog.getRootPane(), save);
+        Dialogs.installKeyboard(dialog.getRootPane(), save, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(680, 420),
+                UiSizing.logicalDimension(980, 620));
+        Dialogs.firstFocus(dialog, table);
         dialog.setLocationRelativeTo(parent);
         context.status("Editing display settings for " + tab.ref().displayName());
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 
 }

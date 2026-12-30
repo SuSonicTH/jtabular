@@ -5,24 +5,14 @@ import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.model.DataCategory;
 import net.weichware.jtable.model.TypeConverter;
 
-import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JDialog;
-import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
 import javax.swing.JTextField;
-import javax.swing.KeyStroke;
-import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Component;
-import java.awt.FlowLayout;
-import java.awt.GridBagConstraints;
-import java.awt.GridBagLayout;
-import java.awt.Insets;
-import java.awt.Window;
-import java.awt.event.KeyEvent;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,57 +38,43 @@ public final class RequiredValuesDialog {
         }
         for (ColumnMeta column : required) {
             if (!column.category().isEditable() && !column.isClob()) {
-                JOptionPane.showMessageDialog(parent,
+                Dialogs.showError(parent, "Required Values",
                         "Cannot add a row: required column \"" + column.name() + "\" ("
                                 + column.displayType() + ") cannot be entered in this dialog.\n"
-                                + "Allow NULL, provide a default value, or use the SQL console (M2).",
-                        "Required values", JOptionPane.ERROR_MESSAGE);
+                                + "Allow NULL, provide a default value, or use the SQL console.");
                 return Optional.empty();
             }
         }
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Required values", JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(parent, "Required Values");
         Map<String, JTextField> fields = new LinkedHashMap<>();
         Map<String, JCheckBox> booleans = new LinkedHashMap<>();
-        JPanel form = new JPanel(new GridBagLayout());
-        form.setBorder(UiSizing.emptyBorder(10, 10, 10, 10));
-        GridBagConstraints gc = new GridBagConstraints();
-        UiSizing.setInsets(gc, 4, 4, 4, 4);
-        gc.anchor = GridBagConstraints.WEST;
-        int row = 0;
+        FormLayout form = new FormLayout();
+        form.setBorder(UiSizing.emptyBorder(10, 10, 4, 10));
         for (ColumnMeta column : required) {
-            gc.gridx = 0;
-            gc.gridy = row;
-            gc.weightx = 0;
-            gc.fill = GridBagConstraints.NONE;
-            form.add(new JLabel(column.name() + " (" + column.displayType() + "):"), gc);
-            gc.gridx = 1;
-            gc.weightx = 1;
-            gc.fill = GridBagConstraints.HORIZONTAL;
+            String label = column.name() + " (" + column.displayType() + "):";
             if (column.category() == DataCategory.BOOLEAN) {
                 JCheckBox box = new JCheckBox();
                 booleans.put(column.name(), box);
-                form.add(box, gc);
+                form.addRow(column.name(), label, box, null);
             } else {
                 JTextField field = new JTextField(22);
                 fields.put(column.name(), field);
-                form.add(field, gc);
+                form.addRow(column.name(), label, field, null);
             }
-            row++;
         }
         Map<String, Object> result = new LinkedHashMap<>();
         JButton ok = new JButton("OK");
         JButton cancel = new JButton("Cancel");
         ok.addActionListener(e -> {
+            form.clearErrors();
             Map<String, Object> values = new LinkedHashMap<>();
-            try {
-                for (ColumnMeta column : required) {
+            boolean valid = true;
+            for (ColumnMeta column : required) {
+                try {
                     Object value;
                     if (column.category() == DataCategory.BOOLEAN) {
                         value = booleans.get(column.name()).isSelected();
                     } else if (column.isClob()) {
-                        // CLOB is read-only for inline grid editing but can be collected as text here.
                         value = fields.get(column.name()).getText();
                     } else {
                         String text = fields.get(column.name()).getText();
@@ -106,13 +82,20 @@ public final class RequiredValuesDialog {
                         value = TypeConverter.parseForColumn(text, column,
                                 effective == null ? DisplayFormats.defaults() : effective);
                         if (value == null) {
-                            throw new IllegalArgumentException("Column \"" + column.name() + "\" requires a value");
+                            form.setFieldError(column.name(),
+                                    "Column \"" + column.name() + "\" requires a value");
+                            valid = false;
+                            continue;
                         }
                     }
                     values.put(column.name(), value);
+                } catch (IllegalArgumentException ex) {
+                    form.setFieldError(column.name(), ex.getMessage());
+                    valid = false;
                 }
-            } catch (IllegalArgumentException ex) {
-                JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Invalid value", JOptionPane.ERROR_MESSAGE);
+            }
+            if (!valid) {
+                form.focusFirstInvalid();
                 return;
             }
             result.clear();
@@ -120,19 +103,27 @@ public final class RequiredValuesDialog {
             dialog.dispose();
         });
         cancel.addActionListener(e -> dialog.dispose());
-        dialog.getRootPane().setDefaultButton(ok);
-        dialog.getRootPane().registerKeyboardAction(e -> dialog.dispose(),
-                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW);
-
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        buttons.add(ok);
-        buttons.add(cancel);
-        dialog.getContentPane().setLayout(new BorderLayout());
-        dialog.getContentPane().add(form, BorderLayout.CENTER);
-        dialog.getContentPane().add(buttons, BorderLayout.SOUTH);
-        dialog.pack();
+        DialogButtons.setDefaultButton(dialog.getRootPane(), ok);
+        JPanel buttons = DialogButtons.panel(DialogButtons.primary(ok), DialogButtons.cancel(cancel));
+        JScrollPane scroll = new JScrollPane(form);
+        scroll.setBorder(null);
+        JPanel content = new JPanel(new BorderLayout());
+        content.add(scroll, BorderLayout.CENTER);
+        content.add(buttons, BorderLayout.SOUTH);
+        dialog.setContentPane(content);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(380, 220),
+                UiSizing.logicalDimension(500, Math.max(260, 200 + required.size() * 56)));
+        Dialogs.installKeyboard(dialog.getRootPane(), ok, dialog::dispose);
+        if (!fields.isEmpty()) {
+            Dialogs.firstFocus(dialog, fields.values().iterator().next());
+        } else if (!booleans.isEmpty()) {
+            Dialogs.firstFocus(dialog, booleans.values().iterator().next());
+        }
         dialog.setLocationRelativeTo(parent);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
+        dialog.dispose();
         return result.isEmpty() ? Optional.empty() : Optional.of(result);
     }
 }

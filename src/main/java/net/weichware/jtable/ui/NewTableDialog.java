@@ -39,19 +39,16 @@ public final class NewTableDialog {
     }
 
     public static void show(Component parent, AppContext context) {
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "New Table", JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(parent, "New Table");
         JTextField tableNameField = new JTextField("new_table", 24);
-        JPanel namePanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        namePanel.add(new JLabel("Table name:"));
-        namePanel.add(tableNameField);
+        FormLayout nameForm = new FormLayout();
+        nameForm.setBorder(UiSizing.emptyBorder(8, 8, 0, 8));
+        nameForm.addRow("tableName", "Table name:", tableNameField, null);
+        JPanel namePanel = nameForm;
 
         ColumnTableModel model = new ColumnTableModel();
         JTable table = new JTable(model);
-        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        UiSizing.setFontBasedRowHeight(table, 24, 8);
-        table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+        TableSupport.configure(table, true);
         TableColumn typeColumn = table.getColumnModel().getColumn(1);
         JComboBox<TableDdl.NewColumnType> typeCombo = new JComboBox<>(TableDdl.NewColumnType.values());
         typeCombo.setRenderer((list, value, index, isSelected, cellHasFocus) -> {
@@ -127,17 +124,44 @@ public final class NewTableDialog {
         JButton cancel = new JButton("Cancel");
         ok.addActionListener(e -> {
             stopEditing(table);
+            nameForm.clearErrors();
             List<String> modelErrors = model.validationErrors();
             if (!modelErrors.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, String.join("\n", modelErrors),
-                        "Invalid table definition", JOptionPane.WARNING_MESSAGE);
+                nameForm.setGeneralError(String.join("\n", modelErrors));
+                Dialogs.focusComponent(table);
                 return;
             }
-            TableDdl.NewTableSpec spec = new TableDdl.NewTableSpec(tableNameField.getText(), model.toColumns());
+            TableDdl.NewTableSpec spec = new TableDdl.NewTableSpec(
+                    tableNameField.getText() == null ? "" : tableNameField.getText().trim(), model.toColumns());
             List<String> errors = TableDdl.validate(spec);
             if (!errors.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, String.join("\n", errors), "Invalid table definition",
-                        JOptionPane.WARNING_MESSAGE);
+                String joined = String.join("\n", errors);
+                String tableNameError = null;
+                List<String> remaining = new ArrayList<>();
+                for (String error : errors) {
+                    String lower = error.toLowerCase(java.util.Locale.ROOT);
+                    boolean isTableName = lower.contains("table name") || lower.startsWith("name")
+                            || lower.contains("\"name\"");
+                    if (isTableName && tableNameError == null) {
+                        tableNameError = error;
+                    } else {
+                        remaining.add(error);
+                    }
+                }
+                if (!remaining.isEmpty()) {
+                    nameForm.setGeneralError(String.join("\n", remaining));
+                }
+                if (tableNameError != null) {
+                    nameForm.setFieldError("tableName", tableNameError);
+                    if (remaining.isEmpty()) {
+                        nameForm.focusFirstInvalid();
+                    } else {
+                        Dialogs.focusComponent(table);
+                    }
+                } else {
+                    nameForm.setGeneralError(joined);
+                    Dialogs.focusComponent(table);
+                }
                 return;
             }
             ok.setEnabled(false);
@@ -145,23 +169,31 @@ public final class NewTableDialog {
             context.createTable(spec, error -> {
                 ok.setEnabled(true);
                 cancel.setEnabled(true);
-                JOptionPane.showMessageDialog(dialog, error, "Could not create table", JOptionPane.ERROR_MESSAGE);
+                nameForm.setGeneralError(error);
+                Dialogs.focusComponent(tableNameField);
             }, dialog::dispose);
         });
         cancel.addActionListener(e -> dialog.dispose());
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        buttons.add(ok);
-        buttons.add(cancel);
-        dialog.getRootPane().setDefaultButton(ok);
+        JPanel buttons = DialogButtons.panel(DialogButtons.primary(ok), DialogButtons.cancel(cancel));
+        DialogButtons.setDefaultButton(dialog.getRootPane(), ok);
+        Dialogs.installKeyboard(dialog.getRootPane(), ok, dialog::dispose);
 
         dialog.getContentPane().setLayout(new BorderLayout());
         dialog.getContentPane().add(namePanel, BorderLayout.NORTH);
         dialog.getContentPane().add(center, BorderLayout.CENTER);
         dialog.getContentPane().add(buttons, BorderLayout.SOUTH);
-        UiSizing.setWindowMinimumSize(dialog, 700, 420);
-        UiSizing.setWindowSize(dialog, 780, 500);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(640, 420),
+                UiSizing.logicalDimension(820, 540));
+        Dialogs.firstFocus(dialog, tableNameField);
         dialog.setLocationRelativeTo(parent);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
+    }
+
+    private static void formFocusNameInvalid(JDialog dialog, JTextField tableNameField) {
+        Dialogs.focusComponent(tableNameField);
+        java.awt.Toolkit.getDefaultToolkit().beep();
     }
 
     private static void stopEditing(JTable table) {

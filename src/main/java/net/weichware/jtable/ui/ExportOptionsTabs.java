@@ -59,6 +59,14 @@ public final class ExportOptionsTabs extends JTabbedPane {
         return ((FormatOptions) getSelectedComponent()).format;
     }
 
+    /** Selects the tab for a saved export format; unknown values are ignored. */
+    public void selectFormat(ExportFormat format) {
+        FormatOptions options = optionsByFormat.get(format);
+        if (options != null) {
+            setSelectedComponent(options);
+        }
+    }
+
     public ExportRequest buildRequest(Path file, ExportSource source, ColumnDisplayLayout layout,
                                       DisplayFormats formats) {
         FormatOptions options = (FormatOptions) getSelectedComponent();

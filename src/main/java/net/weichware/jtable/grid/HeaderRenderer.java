@@ -1,5 +1,6 @@
 package net.weichware.jtable.grid;
 
+import net.weichware.jtable.ui.ThemeColors;
 import net.weichware.jtable.ui.UiSizing;
 
 import javax.swing.JComponent;
@@ -58,7 +59,9 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
     @Override
     public Dimension getPreferredSize() {
         FontMetrics fm = getFontMetrics(getFont());
-        return new Dimension(UiSizing.px(80), Math.max(UiSizing.px(26), fm.getHeight() + UiSizing.px(8)));
+        Dimension preferred = UiSizing.dimension(80, 26);
+        preferred.height = Math.max(preferred.height, fm.getHeight() + UiSizing.px(8));
+        return preferred;
     }
 
     @Override
@@ -97,15 +100,21 @@ public final class HeaderRenderer extends JComponent implements TableCellRendere
         try {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            Color fallbackBg = ThemeColors.panelBackground();
             Color bg = selected
-                    ? color("TableHeader.selectionBackground", "TableHeader.background", new Color(210, 210, 210))
-                    : color("TableHeader.background", null, new Color(238, 238, 238));
+                    ? color("TableHeader.selectionBackground", "Table.selectionBackground", fallbackBg)
+                    : color("TableHeader.background", null, fallbackBg);
             g2.setColor(bg);
             g2.fillRect(0, 0, getWidth(), getHeight());
 
-            Color fg = color("TableHeader.foreground", null, Color.DARK_GRAY);
-            Color muted = color("Component.borderColor", null, new Color(150, 150, 150));
-            Color accent = color("Component.accentColor", "TableHeader.selectionForeground", new Color(42, 120, 200));
+            Color fg = color("TableHeader.foreground", null, ThemeColors.foreground());
+            Color contrastFg = ThemeColors.ensureContrast(fg, bg, 4.5);
+            if (contrastFg != null) {
+                fg = contrastFg;
+            }
+            Color muted = color("Component.borderColor", null, ThemeColors.mutedForeground());
+            Color accent = color("Component.accentColor", "TableHeader.selectionForeground",
+                    ThemeColors.linkForeground());
 
             int right = getWidth();
             int filterLeft = right - UiSizing.px(FILTER_ZONE_WIDTH);

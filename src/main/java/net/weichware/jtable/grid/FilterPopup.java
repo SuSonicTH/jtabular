@@ -5,6 +5,10 @@ import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.storage.Workspace;
 
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.FilterValueListView;
+import net.weichware.jtable.ui.DialogButtons;
+import net.weichware.jtable.ui.ThemeColors;
 import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -29,6 +33,7 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.FontMetrics;
 import java.awt.Window;
+import java.util.List;
 import java.util.function.Consumer;
 
 /**
@@ -71,11 +76,9 @@ public final class FilterPopup {
             return;
         }
         DisplayFormats effectiveFormats = formats == null ? DisplayFormats.defaults() : formats;
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Filter: "
-                + (columnLabel == null || columnLabel.isBlank() ? columnName : columnLabel),
-                JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        String title = "Filter: "
+                + (columnLabel == null || columnLabel.isBlank() ? columnName : columnLabel);
+        JDialog dialog = Dialogs.modal(parent, title);
 
         FilterPopupState state = new FilterPopupState(columnName, currentFilters.filter(columnName));
         java.util.concurrent.atomic.AtomicLong requestSeq = new java.util.concurrent.atomic.AtomicLong();
@@ -85,8 +88,12 @@ public final class FilterPopup {
         JTextField searchField = new JTextField(state.conditionExpression());
         searchField.setEnabled(column.isListable());
         searchField.setToolTipText(syntaxHint(column));
-        JPanel searchRow = new JPanel(new BorderLayout(6, 0));
-        searchRow.add(new JLabel("Search or filter:"), BorderLayout.WEST);
+        searchField.getAccessibleContext().setAccessibleName("Search or filter " + columnName);
+        JLabel searchLabel = new JLabel("Search or filter:");
+        searchLabel.setLabelFor(searchField);
+        searchLabel.setDisplayedMnemonic(java.awt.event.KeyEvent.VK_S);
+        JPanel searchRow = new JPanel(new BorderLayout(UiSizing.px(6), 0));
+        searchRow.add(searchLabel, BorderLayout.WEST);
         searchRow.add(searchField, BorderLayout.CENTER);
         JLabel syntaxLabel = new JLabel(syntaxHint(column));
         syntaxLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
@@ -99,14 +106,9 @@ public final class FilterPopup {
         searchRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         top.add(syntaxLabel);
 
-        JPanel listPanel = new JPanel();
-        listPanel.setLayout(new BoxLayout(listPanel, BoxLayout.Y_AXIS));
-        JScrollPane scroll = new JScrollPane(listPanel);
-        UiSizing.setPreferredSize(scroll, 440, 260);
-
         JTextArea hintLabel = infoArea();
         JTextArea messageLabel = infoArea();
-        messageLabel.setForeground(new Color(180, 60, 40));
+        messageLabel.setForeground(ThemeColors.errorForeground());
         JPanel footerInfo = new JPanel();
         footerInfo.setLayout(new BoxLayout(footerInfo, BoxLayout.Y_AXIS));
         footerInfo.setBorder(UiSizing.emptyBorder(4, 8, 4, 8));
@@ -115,22 +117,95 @@ public final class FilterPopup {
         footerInfo.add(hintLabel);
         footerInfo.add(messageLabel);
 
-        JButton selectAll = new JButton("Select All");
-        JButton selectNone = new JButton("Select None");
         JButton clear = new JButton("Clear Filter (All)");
         JButton cancel = new JButton("Cancel");
         JButton apply = new JButton("Apply");
-        JPanel selectRow = new JPanel(new BorderLayout(8, 0));
+        clear.setMnemonic(java.awt.event.KeyEvent.VK_F);
+        apply.setMnemonic(java.awt.event.KeyEvent.VK_P);
+        cancel.setMnemonic(java.awt.event.KeyEvent.VK_C);
+        Runnable[] viewRefresh = new Runnable[1];
+        FilterValueListView view = new FilterValueListView(new FilterValueListView.Adapter() {
+            @Override
+            public boolean listable() {
+                return column.isListable();
+            }
+
+            @Override
+            public boolean truncated() {
+                return state.truncated();
+            }
+
+            @Override
+            public boolean listEnabled() {
+                return true;
+            }
+
+            @Override
+            public boolean hasNull() {
+                return state.hasNull();
+            }
+
+            @Override
+            public boolean nullSelected() {
+                return state.isNullSelected();
+            }
+
+            @Override
+            public boolean nullEnabled() {
+                return true;
+            }
+
+            @Override
+            public List<FilterValueListView.ValueItem> values() {
+                return state.listed().stream()
+                        .map(value -> new FilterValueListView.ValueItem(value.key(), value.value(),
+                                value.displayText()))
+                        .toList();
+            }
+
+            @Override
+            public boolean isSelected(String key) {
+                return state.isSelected(key);
+            }
+
+            @Override
+            public void toggleNull() {
+                state.toggleNull();
+            }
+
+            @Override
+            public boolean toggleValue(String key, Object typedValue) {
+                return state.toggleValue(key, typedValue);
+            }
+
+            @Override
+            public void selectAll() {
+                state.selectAllVisible();
+            }
+
+            @Override
+            public void selectNone() {
+                state.selectNone();
+            }
+
+            @Override
+            public String unavailableMessage() {
+                return "No value list is available for " + column.displayType()
+                        + " columns. Only (All) and (NULL) can be chosen.";
+            }
+        }, () -> {
+            if (viewRefresh[0] != null) {
+                viewRefresh[0].run();
+            }
+        });
+        JPanel selectRow = new JPanel(new BorderLayout(UiSizing.px(8), 0));
         selectRow.setBorder(UiSizing.emptyBorder(2, 8, 4, 8));
-        JPanel selectButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        selectButtons.add(selectAll);
-        selectButtons.add(selectNone);
-        selectRow.add(selectButtons, BorderLayout.WEST);
-        JPanel actionRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        selectRow.add(view.selectionBar(), BorderLayout.WEST);
+        JPanel actionRow = DialogButtons.panel(
+                DialogButtons.primary(apply),
+                DialogButtons.secondary(clear),
+                DialogButtons.cancel(cancel));
         actionRow.setBorder(UiSizing.emptyBorder(2, 8, 8, 8));
-        actionRow.add(clear);
-        actionRow.add(cancel);
-        actionRow.add(apply);
         selectRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         actionRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -164,9 +239,9 @@ public final class FilterPopup {
             setWrappedInfo(messageLabel, validation.isEmpty()
                     ? (state.message().isEmpty() ? " " : state.message())
                     : validation, dialog);
-            selectAll.setEnabled(state.selectAllEnabled());
-            selectAll.setToolTipText(state.truncated() ? "Refine the search; Select All is disabled for truncated lists" : null);
             apply.setEnabled(state.isConditionValid());
+            apply.setToolTipText(state.isConditionValid() ? null
+                    : "Fix the filter expression before applying");
             if (state.usesCondition()) {
                 apply.setText(state.condition() instanceof FilterCondition.Pattern ? "Apply Pattern" : "Apply Filter");
             } else {
@@ -174,40 +249,10 @@ public final class FilterPopup {
             }
             fitFooter(dialog);
         };
+        viewRefresh[0] = updateFooter;
 
         Runnable rebuildList = () -> {
-            listPanel.removeAll();
-            if (!column.isListable()) {
-                JLabel note = new JLabel("<html>No value list is available for " + column.displayType()
-                        + " columns. Only (All) and (NULL) can be chosen.</html>");
-                note.setBorder(UiSizing.emptyBorder(4, 4, 4, 4));
-                listPanel.add(note);
-            }
-            if (state.hasNull()) {
-                JCheckBox nullBox = new JCheckBox("(NULL)", state.isNullSelected());
-                nullBox.addActionListener(e -> {
-                    state.toggleNull();
-                    updateFooter.run();
-                });
-                listPanel.add(nullBox);
-            }
-            for (DistinctValuesService.FilterValue value : state.listed()) {
-                JCheckBox box = new JCheckBox(value.displayText(), state.isSelected(value.key()));
-                box.setToolTipText(value.displayText());
-                box.addActionListener(e -> {
-                    if (!state.toggleValue(value.key(), value.value())) {
-                        box.setSelected(state.isSelected(value.key()));
-                    }
-                    updateFooter.run();
-                });
-                listPanel.add(box);
-            }
-            if (state.listed().isEmpty() && !state.hasNull() && column.isListable()) {
-                listPanel.add(new JLabel("No values match the current filters/search."));
-            }
-            listPanel.add(Box.createVerticalGlue());
-            listPanel.revalidate();
-            listPanel.repaint();
+            view.rebuild();
             updateFooter.run();
         };
 
@@ -294,17 +339,6 @@ public final class FilterPopup {
             }
         });
 
-        selectAll.addActionListener(e -> {
-            if (state.selectAllVisible()) {
-                rebuildList.run();
-            } else {
-                updateFooter.run();
-            }
-        });
-        selectNone.addActionListener(e -> {
-            state.selectNone();
-            rebuildList.run();
-        });
         clear.addActionListener(e -> {
             onApply.accept(state.clearFilter());
             dialog.dispose();
@@ -331,7 +365,7 @@ public final class FilterPopup {
 
         JPanel content = new JPanel(new BorderLayout());
         content.add(top, BorderLayout.NORTH);
-        content.add(scroll, BorderLayout.CENTER);
+        content.add(view, BorderLayout.CENTER);
         JPanel south = new JPanel();
         south.setLayout(new BoxLayout(south, BoxLayout.Y_AXIS));
         south.add(selectRow);
@@ -340,20 +374,17 @@ public final class FilterPopup {
         content.add(south, BorderLayout.SOUTH);
         dialog.setContentPane(content);
         dialog.setResizable(true);
-        dialog.pack();
-        int buttonWidth = Math.max(selectRow.getPreferredSize().width,
-                actionRow.getPreferredSize().width) + 8;
-        int width = Math.max(dialog.getWidth(), buttonWidth);
-        int height = Math.max(dialog.getHeight(), UiSizing.px(500));
-        UiSizing.setWindowMinimumSize(dialog, UiSizing.logicalPixelsCeiling(width),
-                UiSizing.logicalPixelsCeiling(height));
-        UiSizing.setWindowSize(dialog, UiSizing.logicalPixelsCeiling(width),
-                UiSizing.logicalPixelsCeiling(height));
-        UiSizing.clampToScreen(dialog);
+        DialogButtons.setDefaultButton(dialog.getRootPane(), apply);
+        Dialogs.installKeyboard(dialog.getRootPane(), apply, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(380, 340),
+                UiSizing.logicalDimension(480, 520));
         dialog.setLocationRelativeTo(parent);
         rebuildList.run();
         reload.run();
-        dialog.setVisible(true);
+        Dialogs.firstFocus(dialog, searchField);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 
     private static JTextArea infoArea() {

@@ -11,7 +11,13 @@ import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.model.TypeConverter;
 import net.weichware.jtable.ui.WaitCursor;
 
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.DialogButtons;
+import net.weichware.jtable.ui.FormLayout;
+import net.weichware.jtable.ui.TableSupport;
+import net.weichware.jtable.ui.ThemeColors;
 import net.weichware.jtable.ui.UiSizing;
+import net.weichware.jtable.ui.WrapLayout;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultCellEditor;
 import javax.swing.DefaultListCellRenderer;
@@ -68,6 +74,8 @@ public final class ViewBuilderDialog {
     private TableMeta baseMeta;
 
     private final JDialog dialog;
+    private final FormLayout topForm = new FormLayout();
+    private final JButton switchToSqlButton = new JButton("Edit SQL (switches to SQL mode)…");
     private final JTextField nameField = new JTextField(22);
     private final JCheckBox defaultCheck = new JCheckBox("Default view for this table");
     private final JLabel modeLabel = new JLabel();
@@ -113,11 +121,9 @@ public final class ViewBuilderDialog {
         this.onSaved = onSaved;
         loadTableMetadata();
         this.baseMeta = metas.get(baseTable.displayName());
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
         String title = original == null ? "New View — " + baseTable.displayName()
                 : "Edit View \"" + original.name() + "\" on " + baseTable.displayName();
-        this.dialog = new JDialog(owner, title, JDialog.ModalityType.APPLICATION_MODAL);
-        this.dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        this.dialog = Dialogs.modal(parent, title);
         this.dialog.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override
             public void windowClosed(java.awt.event.WindowEvent e) {
@@ -143,7 +149,15 @@ public final class ViewBuilderDialog {
 
     private void show() {
         syncSqlAreaFromModel();
-        dialog.setVisible(true);
+        DialogButtons.setDefaultButton(dialog.getRootPane(), saveButton);
+        Dialogs.installKeyboard(dialog.getRootPane(), saveButton, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(820, 600),
+                UiSizing.logicalDimension(1080, 780));
+        Dialogs.firstFocus(dialog, nameField);
+        dialog.setLocationRelativeTo(parent);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 
     private void loadTableMetadata() {
@@ -211,19 +225,20 @@ public final class ViewBuilderDialog {
 
     private void buildUi() {
         nameField.setToolTipText("Unique view name for this table (not blank, not the _jtabular_ prefix)");
-        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
-        top.add(new JLabel("Name:"));
-        top.add(nameField);
-        top.add(defaultCheck);
-        top.add(modeLabel);
+        topForm.setBorder(UiSizing.emptyBorder(6, 8, 0, 8));
+        topForm.addRow("name", "Name:", nameField, null);
+        JPanel topFlags = new JPanel(new WrapLayout(FlowLayout.LEFT, UiSizing.px(6), UiSizing.px(2)));
+        topFlags.add(defaultCheck);
+        topFlags.add(modeLabel);
+        topForm.addFullRow(topFlags);
+        JPanel top = topForm;
 
         baseAliasField.getDocument().addDocumentListener(simpleListener(this::onBuilderPieceChanged));
         joinModel.listener = this::onBuilderPieceChanged;
         columnModel.listener = this::onBuilderPieceChanged;
         filterModel.listener = this::onBuilderPieceChanged;
 
-        joinsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        UiSizing.setRowHeight(joinsTable, 24);
+        TableSupport.configure(joinsTable, true);
         TableColumn typeCol = joinsTable.getColumnModel().getColumn(0);
         typeCol.setCellEditor(new DefaultCellEditor(new JComboBox<>(ViewBuilderSpec.JoinType.values())));
         JComboBox<String> tableCombo = new JComboBox<>(refsByDisplayName.keySet().toArray(new String[0]));
@@ -259,13 +274,12 @@ public final class ViewBuilderDialog {
             stopEditing(joinsTable);
             int row = joinsTable.getSelectedRow();
             if (row < 0) {
-                JOptionPane.showMessageDialog(dialog, "Select a join first", "Join conditions",
-                        JOptionPane.INFORMATION_MESSAGE);
+                Dialogs.showMessage(dialog, "Join Conditions", "Select a join first.");
                 return;
             }
             editJoinConditions(row);
         });
-        JPanel joinButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        JPanel joinButtons = new JPanel(new WrapLayout(FlowLayout.LEFT, UiSizing.px(4), UiSizing.px(2)));
         joinButtons.add(addJoin);
         joinButtons.add(removeJoin);
         joinButtons.add(editConditions);
@@ -297,8 +311,7 @@ public final class ViewBuilderDialog {
         availablePanel.add(new JScrollPane(availableList), BorderLayout.CENTER);
         availablePanel.add(addColumns, BorderLayout.SOUTH);
 
-        columnsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        UiSizing.setRowHeight(columnsTable, 24);
+        TableSupport.configure(columnsTable, true);
         UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(0), 70);
         UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(1), 140);
         UiSizing.setColumnPreferredWidth(columnsTable.getColumnModel().getColumn(2), 160);
@@ -321,7 +334,7 @@ public final class ViewBuilderDialog {
             stopEditing(columnsTable);
             moveColumnRow(1);
         });
-        JPanel selectedButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        JPanel selectedButtons = new JPanel(new WrapLayout(FlowLayout.LEFT, UiSizing.px(4), UiSizing.px(2)));
         selectedButtons.add(removeColumn);
         selectedButtons.add(upColumn);
         selectedButtons.add(downColumn);
@@ -336,8 +349,7 @@ public final class ViewBuilderDialog {
         columnsSection.setBorder(BorderFactory.createTitledBorder("Column picker"));
         UiSizing.setPreferredSize(columnsSection, 850, 180);
 
-        filtersTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        UiSizing.setRowHeight(filtersTable, 24);
+        TableSupport.configure(filtersTable, true);
         JComboBox<StyleOperator> operatorCombo = new JComboBox<>(StyleOperator.values());
         filtersTable.getColumnModel().getColumn(2).setCellEditor(new DefaultCellEditor(operatorCombo));
         JComboBox<DataCategory> typeCombo = new JComboBox<>(DataCategory.values());
@@ -366,7 +378,7 @@ public final class ViewBuilderDialog {
                 onBuilderPieceChanged();
             }
         });
-        JPanel filterButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        JPanel filterButtons = new JPanel(new WrapLayout(FlowLayout.LEFT, UiSizing.px(4), UiSizing.px(2)));
         filterButtons.add(addFilter);
         filterButtons.add(removeFilter);
         JPanel filtersSection = new JPanel(new BorderLayout());
@@ -378,8 +390,12 @@ public final class ViewBuilderDialog {
         JPanel builderPanel = new JPanel(new BorderLayout(4, 4));
         JSplitPane lower = new JSplitPane(JSplitPane.VERTICAL_SPLIT, columnsSection, filtersSection);
         lower.setResizeWeight(0.55);
+        lower.setContinuousLayout(true);
+        UiSizing.setDividerFraction(lower, 0.55);
         JSplitPane builderSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, joinsSection, lower);
         builderSplit.setResizeWeight(0.45);
+        builderSplit.setContinuousLayout(true);
+        UiSizing.setDividerFraction(builderSplit, 0.45);
         builderPanel.add(builderSplit, BorderLayout.CENTER);
         JLabel builderHint = new JLabel("Edited SQL switches this view to SQL mode permanently and discards "
                 + "builder settings. Filter values are rendered as typed H2 literals.");
@@ -405,10 +421,15 @@ public final class ViewBuilderDialog {
             }
         });
         JPanel sqlPanel = new JPanel(new BorderLayout());
-        JLabel sqlHint = new JLabel("Editable SQL (SELECT / WITH query). Editing in builder mode asks before "
-                + "escaping to SQL mode permanently.");
+        JLabel sqlHint = new JLabel("Editable SQL (SELECT / WITH query). SQL mode is permanent and discards "
+                + "builder settings.");
         sqlHint.setBorder(UiSizing.emptyBorder(4, 6, 4, 6));
-        sqlPanel.add(sqlHint, BorderLayout.NORTH);
+        switchToSqlButton.addActionListener(e -> switchToSqlMode());
+        JPanel sqlNorth = new JPanel(new BorderLayout());
+        sqlNorth.add(sqlHint, BorderLayout.CENTER);
+        JPanel sqlButtonRow = DialogButtons.panel(DialogButtons.secondary(switchToSqlButton));
+        sqlNorth.add(sqlButtonRow, BorderLayout.EAST);
+        sqlPanel.add(sqlNorth, BorderLayout.NORTH);
         sqlPanel.add(new JScrollPane(sqlArea), BorderLayout.CENTER);
 
         editorTabs.addTab("Builder", builderPanel);
@@ -421,21 +442,27 @@ public final class ViewBuilderDialog {
         previewPanel.add(new JScrollPane(previewTable), BorderLayout.CENTER);
         UiSizing.setPreferredSize(previewPanel, 860, 150);
 
+        UiSizing.setMinimumSize(editorTabs, 400, 220);
+        UiSizing.setMinimumSize(previewPanel, 400, 120);
         JSplitPane centerSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT, editorTabs, previewPanel);
         centerSplit.setResizeWeight(0.75);
+        centerSplit.setContinuousLayout(true);
+        UiSizing.setDividerFraction(centerSplit, 0.75);
 
         previewButton.addActionListener(e -> runPreview());
         saveButton.addActionListener(e -> save());
         cancelButton.addActionListener(e -> dialog.dispose());
         sqlErrorLabel.setBorder(UiSizing.emptyBorder(2, 6, 2, 6));
+        sqlErrorLabel.setForeground(ThemeColors.errorForeground());
+        statusLabel.setForeground(ThemeColors.mutedForeground());
         JPanel south = new JPanel(new BorderLayout());
         JPanel statusRow = new JPanel(new BorderLayout());
         statusRow.add(sqlErrorLabel, BorderLayout.CENTER);
         statusRow.add(statusLabel, BorderLayout.EAST);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
-        buttons.add(previewButton);
-        buttons.add(saveButton);
-        buttons.add(cancelButton);
+        JPanel buttons = DialogButtons.panel(
+                DialogButtons.primary(saveButton),
+                DialogButtons.secondary(previewButton),
+                DialogButtons.cancel(cancelButton));
         south.add(statusRow, BorderLayout.NORTH);
         south.add(buttons, BorderLayout.SOUTH);
 
@@ -444,9 +471,6 @@ public final class ViewBuilderDialog {
         content.add(centerSplit, BorderLayout.CENTER);
         content.add(south, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        UiSizing.setWindowPreferredSize(dialog, 1040, 760);
-        dialog.pack();
-        dialog.setLocationRelativeTo(parent);
     }
 
     private static DocumentListener simpleListener(Runnable action) {
@@ -484,6 +508,9 @@ public final class ViewBuilderDialog {
                 editorTabs.setSelectedIndex(1);
             }
             baseAliasField.setEnabled(builder);
+            sqlArea.setEditable(!builder);
+            switchToSqlButton.setVisible(builder);
+            switchToSqlButton.setEnabled(builder);
         } finally {
             updatingMode = false;
         }
@@ -539,23 +566,25 @@ public final class ViewBuilderDialog {
         if (updatingSqlArea || updatingMode) {
             return;
         }
-        if (ViewDefinition.MODE_BUILDER.equals(sourceMode)) {
-            int choice = JOptionPane.showConfirmDialog(dialog,
-                    "Editing SQL switches this view to SQL mode permanently and discards the builder "
-                            + "settings.\n\nContinue and switch to SQL mode?",
-                    "Switch to SQL mode (one-way)", JOptionPane.OK_CANCEL_OPTION,
-                    JOptionPane.WARNING_MESSAGE);
-            if (choice != JOptionPane.OK_OPTION) {
-                syncSqlAreaFromModel();
-                return;
-            }
-            sourceMode = ViewDefinition.MODE_SQL;
-            lastGeneratedSql = sqlArea.getText();
-            applyModeUi();
-            sqlErrorLabel.setText("SQL mode: builder settings will be discarded on save");
-        } else {
+        if (ViewDefinition.MODE_SQL.equals(sourceMode)) {
             lastGeneratedSql = sqlArea.getText();
         }
+    }
+
+    private void switchToSqlMode() {
+        if (!ViewDefinition.MODE_BUILDER.equals(sourceMode)) {
+            return;
+        }
+        if (!Dialogs.confirmDestructive(dialog, "Switch to SQL Mode",
+                "Editing SQL switches this view to SQL mode permanently and discards the builder "
+                        + "settings. Continue and switch to SQL mode?", "Switch to SQL Mode")) {
+            return;
+        }
+        sourceMode = ViewDefinition.MODE_SQL;
+        lastGeneratedSql = sqlArea.getText();
+        applyModeUi();
+        sqlErrorLabel.setText("SQL mode: builder settings will be discarded on save");
+        Dialogs.focusComponent(sqlArea);
     }
 
     private void rebuildAvailableColumns() {
@@ -636,10 +665,9 @@ public final class ViewBuilderDialog {
         }
         aliases.add(ViewBuilderSql.effectiveJoinAlias(currentSpec(), row));
         ConditionModel model = new ConditionModel(conditions);
-        JDialog condDialog = new JDialog(dialog, "Join conditions — " + join.type() + " "
-                + join.table(), JDialog.ModalityType.APPLICATION_MODAL);
+        JDialog condDialog = Dialogs.modal(dialog, "Join Conditions — " + join.type() + " " + join.table());
         JTable condTable = new JTable(model);
-        UiSizing.setRowHeight(condTable, 24);
+        TableSupport.configure(condTable, true);
         JButton add = new JButton("Add");
         JButton remove = new JButton("Remove");
         add.addActionListener(e -> {
@@ -666,27 +694,40 @@ public final class ViewBuilderDialog {
             condDialog.dispose();
         });
         cancel.addActionListener(e -> condDialog.dispose());
-        JLabel hint = new JLabel("Available aliases: " + String.join(", ", aliases)
-                + " (non-CROSS joins need at least one equality condition)");
+        JLabel hint = new JLabel("<html>Available aliases: " + String.join(", ", aliases)
+                + " (non-CROSS joins need at least one equality condition)</html>");
         hint.setBorder(UiSizing.emptyBorder(6, 8, 4, 8));
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 4));
-        buttons.add(add);
-        buttons.add(remove);
-        buttons.add(ok);
-        buttons.add(cancel);
+        JPanel editButtons = new JPanel(new WrapLayout(FlowLayout.LEFT, UiSizing.px(4), UiSizing.px(2)));
+        editButtons.add(add);
+        editButtons.add(remove);
+        JPanel south = new JPanel(new BorderLayout());
+        south.add(editButtons, BorderLayout.WEST);
+        south.add(DialogButtons.panel(DialogButtons.primary(ok), DialogButtons.cancel(cancel)),
+                BorderLayout.EAST);
         JPanel content = new JPanel(new BorderLayout());
         content.add(hint, BorderLayout.NORTH);
         content.add(new JScrollPane(condTable), BorderLayout.CENTER);
-        content.add(buttons, BorderLayout.SOUTH);
+        content.add(south, BorderLayout.SOUTH);
         condDialog.setContentPane(content);
-        UiSizing.setWindowPreferredSize(condDialog, 680, 260);
-        condDialog.pack();
+        DialogButtons.setDefaultButton(condDialog.getRootPane(), ok);
+        Dialogs.installKeyboard(condDialog.getRootPane(), ok, condDialog::dispose);
+        UiSizing.fitWindow(condDialog, UiSizing.logicalDimension(520, 240),
+                UiSizing.logicalDimension(720, 360));
+        Dialogs.firstFocus(condDialog, condTable);
         condDialog.setLocationRelativeTo(dialog);
-        condDialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            condDialog.setVisible(true);
+        }
         if (result[0] != null) {
             joinModel.setConditions(row, result[0]);
             onBuilderPieceChanged();
         }
+    }
+
+    private void showInlineError(String message) {
+        String text = message == null ? "" : message.replace('\n', ' ');
+        sqlErrorLabel.setText(text);
+        sqlErrorLabel.setToolTipText(message == null ? null : message);
     }
 
     private void runPreview() {
@@ -698,8 +739,7 @@ public final class ViewBuilderDialog {
                 lastGeneratedSql = sql;
                 syncSqlAreaFromModel();
             } catch (IllegalArgumentException e) {
-                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Invalid builder definition",
-                        JOptionPane.WARNING_MESSAGE);
+                showInlineError(e.getMessage());
                 return;
             }
         } else {
@@ -730,16 +770,14 @@ public final class ViewBuilderDialog {
                         ViewValidator.PreviewResult result = get();
                         if (!result.valid()) {
                             statusLabel.setText("Preview failed");
-                            JOptionPane.showMessageDialog(dialog, result.errorMessage(), "Invalid view SQL",
-                                    JOptionPane.WARNING_MESSAGE);
+                            showInlineError(result.errorMessage());
                             return;
                         }
                         previewModel.setResult(result);
                         statusLabel.setText("Preview: " + result.rows().length + " row(s)");
                     } catch (Exception e) {
                         statusLabel.setText("Preview failed");
-                        JOptionPane.showMessageDialog(dialog, e.getMessage(), "Preview failed",
-                                JOptionPane.WARNING_MESSAGE);
+                        showInlineError(e.getMessage());
                     }
                 } finally {
                     WaitCursor.pop();
@@ -756,19 +794,21 @@ public final class ViewBuilderDialog {
 
     private void save() {
         stopEditingAll();
+        topForm.clearErrors();
         String name = nameField.getText() == null ? "" : nameField.getText().trim();
         String nameError = ViewDefinition.validateName(name);
         if (nameError != null) {
-            JOptionPane.showMessageDialog(dialog, nameError, "Invalid view name", JOptionPane.WARNING_MESSAGE);
+            topForm.setFieldError("name", nameError);
+            topForm.focusFirstInvalid();
             return;
         }
         if (original == null) {
             try {
                 for (ViewDefinition existing : context.workspace().listViews(baseTable)) {
                     if (existing.name().equals(name)) {
-                        JOptionPane.showMessageDialog(dialog,
-                                "A view named \"" + name + "\" already exists for this table.",
-                                "Invalid view name", JOptionPane.WARNING_MESSAGE);
+                        topForm.setFieldError("name",
+                                "A view named \"" + name + "\" already exists for this table.");
+                        topForm.focusFirstInvalid();
                         return;
                     }
                 }
@@ -784,8 +824,7 @@ public final class ViewBuilderDialog {
                 sql = ViewBuilderSql.generateSql(baseTable, currentSpec);
                 builderJson = ViewBuilderSql.toJson(currentSpec);
             } catch (IllegalArgumentException e) {
-                JOptionPane.showMessageDialog(dialog, e.getMessage(), "Invalid builder definition",
-                        JOptionPane.WARNING_MESSAGE);
+                showInlineError(e.getMessage());
                 return;
             }
         } else {
@@ -821,8 +860,7 @@ public final class ViewBuilderDialog {
                             previewButton.setEnabled(true);
                             cancelButton.setEnabled(true);
                             statusLabel.setText("Validation failed");
-                            JOptionPane.showMessageDialog(dialog, preview.errorMessage(), "Invalid view SQL",
-                                    JOptionPane.WARNING_MESSAGE);
+                            showInlineError(preview.errorMessage());
                             return;
                         }
                         previewModel.setResult(preview);
@@ -841,8 +879,7 @@ public final class ViewBuilderDialog {
                         if (saved.reconciliation() != null && saved.reconciliation().changed()) {
                             String warning = saved.reconciliation().warningMessage();
                             if (!warning.isBlank()) {
-                                JOptionPane.showMessageDialog(dialog, warning, "View metadata updated",
-                                        JOptionPane.WARNING_MESSAGE);
+                                Dialogs.showMessage(dialog, "View Metadata Updated", warning);
                             }
                         }
                         dialog.dispose();
@@ -856,8 +893,7 @@ public final class ViewBuilderDialog {
                         statusLabel.setText("Save failed");
                         String message = e.getCause() instanceof RuntimeException re
                                 ? ViewService.messageOf(re) : (e.getMessage() == null ? e.toString() : e.getMessage());
-                        JOptionPane.showMessageDialog(dialog, message, "Could not save view",
-                                JOptionPane.WARNING_MESSAGE);
+                        showInlineError(message);
                     }
                 } finally {
                     WaitCursor.pop();

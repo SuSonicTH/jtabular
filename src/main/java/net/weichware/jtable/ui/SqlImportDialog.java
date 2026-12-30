@@ -38,8 +38,7 @@ public final class SqlImportDialog {
 
     public static void show(Component parent, AppContext context, Path file) {
         if (file == null || !Files.isRegularFile(file)) {
-            JOptionPane.showMessageDialog(parent, "SQL script file not found: " + file, "SQL import",
-                    JOptionPane.ERROR_MESSAGE);
+            Dialogs.showError(parent, "SQL Import", "SQL script file not found: " + file);
             return;
         }
         String previewText = SqlImportService.readScriptPreview(file, 8000);
@@ -49,12 +48,11 @@ public final class SqlImportDialog {
         } catch (IOException ignored) {
             // preview is best effort
         }
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Import SQL Script", JDialog.ModalityType.APPLICATION_MODAL);
+        JDialog dialog = Dialogs.modal(parent, "Import SQL Script");
         dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
 
-        JLabel header = new JLabel("Execute \"" + file.getFileName() + "\" in the working copy? The full script "
-                + "is split and executed in order on a background thread.");
+        JLabel header = new JLabel("<html>Execute \"" + file.getFileName() + "\" in the working copy? The full script "
+                + "is split and executed in order on a background thread.</html>");
         JLabel policy = new JLabel("<html>SQL scripts may create or modify tables. DML is rolled back on error, "
                 + "but H2 DDL commits implicitly; a failure after earlier statements can leave partial changes. "
                 + "The original project file is never modified until Save.</html>");
@@ -70,10 +68,9 @@ public final class SqlImportDialog {
         progressBar.setString("Ready");
         JButton importButton = new JButton("Import");
         JButton cancelButton = new JButton("Cancel");
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        buttons.add(importButton);
-        buttons.add(cancelButton);
-        JPanel south = new JPanel(new BorderLayout(8, 4));
+        JPanel buttons = DialogButtons.panel(
+                DialogButtons.primary(importButton), DialogButtons.cancel(cancelButton));
+        JPanel south = new JPanel(new BorderLayout(UiSizing.px(8), UiSizing.px(4)));
         south.setBorder(UiSizing.emptyBorder(6, 8, 8, 8));
         south.add(progressBar, BorderLayout.CENTER);
         south.add(buttons, BorderLayout.EAST);
@@ -117,29 +114,27 @@ public final class SqlImportDialog {
                         ? "\nThe working copy may contain partial changes. Save is disabled until you choose:"
                         : "\nNo earlier statements were executed, so the workspace was not changed.");
                 if (!result.partialState()) {
-                    JOptionPane.showMessageDialog(dialog, message, "SQL import failed",
-                            JOptionPane.ERROR_MESSAGE);
+                    Dialogs.showError(dialog, "SQL Import Failed", message);
                     return;
                 }
                 Path original = context.workspace().targetFile().orElse(null);
                 boolean canReopen = original != null && Files.isRegularFile(original);
-                String[] options = canReopen
-                        ? new String[]{"Continue with Partial Import", "Discard Project",
-                        "Reopen Original File", "Close"}
-                        : new String[]{"Continue with Partial Import", "Discard Project", "Close"};
-                int choice = JOptionPane.showOptionDialog(dialog, message, "SQL import partial state",
-                        JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options,
-                        options[0]);
-                if (choice == 0) {
+                List<String> options = canReopen
+                        ? List.of("Close (keep Save disabled)", "Continue with Partial Import",
+                        "Discard Project", "Reopen Original File")
+                        : List.of("Close (keep Save disabled)", "Continue with Partial Import",
+                        "Discard Project");
+                int choice = Dialogs.showChoice(dialog, "SQL Import Partial State", message, options, 0);
+                if (choice == 1) {
                     context.resolveSqlImportPartialState();
-                    JOptionPane.showMessageDialog(dialog, "Partial import kept in the working copy. "
-                            + "Saving is enabled again.", "SQL import", JOptionPane.INFORMATION_MESSAGE);
+                    Dialogs.showMessage(dialog, "SQL Import", "Partial import kept in the working copy. "
+                            + "Saving is enabled again.");
                     dialog.dispose();
-                } else if (choice == 1) {
+                } else if (choice == 2) {
                     dialog.dispose();
                     context.newProjectAsync(null,
                             error -> context.showNonModalError("Could not create project", error));
-                } else if (canReopen && choice == 2) {
+                } else if (canReopen && choice == 3) {
                     dialog.dispose();
                     context.openProjectAsync(original, null,
                             error -> context.showNonModalError("Could not reopen original file", error));
@@ -153,8 +148,7 @@ public final class SqlImportDialog {
                 progressBar.setString("Import failed");
                 importButton.setEnabled(true);
                 cancelButton.setText("Cancel");
-                JOptionPane.showMessageDialog(dialog, error, "SQL import failed",
-                        JOptionPane.ERROR_MESSAGE);
+                Dialogs.showError(dialog, "SQL Import Failed", error);
             });
         });
         cancelButton.addActionListener(e -> {
@@ -178,8 +172,24 @@ public final class SqlImportDialog {
             }
         });
 
-        UiSizing.setWindowSize(dialog, 760, 520);
+        DialogButtons.setDefaultButton(dialog.getRootPane(), importButton);
+        Runnable escapeOrClose = () -> {
+            if (importing[0]) {
+                cancelled.set(true);
+                cancelButton.setEnabled(false);
+                progressBar.setString("Cancelling…");
+            } else {
+                dialog.dispose();
+            }
+        };
+        Dialogs.installKeyboard(dialog.getRootPane(), importButton, escapeOrClose,
+                Dialogs.KeyboardOptions.defaults());
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(560, 400),
+                UiSizing.logicalDimension(780, 560));
+        Dialogs.firstFocus(dialog, importButton);
         dialog.setLocationRelativeTo(parent);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 }

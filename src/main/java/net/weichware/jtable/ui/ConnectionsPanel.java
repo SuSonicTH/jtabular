@@ -20,6 +20,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
+import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -204,11 +205,10 @@ public final class ConnectionsPanel extends JPanel {
     }
 
     private void forgetAll() {
-        int choice = JOptionPane.showConfirmDialog(this,
+        if (!Dialogs.confirmDestructive(this, "Delete All Remembered Passwords",
                 "Delete all remembered passwords and the master password?\n"
                         + "This cannot be undone; you will need to re-enter database passwords.",
-                "Delete all remembered passwords", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-        if (choice != JOptionPane.YES_OPTION) {
+                "Delete All")) {
             return;
         }
         try {
@@ -219,8 +219,7 @@ public final class ConnectionsPanel extends JPanel {
             statusLabel.setText("All remembered passwords deleted; master password reset");
             refresh();
         } catch (RuntimeException e) {
-            JOptionPane.showMessageDialog(this, e.getMessage(), "Could not reset credentials",
-                    JOptionPane.ERROR_MESSAGE);
+            Dialogs.showError(this, "Could not reset credentials", e.getMessage());
         }
     }
 
@@ -229,10 +228,9 @@ public final class ConnectionsPanel extends JPanel {
         if (profile == null) {
             return;
         }
-        int choice = JOptionPane.showConfirmDialog(this,
+        if (!Dialogs.confirmDestructive(this, "Delete Connection Profile",
                 "Delete connection profile \"" + profile.name() + "\" and its saved password?",
-                "Delete connection profile", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-        if (choice != JOptionPane.YES_OPTION) {
+                "Delete")) {
             return;
         }
         try {
@@ -244,8 +242,7 @@ public final class ConnectionsPanel extends JPanel {
             statusLabel.setText("Deleted connection profile \"" + profile.name() + "\"");
             refresh();
         } catch (RuntimeException e) {
-            JOptionPane.showMessageDialog(this, e.getMessage(), "Could not delete profile",
-                    JOptionPane.ERROR_MESSAGE);
+            Dialogs.showError(this, "Could not delete profile", e.getMessage());
         }
     }
 
@@ -277,19 +274,17 @@ public final class ConnectionsPanel extends JPanel {
                     try {
                         JdbcConnectionFactory.ConnectionInfo info = get();
                         statusLabel.setText("Connection OK: " + info.productName() + " " + info.productVersion());
-                        JOptionPane.showMessageDialog(ConnectionsPanel.this,
+                        Dialogs.showMessage(ConnectionsPanel.this, "Connection Test",
                                 "Connected successfully.\nServer: " + info.productName() + " "
                                         + info.productVersion() + "\nDriver: " + info.driverName() + " "
-                                        + info.driverVersion(),
-                                "Connection test", JOptionPane.INFORMATION_MESSAGE);
+                                        + info.driverVersion());
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                     } catch (ExecutionException e) {
                         Throwable cause = e.getCause() == null ? e : e.getCause();
                         String message = cause.getMessage() == null ? cause.toString() : cause.getMessage();
                         statusLabel.setText("Connection failed: " + message);
-                        JOptionPane.showMessageDialog(ConnectionsPanel.this, message, "Connection test failed",
-                                JOptionPane.ERROR_MESSAGE);
+                        Dialogs.showError(ConnectionsPanel.this, "Connection Test Failed", message);
                     }
                 } finally {
                     WaitCursor.pop();
@@ -301,10 +296,8 @@ public final class ConnectionsPanel extends JPanel {
     }
 
     private void editProfile(ConnectionProfile existing) {
-        Window owner = SwingUtilities.getWindowAncestor(this);
-        JDialog dialog = new JDialog(owner, existing == null ? "Add Connection Profile" : "Edit Connection Profile",
-                JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(this,
+                existing == null ? "Add Connection Profile" : "Edit Connection Profile");
 
         JTextField nameField = new JTextField(existing == null ? "" : existing.name(), 24);
         JComboBox<DriverCatalog.DriverEntry> driverCombo = new JComboBox<>(
@@ -331,37 +324,44 @@ public final class ConnectionsPanel extends JPanel {
                 ? "Leave blank to keep the existing remembered password" : "Not stored unless Remember is checked");
         JCheckBox rememberCheck = new JCheckBox("Remember password (encrypted with master password)",
                 existing != null && existing.rememberPassword());
+        JCheckBox showPasswordCheck = new JCheckBox("Show password");
+        char hiddenEcho = passwordField.getEchoChar();
+        showPasswordCheck.addActionListener(e ->
+                passwordField.setEchoChar(showPasswordCheck.isSelected() ? (char) 0 : hiddenEcho));
 
-        JPanel form = new JPanel(new GridBagLayout());
+        FormLayout form = new FormLayout();
         form.setBorder(UiSizing.emptyBorder(10, 10, 6, 10));
-        GridBagConstraints gc = new GridBagConstraints();
-        UiSizing.setInsets(gc, 3, 4, 3, 4);
-        gc.anchor = GridBagConstraints.WEST;
-        gc.fill = GridBagConstraints.HORIZONTAL;
-        int row = 0;
-        addRow(form, gc, row++, "Name:", nameField);
-        addRow(form, gc, row++, "Driver:", driverCombo);
-        addRow(form, gc, row++, "Host (server databases):", hostField);
-        addRow(form, gc, row++, "Port (optional):", portField);
-        addRow(form, gc, row++, "Database / file path:", databaseField);
-        addRow(form, gc, row++, "JDBC URL (optional override):", urlField);
-        addRow(form, gc, row++, "User:", userField);
-        addRow(form, gc, row++, "Password:", passwordField);
-        gc.gridy = row++;
-        gc.gridx = 1;
-        gc.gridwidth = 2;
-        form.add(rememberCheck, gc);
-        gc.gridy = row;
-        gc.gridx = 0;
-        gc.gridwidth = 3;
-        form.add(new JLabel("<html><i>Use JDBC URL override for in-memory/custom URLs; otherwise database "
-                + "(and host for server drivers) builds the URL. Empty password fields are not saved. "
-                + "Passwords are never displayed or logged.</i></html>"), gc);
+        form.addRow("name", "Name:", nameField, null);
+        form.addRow("driver", "Driver:", driverCombo, null);
+        form.addRow("host", "Host (server databases):", hostField, null);
+        form.addRow("port", "Port (optional):", portField, null);
+        form.addRow("database", "Database / file path:", databaseField, null);
+        form.addRow("url", "JDBC URL (optional override):", urlField, null);
+        form.addRow("user", "User:", userField, null);
+        form.addRow("password", "Password:", passwordField,
+                existing != null && existing.hasSavedSecret()
+                        ? "Leave blank to keep the existing remembered password." : null);
+        form.addFullRow(showPasswordCheck);
+        form.addFullRow(rememberCheck);
+        JLabel note = new JLabel("<html><i>Use JDBC URL override for in-memory/custom URLs; otherwise database "
+                + "(and host for server drivers) builds the URL. Passwords are never displayed or logged.</i></html>");
+        note.setForeground(ThemeColors.mutedForeground());
+        form.addFullRow(note);
 
         JButton save = new JButton("Save");
         JButton cancel = new JButton("Cancel");
-        cancel.addActionListener(e -> dialog.dispose());
+        cancel.addActionListener(e -> {
+            passwordField.setText("");
+            dialog.dispose();
+        });
+        dialog.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override
+            public void windowClosed(java.awt.event.WindowEvent e) {
+                passwordField.setText("");
+            }
+        });
         save.addActionListener(e -> {
+            form.clearErrors();
             ConnectionProfile candidate = new ConnectionProfile(
                     existing == null ? UUID.randomUUID().toString() : existing.id(),
                     nameField.getText(), driverCombo.getSelectedItem() instanceof DriverCatalog.DriverEntry d
@@ -383,14 +383,21 @@ public final class ConnectionsPanel extends JPanel {
                             return new SavePrep(errors, hasExistingSecret);
                         });
                 if (!prep.errors().isEmpty()) {
-                    JOptionPane.showMessageDialog(dialog, String.join("\n", prep.errors()),
-                            "Invalid connection profile", JOptionPane.WARNING_MESSAGE);
+                    for (String error : prep.errors()) {
+                        String fieldId = fieldForProfileError(error);
+                        if (fieldId != null) {
+                            form.setFieldError(fieldId, error);
+                        } else {
+                            form.setGeneralError(error);
+                        }
+                    }
+                    form.focusFirstInvalid();
                     return;
                 }
                 if (candidate.rememberPassword() && password.length == 0 && !prep.hasExistingSecret()) {
-                    JOptionPane.showMessageDialog(dialog,
-                            "Enter a password to remember, or uncheck Remember password.",
-                            "Password required", JOptionPane.WARNING_MESSAGE);
+                    form.setFieldError("password",
+                            "Enter a password to remember, or uncheck Remember password.");
+                    Dialogs.focusComponent(passwordField);
                     return;
                 }
                 try {
@@ -412,43 +419,63 @@ public final class ConnectionsPanel extends JPanel {
                     ConnectionProfile saved = CredentialPrompts.runBackground(dialog, "Save connection profile",
                             "Saving connection profile…",
                             () -> context.connectionProfiles().save(candidate, savedSecret));
+                    passwordField.setText("");
                     dialog.dispose();
                     statusLabel.setText("Saved connection profile \"" + saved.name() + "\"");
                     refresh();
                 } catch (RuntimeException ex) {
-                    JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Could not save profile",
-                            JOptionPane.ERROR_MESSAGE);
+                    form.setGeneralError(ex.getMessage());
                 }
             } catch (RuntimeException ex) {
-                JOptionPane.showMessageDialog(dialog, ex.getMessage(), "Could not save profile",
-                        JOptionPane.ERROR_MESSAGE);
+                form.setGeneralError(ex.getMessage());
             } finally {
                 SecretStore.clear(password);
             }
         });
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        buttons.add(save);
-        buttons.add(cancel);
-        JPanel south = new JPanel(new BorderLayout());
-        south.setBorder(UiSizing.emptyBorder(4, 10, 8, 10));
-        south.add(buttons, BorderLayout.EAST);
-        dialog.getContentPane().setLayout(new BorderLayout());
-        dialog.getContentPane().add(form, BorderLayout.CENTER);
-        dialog.getContentPane().add(south, BorderLayout.SOUTH);
-        UiSizing.setWindowSize(dialog, 620, 410);
+        DialogButtons.setDefaultButton(dialog.getRootPane(), save);
+        JPanel south = DialogButtons.panel(
+                DialogButtons.primary(save), DialogButtons.cancel(cancel));
+        south.setBorder(UiSizing.emptyBorder(0, 10, 8, 10));
+        JScrollPane scroll = new JScrollPane(form);
+        scroll.setBorder(null);
+        dialog.setContentPane(new JPanel(new BorderLayout()) {{
+            add(scroll, BorderLayout.CENTER);
+            add(south, BorderLayout.SOUTH);
+        }});
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(460, 360),
+                UiSizing.logicalDimension(580, 500));
+        Dialogs.installKeyboard(dialog.getRootPane(), save, dialog::dispose);
+        Dialogs.firstFocus(dialog, nameField);
         dialog.setLocationRelativeTo(this);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 
-    private static void addRow(JPanel panel, GridBagConstraints gc, int row, String label, Component field) {
-        gc.gridy = row;
-        gc.gridx = 0;
-        gc.gridwidth = 1;
-        panel.add(new JLabel(label), gc);
-        gc.gridx = 1;
-        gc.gridwidth = 2;
-        panel.add(field, gc);
-        gc.gridwidth = 1;
+    private static String fieldForProfileError(String error) {
+        if (error == null) {
+            return null;
+        }
+        String lower = error.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("name")) {
+            return "name";
+        }
+        if (lower.contains("driver")) {
+            return "driver";
+        }
+        if (lower.contains("port")) {
+            return "port";
+        }
+        if (lower.contains("url")) {
+            return "url";
+        }
+        if (lower.contains("host")) {
+            return "host";
+        }
+        if (lower.contains("database") || lower.contains("file")) {
+            return "database";
+        }
+        return null;
     }
 
     private static final class ProfileTableModel extends AbstractTableModel {

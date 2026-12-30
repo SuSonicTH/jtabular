@@ -30,7 +30,7 @@ You can also create tables by importing a file; see [Importing and exporting dat
 
 ## Browse and edit rows
 
-- Open a table by double-clicking it in the Explorer.
+- Open a table by double-clicking it in the Explorer, or select it and press **Enter**. Press **Shift+F10** for the Explorer context menu. The Explorer is a resizable split pane; drag its divider or use **View → Left Panel** (Alt+E).
 - Use the toolbar above the grid for **Add Row**, **Delete Rows**, **Clear Filters**, and
   **Clear Sort**.
 - Click a row to select it; the full row is highlighted. Use **Ctrl/Cmd-click** to toggle rows
@@ -41,7 +41,7 @@ You can also create tables by importing a file; see [Importing and exporting dat
   **Enter** commits and moves to the next row. **Esc** cancels the edit.
 - Press **Ctrl/Cmd+0** (or use the context menu) to set the active cell to NULL.
 - Use **Ctrl/Cmd+C** to copy selected rows as TSV text.
-- Hide the Explorer panel with its **×** button or toggle **View → Left Panel**.
+- Hide the Explorer panel with its **×** button or toggle **View → Left Panel** (Alt+E); focus moves back to the grid when hidden.
 
 ## Sort and filter
 
@@ -85,11 +85,14 @@ grid so very large tables stay responsive.
   (or press Ctrl and numpad +/−). Zoom steps through 50, 67, 75, 80, 90, 100, 110, 125, 150, 175
   and 200%. The selected zoom is remembered across sessions and applies to the whole application,
   including dialogs; it is a UI preference and does not modify the project.
-- Choose **File → Settings…** (Ctrl/Cmd+,) to change global defaults for new files or defaults for
-  the current file, including formats, null display, default width/alignment, and default style
-  rules.
-- Use **Copy global defaults into this file** in Settings to apply the Global defaults tab values
-  to the current project.
+- Choose **File → Settings…** (Ctrl/Cmd+,) to change **Global defaults (new files)** or **This
+  file**, including formats, null display, default width/alignment, and default style rules.
+  Connections and Drivers are immediate-effect managers under **Tools** (and the Manage… links in
+  Settings); their edits apply immediately. The theme control applies and persists immediately
+  and Cancel does not revert it.
+- Use **Copy global defaults into this file** in Settings to stage the Global defaults tab values
+  in **This file** with a pending indicator; they are applied only when you click **Save** and
+  discarded on **Cancel**.
 - Global preferences are stored as JSON in the configuration directory. Project display overrides
   and style rules are versioned JSON settings inside the project file, so they are committed only
   by the normal atomic Save/Save As flow.

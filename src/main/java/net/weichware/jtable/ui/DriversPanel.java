@@ -40,6 +40,19 @@ public final class DriversPanel extends JPanel {
     private final JButton downloadButton = new JButton("Download…");
     private final JButton removeButton = new JButton("Remove");
     private final JButton refreshButton = new JButton("Refresh");
+    private final AtomicBoolean downloadInProgress = new AtomicBoolean();
+    private volatile AtomicBoolean activeDownloadCancelled;
+
+    /** True while a driver download worker is still running. */
+    public boolean isDownloadInProgress() {
+        return downloadInProgress.get();
+    }
+
+    /** Gives feedback when a close attempt is blocked by an active download. */
+    public void notifyDownloadInProgress() {
+        statusLabel.setText("Download in progress — wait for it to finish or cancel the download before closing.");
+        java.awt.Toolkit.getDefaultToolkit().beep();
+    }
 
     public DriversPanel(AppContext context) {
         super(new BorderLayout(0, 6));
@@ -121,13 +134,12 @@ public final class DriversPanel extends JPanel {
             return;
         }
         DriverCatalog.DriverEntry entry = status.entry();
-        JOptionPane.showMessageDialog(this,
+        Dialogs.showMessage(this, "Driver License",
                 entry.displayName() + " " + entry.version() + "\n"
                         + "License: " + entry.licenseName() + "\n"
                         + "License URL: " + entry.licenseUrl() + "\n"
                         + "Coordinates: " + entry.coordinates() + "\n"
-                        + "SHA-256: " + entry.sha256(),
-                "Driver License", JOptionPane.INFORMATION_MESSAGE);
+                        + "SHA-256: " + entry.sha256());
     }
 
     private void downloadSelected() {
@@ -142,33 +154,33 @@ public final class DriversPanel extends JPanel {
                 + "Source: " + entry.mavenUrl() + "\n\n"
                 + "The jar is verified against the pinned SHA-256 before installation. "
                 + "By downloading you confirm that you accept the license terms.";
-        int choice = JOptionPane.showConfirmDialog(this, message, "Confirm driver download and license",
-                JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);
-        if (choice != JOptionPane.OK_OPTION) {
+        if (!Dialogs.confirmAction(this, "Confirm driver download and license", message, "Download")) {
             return;
         }
-        JDialog progress = new JDialog(SwingUtilities.getWindowAncestor(this), "Downloading " + entry.displayName(),
-                JDialog.ModalityType.APPLICATION_MODAL);
+        JDialog progress = Dialogs.modal(this, "Downloading " + entry.displayName());
         progress.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
         JProgressBar bar = new JProgressBar();
         bar.setIndeterminate(true);
         bar.setStringPainted(true);
         bar.setString("Downloading…");
+        bar.getAccessibleContext().setAccessibleName("Driver download progress");
         JButton cancel = new JButton("Cancel");
         AtomicBoolean cancelled = new AtomicBoolean();
+        activeDownloadCancelled = cancelled;
+        downloadInProgress.set(true);
         cancel.addActionListener(e -> {
             cancelled.set(true);
             cancel.setEnabled(false);
             bar.setString("Cancelling…");
         });
-        JPanel panel = new JPanel(new BorderLayout(8, 8));
+        JPanel panel = new JPanel(new BorderLayout(UiSizing.px(8), UiSizing.px(8)));
         panel.setBorder(UiSizing.emptyBorder(12, 12, 8, 12));
         panel.add(bar, BorderLayout.CENTER);
-        JPanel bp = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-        bp.add(cancel);
-        panel.add(bp, BorderLayout.SOUTH);
-        progress.add(panel);
-        progress.pack();
+        panel.add(DialogButtons.panel(DialogButtons.cancel(cancel)), BorderLayout.SOUTH);
+        progress.setContentPane(panel);
+        UiSizing.fitWindow(progress, UiSizing.logicalDimension(320, 120), UiSizing.logicalDimension(420, 160));
+        Dialogs.installKeyboard(progress.getRootPane(), cancel, () -> {
+        }, Dialogs.KeyboardOptions.forBusy());
         progress.setLocationRelativeTo(this);
         boolean[] finished = {false};
         java.util.concurrent.atomic.AtomicLong latestBytes = new java.util.concurrent.atomic.AtomicLong();
@@ -197,12 +209,16 @@ public final class DriversPanel extends JPanel {
             final Throwable failure = error;
             SwingUtilities.invokeLater(() -> {
                 finished[0] = true;
+                downloadInProgress.set(false);
+                activeDownloadCancelled = null;
                 progress.dispose();
                 if (failure != null) {
                     String text = failure.getMessage() == null ? failure.toString() : failure.getMessage();
-                    JOptionPane.showMessageDialog(this, text,
-                            cancelled.get() ? "Driver download cancelled" : "Driver download failed",
-                            cancelled.get() ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.ERROR_MESSAGE);
+                    if (cancelled.get()) {
+                        Dialogs.showMessage(this, "Driver download cancelled", text);
+                    } else {
+                        Dialogs.showError(this, "Driver download failed", text);
+                    }
                 } else {
                     context.jdbcConnections().clearDriverCache();
                     statusLabel.setText("Downloaded and verified " + path);
@@ -222,10 +238,8 @@ public final class DriversPanel extends JPanel {
         if (status == null) {
             return;
         }
-        int choice = JOptionPane.showConfirmDialog(this,
-                "Remove downloaded driver " + status.entry().displayName() + "?",
-                "Remove driver", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-        if (choice != JOptionPane.YES_OPTION) {
+        if (!Dialogs.confirmDestructive(this, "Remove Driver",
+                "Remove downloaded driver " + status.entry().displayName() + "?", "Remove")) {
             return;
         }
         try {
@@ -233,8 +247,7 @@ public final class DriversPanel extends JPanel {
             context.driverDownloads().remove(status.entry());
             refresh();
         } catch (RuntimeException e) {
-            JOptionPane.showMessageDialog(this, e.getMessage(), "Could not remove driver",
-                    JOptionPane.ERROR_MESSAGE);
+            Dialogs.showError(this, "Could not remove driver", e.getMessage());
         }
     }
 

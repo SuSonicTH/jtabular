@@ -9,6 +9,8 @@ import net.weichware.jtable.model.TableMeta;
 import net.weichware.jtable.ui.ColumnDisplaySettingsDialog;
 import net.weichware.jtable.ui.StyleRuleEditorPanel;
 
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.DialogButtons;
 import net.weichware.jtable.ui.UiSizing;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultCellEditor;
@@ -44,22 +46,18 @@ public final class PivotDisplaySettingsDialog {
             return;
         }
         if (tab.pivotName() == null) {
-            JOptionPane.showMessageDialog(parent, "Save the pivot before configuring display settings.",
-                    "Display settings", JOptionPane.INFORMATION_MESSAGE);
+            Dialogs.showMessage(parent, "Display Settings",
+                    "Save the pivot before configuring display settings.");
             return;
         }
         if (tab.result() == null || tab.result().isEmpty()) {
-            JOptionPane.showMessageDialog(parent, "There is no pivot result to configure.",
-                    "Display settings", JOptionPane.INFORMATION_MESSAGE);
+            Dialogs.showMessage(parent, "Display Settings", "There is no pivot result to configure.");
             return;
         }
         TableMeta meta = tab.displayTableMeta();
         ColumnDisplayLayout layout = tab.currentDisplayLayout();
         ColumnDisplaySettingsDialog.ColumnModel model = new ColumnDisplaySettingsDialog.ColumnModel(meta, layout);
-        Window owner = parent == null ? null : SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Display Settings — Pivot \"" + tab.pivotName() + "\"",
-                JDialog.ModalityType.APPLICATION_MODAL);
-        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        JDialog dialog = Dialogs.modal(parent, "Display Settings — Pivot \"" + tab.pivotName() + "\"");
 
         JTable table = new JTable(model);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -76,6 +74,10 @@ public final class PivotDisplaySettingsDialog {
                 + "Order controls display order, visibility hides columns, and format overrides apply to numeric "
                 + "measure columns (blank = inherited).</html>");
         hint.setBorder(UiSizing.emptyBorder(6, 8, 6, 8));
+        JLabel errorLabel = new JLabel(" ");
+        errorLabel.setForeground(net.weichware.jtable.ui.ThemeColors.errorForeground());
+        errorLabel.setVisible(false);
+        errorLabel.setBorder(UiSizing.emptyBorder(2, 8, 2, 8));
         JPanel columnsPanel = new JPanel(new BorderLayout());
         columnsPanel.add(hint, BorderLayout.NORTH);
         columnsPanel.add(new JScrollPane(table), BorderLayout.CENTER);
@@ -96,9 +98,8 @@ public final class PivotDisplaySettingsDialog {
 
         JButton save = new JButton("Save");
         JButton cancel = new JButton("Cancel");
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
-        buttons.add(save);
-        buttons.add(cancel);
+        JPanel buttons = DialogButtons.panel(
+                DialogButtons.primary(save), DialogButtons.cancel(cancel));
         cancel.addActionListener(e -> dialog.dispose());
         save.addActionListener(e -> {
             if (table.isEditing() && !table.getCellEditor().stopCellEditing()) {
@@ -106,28 +107,40 @@ public final class PivotDisplaySettingsDialog {
             }
             List<String> errors = new ArrayList<>(model.validationErrors());
             if (!errors.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, String.join("\n", errors),
-                        "Invalid display settings", JOptionPane.WARNING_MESSAGE);
+                errorLabel.setText("<html>" + String.join("<br>", errors.stream()
+                        .map(msg -> msg.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")).toList())
+                        + "</html>");
+                errorLabel.setVisible(true);
+                Dialogs.focusComponent(table);
                 return;
             }
             List<String> saveErrors = tab.saveDisplayAndStyleSettings(model.toDisplays(),
                     stylePanel.getRules());
             if (!saveErrors.isEmpty()) {
-                JOptionPane.showMessageDialog(dialog, String.join("\n", saveErrors),
-                        "Invalid display settings or conditional style rules",
-                        JOptionPane.WARNING_MESSAGE);
+                errorLabel.setText("<html>" + String.join("<br>", saveErrors.stream()
+                        .map(msg -> msg.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")).toList())
+                        + "</html>");
+                errorLabel.setVisible(true);
                 return;
             }
             dialog.dispose();
         });
 
+        JPanel southPanel = new JPanel(new BorderLayout());
+        southPanel.add(errorLabel, BorderLayout.NORTH);
+        southPanel.add(buttons, BorderLayout.SOUTH);
         JPanel content = new JPanel(new BorderLayout());
         content.add(tabbed, BorderLayout.CENTER);
-        content.add(buttons, BorderLayout.SOUTH);
+        content.add(southPanel, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        UiSizing.setWindowPreferredSize(dialog, 960, 470);
-        dialog.pack();
+        DialogButtons.setDefaultButton(dialog.getRootPane(), save);
+        Dialogs.installKeyboard(dialog.getRootPane(), save, dialog::dispose);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(680, 420),
+                UiSizing.logicalDimension(980, 620));
+        Dialogs.firstFocus(dialog, table);
         dialog.setLocationRelativeTo(parent);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 }

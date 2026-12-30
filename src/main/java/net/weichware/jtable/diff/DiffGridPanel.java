@@ -3,6 +3,7 @@ package net.weichware.jtable.diff;
 import net.weichware.jtable.config.DisplayFormats;
 import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.model.TypeConverter;
+import net.weichware.jtable.ui.TableSupport;
 import net.weichware.jtable.ui.UiSizing;
 
 import javax.swing.BorderFactory;
@@ -119,7 +120,7 @@ public final class DiffGridPanel extends JPanel implements AutoCloseable {
         table.setRowSelectionAllowed(true);
         table.setColumnSelectionAllowed(false);
         table.setAutoCreateRowSorter(false);
-        table.setRowHeight(22);
+        TableSupport.configure(table, false);
         table.setDefaultRenderer(Object.class, new DiffCellRenderer(side));
         table.getTableHeader().setReorderingAllowed(false);
         table.getTableHeader().setDefaultRenderer(new DiffHeaderRenderer(side));

@@ -1,5 +1,8 @@
 package net.weichware.jtable.diff;
 
+import net.weichware.jtable.ui.Dialogs;
+import net.weichware.jtable.ui.DialogButtons;
+import net.weichware.jtable.ui.ThemeColors;
 import net.weichware.jtable.ui.UiSizing;
 
 import javax.swing.BorderFactory;
@@ -25,14 +28,16 @@ public final class KeyFallbackDialog {
     }
 
     public static void show(Component parent, DiffSetupController controller, DiffKeyProblem problem) {
-        Window owner = parent == null ? null : javax.swing.SwingUtilities.getWindowAncestor(parent);
-        JDialog dialog = new JDialog(owner, "Resolve Diff Keys", JDialog.ModalityType.APPLICATION_MODAL);
+        JDialog dialog = Dialogs.modal(parent, "Resolve Diff Keys");
         dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+        Runnable cancel = () -> {
+            dialog.dispose();
+            controller.cancelKeyPrompt();
+        };
         dialog.addWindowListener(new java.awt.event.WindowAdapter() {
             @Override
             public void windowClosing(java.awt.event.WindowEvent e) {
-                dialog.dispose();
-                controller.cancelKeyPrompt();
+                cancel.run();
             }
         });
         StringBuilder text = new StringBuilder();
@@ -57,12 +62,10 @@ public final class KeyFallbackDialog {
         if (problem.message() != null && !problem.message().isBlank()) {
             text.append('\n').append(problem.message());
         }
-        JTextArea area = new JTextArea(text.toString());
-        area.setEditable(false);
-        area.setOpaque(false);
-        area.setLineWrap(true);
-        area.setWrapStyleWord(true);
-        area.setBorder(UiSizing.emptyBorder(10, 10, 6, 10));
+        JTextArea area = Dialogs.copyableText(text.toString());
+        area.setBorder(UiSizing.emptyBorder(6, 6, 6, 6));
+        javax.swing.JScrollPane areaScroll = new javax.swing.JScrollPane(area);
+        UiSizing.setPreferredSize(areaScroll, 520, 180);
 
         JRadioButton redefine = new JRadioButton("Redefine key columns (return to setup)");
         JRadioButton pair = new JRadioButton("Pair duplicates by order");
@@ -89,11 +92,11 @@ public final class KeyFallbackDialog {
         options.add(all);
         if (!all.isEnabled()) {
             JLabel hint = new JLabel("  (disabled: no important mapped column pair exists)");
-            hint.setForeground(java.awt.Color.GRAY);
+            hint.setForeground(ThemeColors.mutedForeground());
             options.add(hint);
         }
         JButton ok = new JButton("OK");
-        JButton cancel = new JButton("Cancel");
+        JButton cancelButton = new JButton("Cancel");
         ok.addActionListener(e -> {
             dialog.dispose();
             if (redefine.isSelected()) {
@@ -104,21 +107,22 @@ public final class KeyFallbackDialog {
                 controller.useAllComparedColumns();
             }
         });
-        cancel.addActionListener(e -> {
-            dialog.dispose();
-            controller.cancelKeyPrompt();
-        });
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 4));
-        buttons.add(cancel);
-        buttons.add(ok);
+        cancelButton.addActionListener(e -> cancel.run());
+        JPanel buttons = DialogButtons.panel(
+                DialogButtons.primary(ok), DialogButtons.cancel(cancelButton));
         JPanel content = new JPanel(new BorderLayout());
-        content.add(area, BorderLayout.NORTH);
+        content.add(areaScroll, BorderLayout.NORTH);
         content.add(options, BorderLayout.CENTER);
         content.add(buttons, BorderLayout.SOUTH);
         dialog.setContentPane(content);
-        UiSizing.setWindowPreferredSize(dialog, 560, 300);
-        dialog.pack();
+        DialogButtons.setDefaultButton(dialog.getRootPane(), ok);
+        Dialogs.installKeyboard(dialog.getRootPane(), ok, cancel);
+        UiSizing.fitWindow(dialog, UiSizing.logicalDimension(480, 340),
+                UiSizing.logicalDimension(640, 480));
+        Dialogs.firstFocus(dialog, ok);
         dialog.setLocationRelativeTo(parent);
-        dialog.setVisible(true);
+        if (!java.awt.GraphicsEnvironment.isHeadless()) {
+            dialog.setVisible(true);
+        }
     }
 }
