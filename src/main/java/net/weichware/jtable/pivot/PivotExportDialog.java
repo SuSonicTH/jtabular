@@ -39,7 +39,6 @@ import java.sql.Types;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 
@@ -127,10 +126,7 @@ public final class PivotExportDialog {
                         JOptionPane.WARNING_MESSAGE);
                 return;
             }
-            Path file = Path.of(pathText);
-            if (!file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(format.extension())) {
-                file = Path.of(file + format.extension());
-            }
+            Path file = format.ensureExtension(Path.of(pathText));
             if (Files.exists(file)) {
                 int confirm = JOptionPane.showConfirmDialog(dialog,
                         "Replace existing file?\n" + file, "Confirm export overwrite",

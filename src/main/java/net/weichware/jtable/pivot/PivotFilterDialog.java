@@ -191,7 +191,7 @@ public final class PivotFilterDialog {
         Runnable reload = () -> {
             Future<?> previous = activeFuture.getAndSet(null);
             if (previous != null) {
-                previous.cancel(true);
+                previous.cancel(false);
             }
             long request = requestSeq.incrementAndGet();
             String search = searchField.getText();
@@ -361,7 +361,7 @@ public final class PivotFilterDialog {
             public void windowClosed(java.awt.event.WindowEvent e) {
                 Future<?> future = activeFuture.getAndSet(null);
                 if (future != null) {
-                    future.cancel(true);
+                    future.cancel(false);
                 }
                 debounce.stop();
             }

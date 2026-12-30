@@ -287,7 +287,7 @@ public final class PivotTab {
         Future<?> future = activeFuture;
         activeFuture = null;
         if (future != null) {
-            future.cancel(true);
+            future.cancel(false);
         }
     }
 

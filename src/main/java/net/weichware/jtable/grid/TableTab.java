@@ -867,7 +867,7 @@ public final class TableTab {
     private void cancelPendingViewLoad() {
         viewLoadSequence++;
         if (viewLoadFuture != null) {
-            viewLoadFuture.cancel(true);
+            viewLoadFuture.cancel(false);
             viewLoadFuture = null;
         }
     }

@@ -205,11 +205,7 @@ public final class WorkbookExportDialog {
                         JOptionPane.WARNING_MESSAGE);
                 return;
             }
-            Path file = Path.of(pathText);
-            if (!file.getFileName().toString().toLowerCase(Locale.ROOT)
-                    .endsWith(ExportFormat.XLSX.extension())) {
-                file = Path.of(file + ExportFormat.XLSX.extension());
-            }
+            Path file = ExportFormat.XLSX.ensureExtension(Path.of(pathText));
             if (Files.exists(file)) {
                 int confirm = JOptionPane.showConfirmDialog(dialog,
                         "Replace existing file?\n" + file, "Confirm export overwrite",

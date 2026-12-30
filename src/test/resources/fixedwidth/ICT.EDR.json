@@ -1,0 +1,177 @@
+{
+  "schemaVersion" : 1,
+  "format" : "fixedwidth",
+  "name" : "ICT.EDR",
+  "filePatterns" : [ "*.EDR" ],
+  "settings" : {
+    "charset" : "UTF_8",
+    "marker" : "NONE",
+    "paddingMode" : "SPACE",
+    "paddingCustomByte" : 0,
+    "terminator" : "LF",
+    "terminatorHex" : "0A",
+    "overlongPolicy" : "ERROR",
+    "columns" : [ {
+      "name" : "INC_NODE_ID",
+      "width" : 7,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "OUT_NODE_ID",
+      "width" : 7,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "RECORD_SEQ_NBR",
+      "width" : 15,
+      "type" : "BIGINT",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "LINK_FIELD",
+      "width" : 2,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "START_DATE",
+      "width" : 8,
+      "type" : "DATE",
+      "formatPattern" : "yyyyMMdd",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "START_TIME",
+      "width" : 8,
+      "type" : "TIME",
+      "formatPattern" : "HHmmssSS",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "DURATION",
+      "width" : 10,
+      "type" : "BIGINT",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "A_NUMBER",
+      "width" : 28,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "B_NUMBER",
+      "width" : 28,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "INC_TRUNK_ID",
+      "width" : 20,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "OUT_TRUNK_ID",
+      "width" : 20,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "INC_PRODUCT_ID",
+      "width" : 7,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "OUT_PRODUCT_ID",
+      "width" : 7,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "CALL_DIRECTION",
+      "width" : 1,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "CLEARDOWN_REAS",
+      "width" : 4,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "DATA_VOLUME",
+      "width" : 10,
+      "type" : "BIGINT",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "DATA_UNIT",
+      "width" : 8,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "REPAIR_IND",
+      "width" : 1,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "RATING_SCENARIO",
+      "width" : 8,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "USER_SUMMARIZE",
+      "width" : 20,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "USER_DATA_1",
+      "width" : 128,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "USER_DATA_2",
+      "width" : 80,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    }, {
+      "name" : "USER_DATA_3",
+      "width" : 80,
+      "type" : "VARCHAR",
+      "formatPattern" : "",
+      "alignment" : "LEFT",
+      "emptyAsNull" : true
+    } ]
+  }
+}

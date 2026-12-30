@@ -198,11 +198,7 @@ public final class ExportDialog {
                         JOptionPane.WARNING_MESSAGE);
                 return;
             }
-            Path file = Path.of(pathText);
-            if (!file.getFileName().toString().toLowerCase(java.util.Locale.ROOT)
-                    .endsWith(format.extension())) {
-                file = Path.of(file + format.extension());
-            }
+            Path file = format.ensureExtension(Path.of(pathText));
             if (Files.exists(file)) {
                 int confirm = JOptionPane.showConfirmDialog(dialog,
                         "Replace existing file?\n" + file, "Confirm export overwrite",

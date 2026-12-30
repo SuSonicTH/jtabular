@@ -1,5 +1,7 @@
 package net.weichware.jtable.io;
 
+import java.nio.file.Path;
+
 /** Supported export output formats (M4). */
 public enum ExportFormat {
     CSV("CSV", ".csv", ',', false),
@@ -36,6 +38,19 @@ public enum ExportFormat {
 
     public boolean binary() {
         return binary;
+    }
+
+    /**
+     * Adds this format's extension only when the file name has no extension. A name that already
+     * ends with any extension (for example {@code Test.EDR}) is returned unchanged.
+     */
+    public Path ensureExtension(Path file) {
+        String name = file.getFileName() == null ? "" : file.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        if (dot > 0 && dot < name.length() - 1) {
+            return file;
+        }
+        return Path.of(file + extension);
     }
 
     public static ExportFormat fromFileName(String fileName) {

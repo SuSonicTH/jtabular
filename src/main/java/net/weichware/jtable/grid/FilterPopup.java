@@ -176,7 +176,7 @@ public final class FilterPopup {
         Runnable reload = () -> {
             java.util.concurrent.Future<?> previous = activeFuture.getAndSet(null);
             if (previous != null) {
-                previous.cancel(true);
+                previous.cancel(false);
             }
             long request = requestSeq.incrementAndGet();
             String search = searchField.getText();
@@ -257,7 +257,7 @@ public final class FilterPopup {
                 debounce.stop();
                 java.util.concurrent.Future<?> future = activeFuture.getAndSet(null);
                 if (future != null) {
-                    future.cancel(true);
+                    future.cancel(false);
                 }
             }
         });

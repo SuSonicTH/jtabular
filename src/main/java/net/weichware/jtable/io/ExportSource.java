@@ -9,6 +9,7 @@ import net.weichware.jtable.grid.SqlQueryBuilder;
 import net.weichware.jtable.grid.SqlQueryBuilder.OrderTerm;
 import net.weichware.jtable.model.ColumnMeta;
 import net.weichware.jtable.model.TableMeta;
+import net.weichware.jtable.model.TableRef;
 import net.weichware.jtable.model.TypeConverter;
 import net.weichware.jtable.storage.SqlIdentifiers;
 import net.weichware.jtable.storage.Workspace;
@@ -41,6 +42,11 @@ public interface ExportSource {
 
     /** Releases source-owned resources (materialized result sessions are owned by tabs, not exports). */
     default void close() {
+    }
+
+    /** Physical base table backing this source, or {@code null} for result/view sources. */
+    default TableRef tableRef() {
+        return null;
     }
 
     static ExportSource baseTable(Workspace workspace, TableMeta meta, FilterSet filters,
@@ -169,6 +175,11 @@ public interface ExportSource {
             }
         }
 
+        @Override
+        public TableRef tableRef() {
+            return targetSource.tableRef();
+        }
+
         private static final class SelectionComplete extends RuntimeException {
             private static final long serialVersionUID = 1L;
 
@@ -227,6 +238,11 @@ public interface ExportSource {
                 sql.append(" ORDER BY ").append(String.join(", ", order));
             }
             return new QuerySql(sql.toString(), params);
+        }
+
+        @Override
+        public TableRef tableRef() {
+            return meta.ref();
         }
 
         @Override

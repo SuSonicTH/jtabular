@@ -20,7 +20,9 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
@@ -171,6 +173,7 @@ public final class FixedWidthImportService {
             throw new CsvImportException("A table named \"" + target + "\" already exists in PUBLIC");
         }
 
+        List<FormatCandidate> formatCandidates = formatCandidates(config, newColumns, mappings);
         boolean createdTable = false;
         long rowNumber = 0;
         boolean autoCommit = connection.getAutoCommit();
@@ -203,6 +206,9 @@ public final class FixedWidthImportService {
                     }
                     rowNumber = record.number();
                     CsvImportService.checkCancelled(cancelled);
+                    for (FormatCandidate candidate : formatCandidates) {
+                        candidate.observe(record.fields().get(candidate.sourceIndex));
+                    }
                     Object[] values;
                     if (config.append()) {
                         values = new Object[mappings.size()];
@@ -252,6 +258,13 @@ public final class FixedWidthImportService {
                     insert.executeBatch();
                 }
                 CsvImportService.checkCancelled(cancelled);
+                Map<String, String> numericPatterns = new LinkedHashMap<>();
+                for (FormatCandidate candidate : formatCandidates) {
+                    if (candidate.pattern() != null) {
+                        numericPatterns.put(candidate.columnName, candidate.pattern());
+                    }
+                }
+                FixedWidthFormatHints.save(connection, "PUBLIC", target, numericPatterns);
                 connection.commit();
                 if (progress != null) {
                     progress.onProgress(imported);
@@ -275,6 +288,75 @@ public final class FixedWidthImportService {
             } catch (SQLException ignored) {
                 // Connection is closing/returned to the pool.
             }
+        }
+    }
+
+    private static List<FormatCandidate> formatCandidates(FixedWidthImportConfig config,
+                                                          List<CsvColumnConfig> newColumns,
+                                                          List<Mapping> mappings) {
+        List<FormatCandidate> result = new ArrayList<>();
+        if (config.append()) {
+            for (Mapping mapping : mappings) {
+                FixedWidthColumn source = config.spec().columns().get(mapping.sourceIndex());
+                addFormatCandidate(result, source, mapping.sourceIndex(), mapping.target().name());
+            }
+        } else {
+            List<FixedWidthColumn> sourceColumns = config.spec().columns();
+            for (int i = 0; i < sourceColumns.size(); i++) {
+                addFormatCandidate(result, sourceColumns.get(i), i, newColumns.get(i).name());
+            }
+        }
+        return result;
+    }
+
+    private static void addFormatCandidate(List<FormatCandidate> candidates, FixedWidthColumn source,
+                                           int sourceIndex, String targetColumn) {
+        if (source.formatPattern().isBlank() && isInteger(source.type())) {
+            candidates.add(new FormatCandidate(sourceIndex, targetColumn, source.width()));
+        }
+    }
+
+    private static boolean isInteger(CsvTypeSpec type) {
+        CsvTypeSpec.Base base = type.base();
+        return base == CsvTypeSpec.Base.INTEGER || base == CsvTypeSpec.Base.BIGINT
+                || base == CsvTypeSpec.Base.SMALLINT;
+    }
+
+    private static final class FormatCandidate {
+        private final int sourceIndex;
+        private final String columnName;
+        private final int width;
+        private boolean valid = true;
+        private boolean leadingZero;
+
+        private FormatCandidate(int sourceIndex, String columnName, int width) {
+            this.sourceIndex = sourceIndex;
+            this.columnName = columnName;
+            this.width = width;
+        }
+
+        private void observe(FixedWidthField field) {
+            if (!valid || field.empty()) {
+                return;
+            }
+            String text = field.text();
+            if (text == null || text.length() != width) {
+                valid = false;
+                return;
+            }
+            for (int i = 0; i < text.length(); i++) {
+                if (!Character.isDigit(text.charAt(i))) {
+                    valid = false;
+                    return;
+                }
+            }
+            if (text.charAt(0) == '0') {
+                leadingZero = true;
+            }
+        }
+
+        private String pattern() {
+            return valid && leadingZero ? "0".repeat(width) : null;
         }
     }
 

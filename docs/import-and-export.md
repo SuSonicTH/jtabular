@@ -99,6 +99,10 @@ Fixed-width rules and limitations:
   its length is exact. Short records, missing/wrong terminators, wrong marker placement, invalid
   encoded input and trailing bytes fail with the record number and byte offset.
 - Malformed records and conversion failures always fail rather than being replaced or ignored.
+- Fixed-width export always applies the specification's date/time format patterns, even when raw
+  values are selected. Leading-zero-padded integer fields observed during fixed-width import are
+  remembered per table column so exporting the same table with the same specification reproduces
+  the source zero padding.
 
 ## Import JSON or NDJSON
 
@@ -165,7 +169,9 @@ importing tables.
 3. Choose a format tab: CSV, TSV, JSON array, NDJSON, XLSX, Fixed width, or H2 SQL script. Each
    tab shows only the options that apply to that format. For Fixed width, choose a project or
    global specification explicitly (duplicates are labelled by scope; use **New/Edit…** to create
-   or change one), choose raw or formatted values, and note the suggested `.dat` extension.
+   or change one), choose raw or formatted values (both honor specification date/time patterns;
+   formatted mode also normalizes other values using the specification types), and note the
+   suggested `.dat` extension.
    Fixed-width export binds specification columns to source columns by name case-insensitively;
    every specification column must exist, extra source columns are ignored, and output follows
    the specification order. Validation and source binding happen before output is created.
@@ -176,7 +182,9 @@ importing tables.
    line ending (LF or CRLF), encoding, header option, NULL text, and whether to use formatted
    display values. JSON and NDJSON offer formatted values; XLSX offers the sheet name, header,
    and formatted values; SQL always uses UTF-8 and raw values.
-6. Choose the output file and click **Export**. For text formats (CSV, TSV, JSON, NDJSON, SQL),
+6. Choose the output file and click **Export**. If the file name has no extension, the selected
+   format's extension is added; a name that already has an extension is used as entered. For text
+   formats (CSV, TSV, JSON, NDJSON, SQL),
    click **Export to clipboard** to copy the same output without writing a file. The clipboard
    button is not shown for XLSX or fixed width.
 

@@ -438,7 +438,7 @@ class FixedWidthTest {
             assertThat(rawRecords).hasSize(2);
             assertThat(rawRecords.get(0).fields().get(0).text()).isEqualTo("42");
             assertThat(rawRecords.get(0).fields().get(1).text()).isEqualTo("hello");
-            assertThat(rawRecords.get(0).fields().get(2).text()).isEqualTo("2024-03-04");
+            assertThat(rawRecords.get(0).fields().get(2).text()).isEqualTo("04.03.2024");
             assertThat(rawRecords.get(0).fields().get(3).content()).containsExactly(1, 2, 3, 4);
             assertThat(rawRecords.get(1).fields().get(0).text()).isEqualTo("7");
 
@@ -553,6 +553,33 @@ class FixedWidthTest {
                     .isInstanceOf(ExportException.class)
                     .hasMessageContaining("bad")
                     .hasMessageContaining("valid number");
+        }
+    }
+
+    @Test
+    void savedIctEdrSpecRoundTripsSampleFile(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        Path specSource = Path.of("src/test/resources/fixedwidth/ICT.EDR.json");
+        Path specDir = locator.configDir().resolve(FixedWidthSpecStore.GLOBAL_DIRECTORY);
+        Files.createDirectories(specDir);
+        Files.copy(specSource, specDir.resolve("ICT.EDR.json"));
+        Path input = Path.of("src/test/resources/fixedwidth/"
+                + "INT_I_TMPS2_H3A_IN_TMA_TMPS_261230063400_007422.EDR");
+        byte[] expected = Files.readAllBytes(input);
+        try (SettingsStore store = new SettingsStore(locator);
+             Workspace ws = Workspace.createInMemory(locator, store)) {
+            store.initialize();
+            FixedWidthSpec spec = FixedWidthSpecStore.findGlobal(store, "ICT.EDR")
+                    .orElseThrow().spec();
+            FixedWidthImportService.importFixedWidth(ws,
+                    new FixedWidthImportConfig(input, spec, "EDR_DATA"), null, () -> false);
+            ExportSource source = ExportSource.baseTable(ws,
+                    ws.loadTable(new TableRef("PUBLIC", "EDR_DATA")), FilterSet.empty(), List.of());
+            Path out = root.resolve("roundtrip.EDR");
+            ExportRequest request = ExportRequest.of(out, ExportFormat.FIXED_WIDTH, source)
+                    .withFixedWidthSpec(spec);
+            ExportService.export(ws, request, null, () -> false);
+            assertThat(Files.readAllBytes(out)).isEqualTo(expected);
         }
     }
 

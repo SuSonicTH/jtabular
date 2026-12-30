@@ -411,18 +411,32 @@ public final class Workspace implements AutoCloseable {
         return longOpPool.submit(task);
     }
 
-    /** Submits a fetcher task and tracks it so lifecycle operations can cancel and await it. */
+    /**
+     * Submits a fetcher task and tracks it so lifecycle operations can cancel and await it.
+     * Cancellation never interrupts a running fetch: H2's MVStore shares one FileChannel per
+     * workspace, and interrupting a thread during its file I/O closes that channel, breaking
+     * all subsequent queries and the background writer. Callers therefore ignore stale
+     * results instead of relying on thread interruption; queued tasks are still cancelled.
+     */
     public <T> Future<T> submitFetch(Callable<T> task) {
         checkOpen();
         FutureTask<T> future = new FutureTask<>(task) {
             @Override
-            protected void done() {
-                fetchFutures.remove(this);
+            public boolean cancel(boolean mayInterruptIfRunning) {
+                return super.cancel(false);
             }
         };
         fetchFutures.add(future);
         try {
-            fetcherPool.execute(future);
+            fetcherPool.execute(() -> {
+                try {
+                    future.run();
+                } finally {
+                    // Remove only after the task actually finishes; cancel() on a running
+                    // FutureTask may complete its future state while the body is still executing.
+                    fetchFutures.remove(future);
+                }
+            });
         } catch (RejectedExecutionException e) {
             fetchFutures.remove(future);
             throw new StorageException("Workspace is closed", e);
@@ -432,7 +446,7 @@ public final class Workspace implements AutoCloseable {
 
     public void cancelFetches() {
         for (Future<?> future : new ArrayList<>(fetchFutures)) {
-            future.cancel(true);
+            future.cancel(false);
         }
     }
 

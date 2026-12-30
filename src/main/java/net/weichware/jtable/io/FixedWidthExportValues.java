@@ -4,9 +4,12 @@ import net.weichware.jtable.model.TypeConverter;
 
 import java.sql.Blob;
 import java.sql.SQLException;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.Locale;
 
 /** Converts a source cell into the text or binary value written by fixed-width export. */
 final class FixedWidthExportValues {
@@ -15,6 +18,11 @@ final class FixedWidthExportValues {
     }
 
     static FixedWidthValue forColumn(Object raw, FixedWidthColumn column, boolean formattedValues) {
+        return forColumn(raw, column, formattedValues, "");
+    }
+
+    static FixedWidthValue forColumn(Object raw, FixedWidthColumn column, boolean formattedValues,
+                                     String numericPattern) {
         if (column.binary()) {
             if (raw == null) {
                 return FixedWidthValue.binary(null);
@@ -39,11 +47,43 @@ final class FixedWidthExportValues {
         if (raw == null) {
             return FixedWidthValue.text(null);
         }
-        String text = formattedValues ? formattedText(raw, column) : ExportService.rawText(raw);
+        // Fixed-width serialization always honors the specification's date/time pattern;
+        // the formatted flag only adds type normalization for non-temporal values.
+        String text;
+        if (isTemporal(column)) {
+            text = specText(raw, column);
+        } else if (numericPattern != null && !numericPattern.isBlank() && isInteger(column)) {
+            text = formatNumeric(raw, column, numericPattern);
+        } else if (formattedValues) {
+            text = specText(raw, column);
+        } else {
+            text = ExportService.rawText(raw);
+        }
         return FixedWidthValue.text(text);
     }
 
-    private static String formattedText(Object raw, FixedWidthColumn column) {
+    private static boolean isInteger(FixedWidthColumn column) {
+        CsvTypeSpec.Base base = column.type().base();
+        return base == CsvTypeSpec.Base.INTEGER || base == CsvTypeSpec.Base.BIGINT
+                || base == CsvTypeSpec.Base.SMALLINT;
+    }
+
+    private static String formatNumeric(Object raw, FixedWidthColumn column, String pattern) {
+        Object value = TypeConverter.normalize(raw);
+        if (!(value instanceof Number number)) {
+            return specText(raw, column);
+        }
+        DecimalFormat format = new DecimalFormat(pattern, DecimalFormatSymbols.getInstance(Locale.ROOT));
+        return format.format(number);
+    }
+
+    private static boolean isTemporal(FixedWidthColumn column) {
+        CsvTypeSpec.Base base = column.type().base();
+        return base == CsvTypeSpec.Base.DATE || base == CsvTypeSpec.Base.TIME
+                || base == CsvTypeSpec.Base.TIMESTAMP;
+    }
+
+    private static String specText(Object raw, FixedWidthColumn column) {
         Object value = TypeConverter.normalize(raw);
         CsvTypeSpec.Base base = column.type().base();
         String pattern = column.formatPattern();

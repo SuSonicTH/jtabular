@@ -598,6 +598,9 @@ public final class ExportService {
                                         List<FixedWidthTruncation> truncations) throws Exception {
         FixedWidthSpec spec = request.fixedWidthSpec();
         FixedWidthExportBinding binding = FixedWidthExportBinding.bind(spec, request.source().columns());
+        Map<String, String> formatHints = FixedWidthFormatHints.read(workspace);
+        net.weichware.jtable.model.TableRef tableRef = request.source().tableRef();
+        List<ColumnMeta> sourceColumns = request.source().columns();
         try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(file))) {
             FixedWidthRecordWriter writer = new FixedWidthRecordWriter(out, spec, binding.layout(), truncation -> {
                 if (spec.overlongPolicy() == FixedWidthOverlongPolicy.TRUNCATE_WARN) {
@@ -609,8 +612,11 @@ public final class ExportService {
                 List<FixedWidthValue> row = new ArrayList<>(spec.columns().size());
                 for (int i = 0; i < spec.columns().size(); i++) {
                     int sourceIndex = binding.sourceIndexes().get(i);
+                    String numericPattern = tableRef == null ? ""
+                            : FixedWidthFormatHints.find(formatHints, tableRef.schema(), tableRef.name(),
+                                    sourceColumns.get(sourceIndex).name());
                     row.add(FixedWidthExportValues.forColumn(values[sourceIndex], spec.columns().get(i),
-                            request.formattedValues()));
+                            request.formattedValues(), numericPattern));
                 }
                 writer.writeRecord(row);
                 counter.increment();

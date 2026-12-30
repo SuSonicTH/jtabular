@@ -28,7 +28,11 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -446,6 +450,55 @@ class WorkspaceLifecycleTest {
             // Target reopen still only has saved row.
             try (Workspace read = Workspace.open(locator, store, target)) {
                 assertThat(noteValues(read)).containsExactly("saved");
+            }
+        }
+    }
+
+    @Test
+    void cancellingRunningFetchDoesNotInterruptSharedFileDatabase(@TempDir Path root) throws Exception {
+        ConfigLocator locator = TestSupport.locator(root);
+        try (SettingsStore store = store(locator)) {
+            Path target = root.resolve("live.jtab.mv.db");
+            try (Workspace ws = Workspace.createInMemory(locator, store)) {
+                ws.withConnection(c -> {
+                    createNoteTable(c);
+                    insertNote(c, "saved");
+                    return null;
+                });
+                ws.markDirty();
+                ws.saveAs(target);
+            }
+            try (Workspace ws = Workspace.open(locator, store, target)) {
+                CountDownLatch started = new CountDownLatch(1);
+                CountDownLatch release = new CountDownLatch(1);
+                AtomicBoolean interrupted = new AtomicBoolean();
+                AtomicReference<List<String>> values = new AtomicReference<>();
+                CountDownLatch finished = new CountDownLatch(1);
+                Future<List<String>> future = ws.submitFetch(() -> {
+                    started.countDown();
+                    try {
+                        try {
+                            release.await();
+                        } catch (InterruptedException e) {
+                            interrupted.set(true);
+                            Thread.currentThread().interrupt();
+                        }
+                        // H2 file I/O on an interrupted thread closes the shared MVStore channel.
+                        values.set(noteValues(ws));
+                        return values.get();
+                    } finally {
+                        finished.countDown();
+                    }
+                });
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                // Requesting interrupt-style cancellation must not interrupt the running
+                // fetch, otherwise the workspace database becomes unreadable.
+                future.cancel(true);
+                release.countDown();
+                assertThat(finished.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(interrupted).isFalse();
+                assertThat(values.get()).containsExactly("saved");
+                assertThat(noteValues(ws)).containsExactly("saved");
             }
         }
     }
